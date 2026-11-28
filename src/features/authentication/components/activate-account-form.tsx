@@ -9,6 +9,8 @@ import { useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
+import { LiveSetPasswordForm } from "@/features/authentication/components/live-set-password-form";
+import { liveAuthEnabled } from "@/features/authentication/services/live-auth";
 import { completeActivation, EMAIL_CODE_MINUTES, startActivation } from "@/features/accounts/services/accounts";
 import { AuthCard } from "@/features/authentication/components/auth-card";
 import { DemoCodeNote } from "@/features/authentication/components/demo-code-note";
@@ -25,8 +27,13 @@ import {
 
 type Started = { email: string; code: string; name: string; organisation: string; demoCode: string };
 
-/** Activation code from the admin, then the emailed code and the person's own password. */
+/** With live sign-in, the BCMS backend sets the password; otherwise the sample activation runs. */
 export function ActivateAccountForm() {
+  return liveAuthEnabled() ? <LiveSetPasswordForm /> : <SampleActivateForm />;
+}
+
+/** Activation code from the admin, then the emailed code and the person's own password. */
+function SampleActivateForm() {
   const [started, setStarted] = useState<Started | null>(null);
   return (
     <AuthCard className="overflow-hidden p-0" contentClassName="p-0">

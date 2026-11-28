@@ -65,5 +65,17 @@ export type LoginInput = z.infer<typeof loginSchema>;
 export type ForgotPasswordInput = z.infer<typeof forgotPasswordSchema>;
 export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>;
 export type MfaInput = z.infer<typeof mfaSchema>;
+export const setPasswordSchema = z
+  .object({
+    token: z.string().trim().min(1, "Enter the activation code from your administrator"),
+    password: newPassword,
+    confirmPassword: z.string().min(1, "Confirm your password"),
+  })
+  .refine((data) => data.password === data.confirmPassword, {
+    message: "Passwords do not match",
+    path: ["confirmPassword"],
+  });
+
+export type SetPasswordInput = z.infer<typeof setPasswordSchema>;
 export type ActivateAccountInput = z.infer<typeof activateAccountSchema>;
 export type ActivationCodeInput = z.infer<typeof activationCodeSchema>;

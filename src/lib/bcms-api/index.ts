@@ -253,6 +253,28 @@ export async function signIn(
   return { ok: true, token, maxAgeSeconds: sessionSeconds(body), user: sessionUser };
 }
 
+export type CurrentUserResult = { ok: true; user: SessionUser } | { ok: false; status: 401 | 502 };
+
+/** `GET /auth/me`: who the token belongs to. 401 means the session is over; 502 that the backend could not say. */
+export async function getCurrentUser(config: BcmsApiConfig, token: string, fetchImpl: typeof fetch = fetch): Promise<CurrentUserResult> {
+  if (!config.baseUrl) return { ok: false, status: 502 };
+  let response: Response;
+  try {
+    response = await fetchImpl(`${config.baseUrl}/api/v1/auth/me`, {
+      headers: { authorization: `Bearer ${token}`, accept: "application/json" },
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+      cache: "no-store",
+    });
+  } catch {
+    return { ok: false, status: 502 };
+  }
+  if (response.status === 401 || response.status === 403) return { ok: false, status: 401 };
+  const body = response.ok ? await readJson(response) : null;
+  const found = body ? userObject(body) : null;
+  const user = found ? sessionUserFrom(found) : null;
+  return user ? { ok: true, user } : { ok: false, status: 502 };
+}
+
 /** `GET /auth/me`, for a login reply that does not include the person. */
 export async function currentUser(config: BcmsApiConfig, token: string, fetchImpl: typeof fetch = fetch): Promise<Json | null> {
   if (!config.baseUrl) return null;
@@ -267,4 +289,42 @@ export async function currentUser(config: BcmsApiConfig, token: string, fetchImp
   } catch {
     return null;
   }
+}
+
+/* ── setting a password from an invitation ─────────────────────────────── */
+
+export type SetPasswordResult =
+  | { ok: true; session: { token: string; maxAgeSeconds: number; user: SessionUser } | null }
+  | SignInFailure;
+
+/**
+ * `POST /auth/set-password` with the invitation token and the person's new password. When the
+ * reply also signs the person in (a token and a user), the session is returned; otherwise they sign in.
+ */
+export async function setPassword(
+  config: BcmsApiConfig,
+  input: { token: string; password: string; ip: string | null },
+  fetchImpl: typeof fetch = fetch,
+): Promise<SetPasswordResult> {
+  if (!config.baseUrl) return UNAVAILABLE;
+  const headers: Record<string, string> = { "content-type": "application/json", accept: "application/json" };
+  if (input.ip) headers["x-forwarded-for"] = input.ip;
+  let response: Response;
+  try {
+    response = await fetchImpl(`${config.baseUrl}/api/v1/auth/set-password`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ token: input.token, password: input.password }),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+      cache: "no-store",
+    });
+  } catch {
+    return UNAVAILABLE;
+  }
+  const body = await readJson(response);
+  if (!response.ok) return failure(response, body);
+  const token = body ? tokenFrom(body) : null;
+  const found = body ? userObject(body) : null;
+  const user = token && found ? sessionUserFrom(found) : null;
+  return { ok: true, session: token && user ? { token, maxAgeSeconds: sessionSeconds(body!), user } : null };
 }

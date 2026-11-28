@@ -27,6 +27,7 @@ import {
 } from "@/features/authentication/services/mock-auth";
 import { liveAuthEnabled, liveSignIn } from "@/features/authentication/services/live-auth";
 import { getNavigationConfig } from "@/config/navigation";
+import { safeNextPath } from "@/lib/bcms-api/public-paths";
 import { useSessionStore } from "@/stores/session-store";
 
 export function LoginForm() {
@@ -58,7 +59,9 @@ export function LoginForm() {
       }
       setLiveUser(result.user);
       toast.success(`Signed in as ${result.user.name}`);
-      router.push(getNavigationConfig(result.user.portal).defaultHref);
+      // Back to the page that sent them here, when it is one of ours.
+      const next = safeNextPath(new URLSearchParams(window.location.search).get("next"));
+      router.push(next ?? getNavigationConfig(result.user.portal).defaultHref);
       return;
     }
     const result = await mockSignIn(values);
