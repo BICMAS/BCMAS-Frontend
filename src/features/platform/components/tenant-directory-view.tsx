@@ -20,6 +20,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { BcmsOrganisations } from "@/features/platform/components/bcms-organisations";
+import { BcmsTenantLookup } from "@/features/platform/components/bcms-tenant-lookup";
 import { FirstAdminDialog } from "@/features/platform/components/first-admin-dialog";
 import { PlatformGate } from "@/features/platform/components/platform-gate";
 import {
@@ -48,6 +50,8 @@ export function TenantDirectoryView() {
   const actor = useSessionStore((state) => state.user.name);
   const tenants = listTenants();
   void revision;
+  // The plans tenants are on: BCMS tier names for new tenants, sample plans for the sample ones.
+  const planOptions = [...new Set(tenants.map((tenant) => tenant.plan))].sort();
   const list = useListQuery({
     data: tenants,
     searchKeys: ["name", "externalId", "code"],
@@ -173,6 +177,10 @@ export function TenantDirectoryView() {
         }
       />
 
+      <BcmsOrganisations />
+
+      <BcmsTenantLookup />
+
       <div className="mb-4 flex flex-col gap-3 rounded-xl border border-border-slate bg-white p-4 sm:flex-row sm:items-center">
         <div className="relative max-w-xs flex-1">
           <SearchIcon className="absolute top-1/2 left-3 size-4 -translate-y-1/2 text-slate-400" aria-hidden />
@@ -191,9 +199,11 @@ export function TenantDirectoryView() {
           onChange={(event) => list.setFilter("plan", event.target.value)}
         >
           <option value="all">Subscription: All</option>
-          <option value="Enterprise Plus">Enterprise Plus</option>
-          <option value="Standard">Standard</option>
-          <option value="Pilot / Trial">Pilot / Trial</option>
+          {planOptions.map((plan) => (
+            <option key={plan} value={plan}>
+              {plan}
+            </option>
+          ))}
         </select>
         <select
           className={selectClass}

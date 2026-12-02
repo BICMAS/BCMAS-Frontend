@@ -28,6 +28,12 @@ describe("BFF configuration", () => {
     expect(bffConfig({ NODE_ENV: "development", AI_DEV_AUTH: "true" })).toMatchObject({ devAuth: true, serviceUrl: null });
   });
 
+  it("reads the BCMS sign-in cookie unless told otherwise", () => {
+    expect(bffConfig({}).sessionCookie).toBe("bcms_session");
+    expect(bffConfig({ AUTH_SESSION_COOKIE: "custom" }).sessionCookie).toBe("custom");
+    expect(bffConfig({ AUTH_SESSION_COOKIE: "custom", AI_SESSION_COOKIE: "ai_only" }).sessionCookie).toBe("ai_only");
+  });
+
   it("allows only public AI API paths", () => {
     expect(isAllowedRequest("GET", ["v1", "coaching", "modes"])).toBe(true);
     expect(isAllowedRequest("GET", ["v1", "_dev", "tokens"])).toBe(false);

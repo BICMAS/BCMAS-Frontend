@@ -21,9 +21,18 @@ export const entitlementOptions = [
   "Talent Assessment",
   "Reports",
   "Multi-BU",
-  "SAML",
 ] as const;
 export type Entitlement = (typeof entitlementOptions)[number];
+
+/** Each feature's code in BCMS (the `features` of POST /organisations). */
+export const ENTITLEMENT_CODE: Record<Entitlement, string> = {
+  "AI Coaching": "ai_coaching",
+  "L&D Library": "ld_library",
+  Assessments: "assessments",
+  "Talent Assessment": "talent_assessment",
+  Reports: "reports",
+  "Multi-BU": "multi_bu",
+};
 
 export const ENTITLEMENT_DESCRIPTION: Record<Entitlement, string> = {
   "AI Coaching": "AI Coaching workspace with the talking avatar coach",
@@ -32,7 +41,6 @@ export const ENTITLEMENT_DESCRIPTION: Record<Entitlement, string> = {
   "Talent Assessment": "Recruitment: vacancies, candidate assessments and AI-avatar interviews",
   Reports: "Insights dashboards and exportable reports",
   "Multi-BU": "Several business units inside one tenant",
-  SAML: "Sign-in through the customer's own identity provider (configured after provisioning)",
 };
 
 /** Features each plan starts with. Platform admins can still add or remove features per tenant. */
@@ -41,6 +49,25 @@ export const PLAN_ENTITLEMENTS: Record<TenantPlan, Entitlement[]> = {
   Standard: ["L&D Library", "Assessments", "Reports"],
   "Pilot / Trial": ["AI Coaching", "Assessments", "Reports"],
 };
+
+const featureKey = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+/** The features this app knows among BCMS feature codes or names ("ld_library" → "L&D Library"). */
+export function entitlementsFromCodes(codes: string[]): Entitlement[] {
+  const keys = new Set(codes.map(featureKey));
+  return entitlementOptions.filter((option) => keys.has(featureKey(option)));
+}
+
+/**
+ * The features a plan starts with. For a BCMS tier, its listed features that this app knows
+ * (matched loosely, so "ai_coaching" is "AI Coaching"); for a sample plan, its sample defaults.
+ * Null when there is nothing to go on: the admin then chooses the features.
+ */
+export function planDefaults(plan: string, tierFeatures: string[] = []): Entitlement[] | null {
+  const matched = entitlementsFromCodes(tierFeatures);
+  if (matched.length > 0) return matched;
+  return (tenantPlans as string[]).includes(plan) ? [...PLAN_ENTITLEMENTS[plan as TenantPlan]] : null;
+}
 
 /** How long a new tenant takes to provision (shown on the page). */
 export const PROVISIONING_SECONDS = 90;
@@ -54,7 +81,8 @@ export type TenantRecord = {
   externalId: string;
   name: string;
   slug: string;
-  plan: TenantPlan;
+  /** A BCMS subscription tier name, or one of the sample plans. */
+  plan: string;
   renewal: string;
   shards: number;
   status: TenantStatus;
@@ -100,7 +128,10 @@ export type AuditEvent = {
 export type ProvisionDraft = {
   legalName: string;
   slug: string;
-  plan: TenantPlan;
+  /** A BCMS subscription tier name, or one of the sample plans. */
+  plan: string;
+  /** The tier's billing period from BCMS (e.g. "month"), for the renewal shown in the directory. */
+  planBillingPeriod?: string | null;
   entitlements: string[];
   adminName: string;
   adminEmail: string;
@@ -359,10 +390,13 @@ function addDays(date: Date, days: number) {
   return next;
 }
 
-/** Renewal shown in the directory: annual from today, monthly, or the trial end date. */
-export function renewalFor(plan: TenantPlan, from = new Date()) {
-  if (plan === "Standard") return "Monthly";
-  if (plan === "Pilot / Trial") return `Trial ends ${DATE.format(addDays(from, TRIAL_DAYS))}`;
+/**
+ * Renewal shown in the directory: the trial end date, monthly, or annual from today.
+ * BCMS tiers are read by name (trial / pilot) and billing period (month).
+ */
+export function renewalFor(plan: string, from = new Date(), billingPeriod?: string | null) {
+  if (plan === "Pilot / Trial" || /\b(trial|pilot)\b/i.test(plan)) return `Trial ends ${DATE.format(addDays(from, TRIAL_DAYS))}`;
+  if (plan === "Standard" || /month/i.test(billingPeriod ?? "")) return "Monthly";
   const next = new Date(from);
   next.setFullYear(next.getFullYear() + 1);
   return DATE.format(next);
@@ -482,7 +516,7 @@ export async function provisionTenant(input: ProvisionDraft, actorName: string):
     name: input.legalName.trim(),
     slug,
     plan: input.plan,
-    renewal: renewalFor(input.plan, now),
+    renewal: renewalFor(input.plan, now, input.planBillingPeriod),
     shards: 1,
     status: "Provisioning",
     entitlements,

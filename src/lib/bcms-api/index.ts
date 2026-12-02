@@ -328,3 +328,660 @@ export async function setPassword(
   const user = token && found ? sessionUserFrom(found) : null;
   return { ok: true, session: token && user ? { token, maxAgeSeconds: sessionSeconds(body!), user } : null };
 }
+
+/* ── tenants ───────────────────────────────────────────────────────────── */
+
+export type BcmsTenant = { slug: string; name: string; status: string };
+export type TenantLookupResult =
+  | { ok: true; tenant: BcmsTenant }
+  | { ok: false; status: 400 | 404 | 429 | 502; code: string; message: string };
+
+/** Tenant addresses: lowercase letters, digits and single hyphens. */
+export function tenantSlug(raw: string): string | null {
+  const slug = raw.trim().toLowerCase();
+  return /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(slug) ? slug : null;
+}
+
+/** `GET /tenants/{slug}`: the organisation that uses this address. The token is sent when there is one. */
+export async function getTenant(
+  config: BcmsApiConfig,
+  rawSlug: string,
+  token: string | null = null,
+  fetchImpl: typeof fetch = fetch,
+): Promise<TenantLookupResult> {
+  const unavailable = { ok: false, status: 502, code: "UNAVAILABLE", message: "BCMS is unavailable right now." } as const;
+  const slug = tenantSlug(rawSlug);
+  if (!slug) return { ok: false, status: 400, code: "BAD_SLUG", message: "Use lowercase letters, numbers and hyphens." };
+  if (!config.baseUrl) return unavailable;
+  const headers: Record<string, string> = { accept: "application/json" };
+  if (token) headers.authorization = `Bearer ${token}`;
+  let response: Response;
+  try {
+    response = await fetchImpl(`${config.baseUrl}/api/v1/tenants/${encodeURIComponent(slug)}`, {
+      headers,
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+      cache: "no-store",
+    });
+  } catch {
+    return unavailable;
+  }
+  const body = await readJson(response);
+  if (response.status === 404) {
+    const error = isObject(body?.error) ? body.error : null;
+    return { ok: false, status: 404, code: (error && text(error.code)) || "TENANT_NOT_FOUND", message: "No organisation uses this address." };
+  }
+  if (response.status === 429) return { ok: false, status: 429, code: "RATE_LIMITED", message: "Too many lookups. Wait a minute and try again." };
+  const found = response.ok && body ? (isObject(body.tenant) ? body.tenant : isObject(body.data) ? body.data : null) : null;
+  const name = found ? text(found.name) : null;
+  if (!found || !name) return unavailable;
+  return { ok: true, tenant: { slug: text(found.slug) ?? slug, name, status: text(found.status) ?? "unknown" } };
+}
+
+/* ── subscription tiers ────────────────────────────────────────────────── */
+
+export type SubscriptionTier = {
+  id: string;
+  name: string;
+  code: string | null;
+  description: string | null;
+  /** Price per billing period, as BCMS gives it (a number or a formatted string). */
+  price: string | null;
+  billingPeriod: string | null;
+  maxUsers: number | null;
+  features: string[];
+};
+export type SubscriptionTiersResult =
+  | { ok: true; tiers: SubscriptionTier[] }
+  | { ok: false; status: 401 | 403 | 429 | 502; code: string; message: string };
+
+const firstText = (item: Json, keys: string[]) => {
+  for (const key of keys) {
+    const value = item[key];
+    if (typeof value === "number" && Number.isFinite(value)) return String(value);
+    const found = text(value);
+    if (found) return found;
+  }
+  return null;
+};
+
+const firstNumber = (item: Json, keys: string[]) => {
+  for (const key of keys) {
+    const value = Number(item[key]);
+    if (item[key] != null && item[key] !== "" && Number.isFinite(value)) return value;
+  }
+  return null;
+};
+
+/** The list in any of the usual places: the body itself, `tiers`, `subscriptionTiers`, `items` or `data`. */
+function tierList(body: unknown): unknown[] | null {
+  if (Array.isArray(body)) return body;
+  if (!isObject(body)) return null;
+  for (const key of ["tiers", "subscriptionTiers", "subscription_tiers", "items", "data"]) {
+    const value = body[key];
+    if (Array.isArray(value)) return value;
+    if (isObject(value)) {
+      const inner = tierList(value);
+      if (inner) return inner;
+    }
+  }
+  return null;
+}
+
+function featureNames(item: Json): string[] {
+  const raw = item.features ?? item.entitlements ?? item.modules ?? item.featureFlags;
+  if (Array.isArray(raw)) {
+    return raw
+      .map((f) => (isObject(f) ? text(f.name) ?? text(f.label) ?? text(f.code) ?? text(f.key) : text(f)))
+      .filter((f): f is string => Boolean(f));
+  }
+  // { aiCoaching: true, reports: false } → the enabled ones
+  if (isObject(raw)) return Object.entries(raw).filter(([, on]) => on === true).map(([name]) => name);
+  return [];
+}
+
+export function subscriptionTierFrom(value: unknown): SubscriptionTier | null {
+  if (typeof value === "string" && value.trim()) {
+    const name = value.trim();
+    return { id: name, name, code: null, description: null, price: null, billingPeriod: null, maxUsers: null, features: [] };
+  }
+  if (!isObject(value)) return null;
+  const name = firstText(value, ["name", "label", "title", "displayName", "tier"]);
+  if (!name) return null;
+  const code = firstText(value, ["code", "key", "slug", "tierCode"]);
+  const amount = firstText(value, ["priceMonthly", "monthlyPrice", "price", "amount", "pricePerUser"]);
+  const currency = firstText(value, ["currency", "currencyCode"]);
+  return {
+    id: firstText(value, ["id", "_id", "tierId"]) ?? code ?? name,
+    name,
+    code,
+    description: firstText(value, ["description", "summary"]),
+    price: amount ? (currency ? `${amount} ${currency}` : amount) : null,
+    billingPeriod: firstText(value, ["billingPeriod", "billingCycle", "interval", "period"]),
+    maxUsers: firstNumber(value, ["maxUsers", "max_users", "userLimit", "seatLimit", "seats", "maxEmployees", "maxSeats"]),
+    features: featureNames(value),
+  };
+}
+
+/** `GET /organisations/subscription-tiers`: the plans an organisation can be on. Needs a signed-in token. */
+export async function getSubscriptionTiers(
+  config: BcmsApiConfig,
+  token: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<SubscriptionTiersResult> {
+  const unavailable = { ok: false, status: 502, code: "UNAVAILABLE", message: "BCMS is unavailable right now." } as const;
+  if (!config.baseUrl) return unavailable;
+  let response: Response;
+  try {
+    response = await fetchImpl(`${config.baseUrl}/api/v1/organisations/subscription-tiers`, {
+      headers: { authorization: `Bearer ${token}`, accept: "application/json" },
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+      cache: "no-store",
+    });
+  } catch {
+    return unavailable;
+  }
+  if (response.status === 401) return { ok: false, status: 401, code: "SESSION_ENDED", message: "Your session has ended. Please sign in again." };
+  if (response.status === 403) return { ok: false, status: 403, code: "FORBIDDEN", message: "BCMS did not allow this account to see subscription tiers." };
+  if (response.status === 429) return { ok: false, status: 429, code: "RATE_LIMITED", message: "Too many requests. Wait a minute and try again." };
+  if (!response.ok) return unavailable;
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch {
+    return unavailable;
+  }
+  const list = tierList(body);
+  if (!list) return unavailable;
+  return { ok: true, tiers: list.map(subscriptionTierFrom).filter((t): t is SubscriptionTier => t !== null) };
+}
+
+/* ── creating an organisation ──────────────────────────────────────────── */
+
+/** The body of `POST /organisations`, exactly as BCMS takes it. */
+export type CreateOrganisationInput = {
+  name: string;
+  slug: string;
+  /** A tier code from /organisations/subscription-tiers, e.g. "STANDARD". */
+  subscriptionTier: string;
+  /** Feature codes, e.g. "ld_library", "ai_coaching". */
+  features: string[];
+  admin: { name: string; email: string };
+};
+
+export type CreatedOrganisation = {
+  id: string | null;
+  name: string;
+  slug: string;
+  subscriptionTier: string | null;
+  status: string | null;
+  features: string[];
+  admin: { name: string | null; email: string | null };
+  /** First-admin setup details, when BCMS returns them. Shown once, never stored. */
+  activationCode: string | null;
+  inviteUrl: string | null;
+};
+
+export type CreateOrganisationResult =
+  | { ok: true; organisation: CreatedOrganisation }
+  | { ok: false; status: 400 | 401 | 403 | 409 | 429 | 502; code: string; message: string; fields?: Record<string, string> };
+
+function createdOrganisationFrom(body: Json, input: CreateOrganisationInput): CreatedOrganisation {
+  const data = isObject(body.data) ? body.data : null;
+  const org =
+    (isObject(body.organisation) && body.organisation) ||
+    (isObject(body.organization) && body.organization) ||
+    (data && isObject(data.organisation) && data.organisation) ||
+    (data && isObject(data.organization) && data.organization) ||
+    data ||
+    body;
+  const adminObject =
+    (isObject(body.admin) && body.admin) || (data && isObject(data.admin) && data.admin) || (isObject(org.admin) && org.admin) || null;
+  const places = [adminObject, data, body].filter(isObject);
+  const firstIn = (keys: string[]) => {
+    for (const place of places) {
+      const found = firstText(place, keys);
+      if (found) return found;
+    }
+    return null;
+  };
+  const tier = org.subscriptionTier;
+  return {
+    id: firstText(org, ["id", "_id", "organisationId", "organizationId"]),
+    name: text(org.name) ?? input.name,
+    slug: text(org.slug) ?? input.slug,
+    subscriptionTier: (isObject(tier) ? firstText(tier, ["code", "name"]) : text(tier)) ?? input.subscriptionTier,
+    status: text(org.status),
+    features: Array.isArray(org.features) ? org.features.map((f) => (isObject(f) ? text(f.code) ?? text(f.name) : text(f))).filter((f): f is string => Boolean(f)) : input.features,
+    admin: {
+      name: (adminObject && text(adminObject.name)) ?? input.admin.name,
+      email: (adminObject && text(adminObject.email)) ?? input.admin.email,
+    },
+    activationCode: firstIn(["activationCode", "inviteCode", "setupCode"]),
+    inviteUrl: firstIn(["inviteUrl", "inviteLink", "activationUrl", "activationLink", "setupUrl"]),
+  };
+}
+
+/** Field problems from a BCMS validation error: `details: [{ path, message }]`, path as "admin.email" or ["admin", "email"]. */
+function fieldErrors(body: Json | null): Record<string, string> | undefined {
+  const error = body && isObject(body.error) ? body.error : null;
+  if (!error || !Array.isArray(error.details)) return undefined;
+  const fields: Record<string, string> = {};
+  for (const detail of error.details) {
+    if (!isObject(detail)) continue;
+    const path = Array.isArray(detail.path) ? detail.path.join(".") : text(detail.path) ?? text(detail.field);
+    const message = text(detail.message);
+    if (path && message && !fields[path]) fields[path] = message;
+  }
+  return Object.keys(fields).length ? fields : undefined;
+}
+
+/** `POST /organisations`: creates the organisation and its first HR Admin. Never retried: it is not idempotent. */
+export async function createOrganisation(
+  config: BcmsApiConfig,
+  token: string,
+  input: CreateOrganisationInput,
+  fetchImpl: typeof fetch = fetch,
+): Promise<CreateOrganisationResult> {
+  const unavailable = { ok: false, status: 502, code: "UNAVAILABLE", message: "BCMS is unavailable right now. The organisation may not have been created; check the Tenant Directory before trying again." } as const;
+  if (!config.baseUrl) return unavailable;
+  let response: Response;
+  try {
+    response = await fetchImpl(`${config.baseUrl}/api/v1/organisations`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, accept: "application/json", "content-type": "application/json" },
+      body: JSON.stringify(input),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+      cache: "no-store",
+    });
+  } catch {
+    return unavailable;
+  }
+  const body = await readJson(response);
+  const error = body && isObject(body.error) ? body.error : null;
+  const backendMessage = error ? text(error.message) : null;
+  const backendCode = error ? text(error.code) : null;
+  if (response.ok) return { ok: true, organisation: createdOrganisationFrom(body ?? {}, input) };
+  switch (response.status) {
+    case 400:
+    case 422:
+      return { ok: false, status: 400, code: backendCode ?? "BAD_REQUEST", message: backendMessage ?? "BCMS did not accept these details.", fields: fieldErrors(body) };
+    case 409:
+      return { ok: false, status: 409, code: backendCode ?? "CONFLICT", message: backendMessage ?? "That address or admin email is already in use.", fields: fieldErrors(body) };
+    case 401:
+      return { ok: false, status: 401, code: "SESSION_ENDED", message: "Your session has ended. Please sign in again." };
+    case 403:
+      return { ok: false, status: 403, code: "FORBIDDEN", message: backendMessage ?? "BCMS did not allow this account to create organisations." };
+    case 429:
+      return { ok: false, status: 429, code: "RATE_LIMITED", message: "Too many requests. Wait a minute and try again." };
+    default:
+      return unavailable;
+  }
+}
+
+/* ── listing and editing organisations ─────────────────────────────────── */
+
+export type BcmsOrganisation = {
+  id: string;
+  name: string;
+  slug: string | null;
+  /** Tier code, e.g. "STANDARD". */
+  subscriptionTier: string | null;
+  status: string | null;
+  /** False when the organisation is suspended; null when BCMS does not say. */
+  isActive: boolean | null;
+  /** Feature codes, e.g. "ld_library". */
+  features: string[];
+  admin: { name: string | null; email: string | null };
+};
+
+/** Only the fields being changed. Admin fields are changed one by one, e.g. `{ admin: { email } }`. */
+export type OrganisationPatch = {
+  name?: string;
+  /** Drafts only, usually: the workspace address of a live organisation rarely changes. */
+  slug?: string;
+  subscriptionTier?: string;
+  features?: string[];
+  admin?: { name?: string; email?: string };
+  /** false suspends the organisation; true reactivates it. */
+  isActive?: boolean;
+};
+
+type OrgFailure = { ok: false; status: 400 | 401 | 403 | 404 | 409 | 429 | 502; code: string; message: string; fields?: Record<string, string> };
+export type OrganisationsResult = { ok: true; organisations: BcmsOrganisation[] } | OrgFailure;
+export type UpdateOrganisationResult = { ok: true; organisation: BcmsOrganisation } | OrgFailure;
+
+export function organisationFrom(value: unknown): BcmsOrganisation | null {
+  if (!isObject(value)) return null;
+  const id = firstText(value, ["id", "_id", "organisationId", "organizationId"]);
+  // A draft may have only a slug so far.
+  const name = text(value.name) ?? text(value.slug);
+  if (!id || !name) return null;
+  const tier = value.subscriptionTier ?? value.tier ?? value.plan;
+  const activeFlag = value.isActive ?? value.active;
+  const isActive = typeof activeFlag === "boolean" ? activeFlag : null;
+  const admin =
+    (isObject(value.admin) && value.admin) ||
+    (isObject(value.primaryAdmin) && value.primaryAdmin) ||
+    (Array.isArray(value.admins) && isObject(value.admins[0]) ? value.admins[0] : null);
+  return {
+    id,
+    name,
+    slug: text(value.slug),
+    subscriptionTier: isObject(tier) ? firstText(tier, ["code", "name"]) : text(tier),
+    status: text(value.status) ?? (isActive === false ? "suspended" : isActive === true ? "active" : null),
+    isActive,
+    features: Array.isArray(value.features)
+      ? value.features.map((f) => (isObject(f) ? text(f.code) ?? text(f.name) : text(f))).filter((f): f is string => Boolean(f))
+      : [],
+    admin: { name: admin ? text(admin.name) : null, email: admin ? text(admin.email) : text(value.adminEmail) },
+  };
+}
+
+/** The organisation in a reply: bare, or under `organisation` / `organization` / `data`. */
+function organisationIn(body: Json | null): BcmsOrganisation | null {
+  if (!body) return null;
+  const data = isObject(body.data) ? body.data : null;
+  for (const place of [body.organisation, body.organization, data?.organisation, data?.organization, data, body]) {
+    const found = organisationFrom(place);
+    if (found) return found;
+  }
+  return null;
+}
+
+function orgFailure(response: Response, body: Json | null, notFound: string): OrgFailure {
+  const error = body && isObject(body.error) ? body.error : null;
+  const message = error ? text(error.message) : null;
+  const code = error ? text(error.code) : null;
+  switch (response.status) {
+    case 400:
+    case 422:
+      return { ok: false, status: 400, code: code ?? "BAD_REQUEST", message: message ?? "BCMS did not accept these details.", fields: fieldErrors(body) };
+    case 401:
+      return { ok: false, status: 401, code: "SESSION_ENDED", message: "Your session has ended. Please sign in again." };
+    case 403:
+      return { ok: false, status: 403, code: "FORBIDDEN", message: message ?? "BCMS did not allow this account to do that." };
+    case 404:
+      return { ok: false, status: 404, code: code ?? "NOT_FOUND", message: notFound };
+    case 409:
+      return { ok: false, status: 409, code: code ?? "CONFLICT", message: message ?? "That conflicts with another organisation.", fields: fieldErrors(body) };
+    case 429:
+      return { ok: false, status: 429, code: "RATE_LIMITED", message: "Too many requests. Wait a minute and try again." };
+    default:
+      return { ok: false, status: 502, code: "UNAVAILABLE", message: "BCMS is unavailable right now." };
+  }
+}
+
+/** The list in a reply: the body itself, or under `organisations` / `organizations` / `items` / `data` (one level deep). */
+function organisationList(raw: unknown): unknown[] | null {
+  if (Array.isArray(raw)) return raw;
+  if (!isObject(raw)) return null;
+  for (const place of [raw, isObject(raw.data) ? raw.data : null]) {
+    if (!place) continue;
+    for (const key of ["organisations", "organizations", "items", "data"]) {
+      if (Array.isArray(place[key])) return place[key] as unknown[];
+    }
+  }
+  return null;
+}
+
+/** `GET /organisations`: the organisations a Platform Super Admin can see (follows `next_cursor`/`nextCursor`, up to 10 pages). */
+export async function listOrganisations(
+  config: BcmsApiConfig,
+  token: string,
+  filter: { status?: string; search?: string } = {},
+  fetchImpl: typeof fetch = fetch,
+): Promise<OrganisationsResult> {
+  const unavailable = { ok: false, status: 502, code: "UNAVAILABLE", message: "BCMS is unavailable right now." } as const;
+  if (!config.baseUrl) return unavailable;
+  const organisations: BcmsOrganisation[] = [];
+  let cursor: string | null = null;
+  for (let page = 0; page < 10; page++) {
+    const url = new URL(`${config.baseUrl}/api/v1/organisations`);
+    if (filter.status) url.searchParams.set("status", filter.status);
+    if (filter.search) url.searchParams.set("search", filter.search);
+    if (cursor) url.searchParams.set("cursor", cursor);
+    let response: Response;
+    try {
+      response = await fetchImpl(url.toString(), {
+        headers: { authorization: `Bearer ${token}`, accept: "application/json" },
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+        cache: "no-store",
+      });
+    } catch {
+      return unavailable;
+    }
+    let raw: unknown = null;
+    try {
+      raw = await response.json();
+    } catch {
+      raw = null;
+    }
+    const body = isObject(raw) ? raw : null;
+    if (!response.ok) return orgFailure(response, body, "BCMS has no organisation list.");
+    const list = organisationList(raw);
+    if (!list) return unavailable;
+    organisations.push(...list.map(organisationFrom).filter((o): o is BcmsOrganisation => o !== null));
+    cursor = body ? firstText(body, ["next_cursor", "nextCursor"]) ?? (isObject(body.meta) ? firstText(body.meta, ["next_cursor", "nextCursor"]) : null) : null;
+    if (!cursor) break;
+  }
+  return { ok: true, organisations };
+}
+
+/** `GET /organisations/{id}`: one organisation (or draft) in full. */
+export async function getOrganisation(config: BcmsApiConfig, token: string, id: string, fetchImpl: typeof fetch = fetch): Promise<UpdateOrganisationResult> {
+  const unavailable = { ok: false, status: 502, code: "UNAVAILABLE", message: "BCMS is unavailable right now." } as const;
+  if (!config.baseUrl) return unavailable;
+  let response: Response;
+  try {
+    response = await fetchImpl(`${config.baseUrl}/api/v1/organisations/${encodeURIComponent(id)}`, {
+      headers: { authorization: `Bearer ${token}`, accept: "application/json" },
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+      cache: "no-store",
+    });
+  } catch {
+    return unavailable;
+  }
+  const body = await readJson(response);
+  if (!response.ok) return orgFailure(response, body, "That organisation does not exist in BCMS.");
+  const organisation = organisationIn(body);
+  return organisation ? { ok: true, organisation } : unavailable;
+}
+
+/** `PATCH /organisations/{id}` with only the changed fields. Not retried. */
+export async function updateOrganisation(
+  config: BcmsApiConfig,
+  token: string,
+  id: string,
+  patch: OrganisationPatch,
+  fetchImpl: typeof fetch = fetch,
+): Promise<UpdateOrganisationResult> {
+  const unavailable = { ok: false, status: 502, code: "UNAVAILABLE", message: "BCMS is unavailable right now. Reload the list to see whether the change was saved." } as const;
+  if (!config.baseUrl) return unavailable;
+  let response: Response;
+  try {
+    response = await fetchImpl(`${config.baseUrl}/api/v1/organisations/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      headers: { authorization: `Bearer ${token}`, accept: "application/json", "content-type": "application/json" },
+      body: JSON.stringify(patch),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+      cache: "no-store",
+    });
+  } catch {
+    return unavailable;
+  }
+  const body = await readJson(response);
+  if (!response.ok) return orgFailure(response, body, "That organisation no longer exists in BCMS.");
+  const organisation = organisationIn(body);
+  // A reply without the organisation still means it was saved; the caller reloads the list.
+  return organisation ? { ok: true, organisation } : { ok: true, organisation: { id, name: patch.name ?? "", slug: patch.slug ?? null, subscriptionTier: patch.subscriptionTier ?? null, status: null, isActive: patch.isActive ?? null, features: patch.features ?? [], admin: { name: patch.admin?.name ?? null, email: patch.admin?.email ?? null } } };
+}
+
+/* ── organisation drafts ───────────────────────────────────────────────── */
+
+/** `POST /organisations/drafts`: any part of a new organisation, e.g. `{ name, slug, subscriptionTier, admin: { name } }`. */
+export type OrganisationDraftInput = {
+  name?: string;
+  slug?: string;
+  subscriptionTier?: string;
+  features?: string[];
+  admin?: { name?: string; email?: string };
+};
+
+export type OrganisationDraft = { id: string | null; name: string | null; slug: string | null; status: string | null };
+
+export type OrganisationDraftResult = { ok: true; draft: OrganisationDraft } | OrgFailure;
+
+/** Saves a partly filled organisation as a draft in BCMS. Not retried: each call may create a draft. */
+export async function createOrganisationDraft(
+  config: BcmsApiConfig,
+  token: string,
+  input: OrganisationDraftInput,
+  fetchImpl: typeof fetch = fetch,
+): Promise<OrganisationDraftResult> {
+  const unavailable = { ok: false, status: 502, code: "UNAVAILABLE", message: "BCMS is unavailable right now. The draft may not have been saved." } as const;
+  if (!config.baseUrl) return unavailable;
+  let response: Response;
+  try {
+    response = await fetchImpl(`${config.baseUrl}/api/v1/organisations/drafts`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, accept: "application/json", "content-type": "application/json" },
+      body: JSON.stringify(input),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+      cache: "no-store",
+    });
+  } catch {
+    return unavailable;
+  }
+  const body = await readJson(response);
+  if (!response.ok) return orgFailure(response, body, "BCMS cannot save organisation drafts.");
+  const data = body && isObject(body.data) ? body.data : null;
+  const draft =
+    [body?.draft, data?.draft, body?.organisation, body?.organization, data?.organisation, data?.organization, data, body].find(
+      (place): place is Json => isObject(place) && Boolean(firstText(place, ["id", "_id", "draftId", "organisationId"]) ?? text(place.name)),
+    ) ?? null;
+  return {
+    ok: true,
+    draft: {
+      id: draft ? firstText(draft, ["id", "_id", "draftId", "organisationId"]) : null,
+      name: (draft && text(draft.name)) ?? input.name ?? null,
+      slug: (draft && text(draft.slug)) ?? input.slug ?? null,
+      status: draft ? text(draft.status) : null,
+    },
+  };
+}
+
+/* ── platform overview (Super Admin dashboard) ─────────────────────────── */
+
+export type OverviewStat = { key: string; label: string; value: number };
+export type OverviewPoint = { label: string; values: Record<string, number> };
+export type OverviewOrganisation = { id: string | null; name: string; subscriptionTier: string | null; status: string | null; users: number | null };
+export type PlatformOverview = {
+  /** Headline counts, e.g. total / active / suspended organisations, users. */
+  stats: OverviewStat[];
+  /** One point per month, oldest first; each with one or more counts. */
+  trend: OverviewPoint[];
+  /** The organisations the overview lists (top or most recent), at most `limit`. */
+  organisations: OverviewOrganisation[];
+};
+export type PlatformOverviewResult = { ok: true; overview: PlatformOverview } | OrgFailure;
+
+/** "activeOrganisations" / "active_organisations" → "Active organisations". */
+export function labelFromKey(key: string) {
+  const words = key.replace(/_/g, " ").replace(/([a-z0-9])([A-Z])/g, "$1 $2").trim().toLowerCase();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+const finite = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : null);
+
+function overviewStats(data: Json): OverviewStat[] {
+  const place = [data.stats, data.totals, data.summary, data.kpis, data.counts].find(isObject) ?? data;
+  const stats: OverviewStat[] = [];
+  for (const [key, raw] of Object.entries(place)) {
+    // { organisations: { total: 12, active: 10 } } → "Organisations: total", "Organisations: active"
+    if (isObject(raw)) {
+      for (const [inner, value] of Object.entries(raw)) {
+        const n = finite(value);
+        if (n !== null) stats.push({ key: `${key}.${inner}`, label: `${labelFromKey(key)}: ${labelFromKey(inner).toLowerCase()}`, value: n });
+      }
+      continue;
+    }
+    const n = finite(raw);
+    if (n !== null) stats.push({ key, label: labelFromKey(key), value: n });
+  }
+  return stats;
+}
+
+const MONTH_KEYS = ["month", "label", "period", "date", "monthStart"];
+
+function overviewTrend(data: Json): OverviewPoint[] {
+  const list = [data.trend, data.monthly, data.months, data.growth, data.series, data.activity, data.timeline].find(Array.isArray) as unknown[] | undefined;
+  if (!list) return [];
+  return list.filter(isObject).flatMap((item) => {
+    const label = firstText(item, MONTH_KEYS);
+    if (!label) return [];
+    const values: Record<string, number> = {};
+    for (const [key, value] of Object.entries(item)) {
+      const n = finite(value);
+      if (n !== null && !MONTH_KEYS.includes(key) && key !== "year") values[key] = n;
+    }
+    return Object.keys(values).length > 0 ? [{ label, values }] : [];
+  });
+}
+
+function overviewOrganisations(data: Json): OverviewOrganisation[] {
+  const list = [
+    data.topOrganisations,
+    data.topOrganizations,
+    data.recentOrganisations,
+    data.recentOrganizations,
+    data.organisations,
+    data.organizations,
+    data.top,
+    data.recent,
+  ].find(Array.isArray) as unknown[] | undefined;
+  if (!list) return [];
+  return list.filter(isObject).flatMap((item) => {
+    const name = text(item.name) ?? text(item.slug);
+    if (!name) return [];
+    const tier = item.subscriptionTier ?? item.tier;
+    const activeFlag = item.isActive ?? item.active;
+    return [
+      {
+        id: firstText(item, ["id", "_id", "organisationId"]),
+        name,
+        subscriptionTier: isObject(tier) ? firstText(tier, ["code", "name"]) : text(tier),
+        status: text(item.status) ?? (activeFlag === false ? "suspended" : activeFlag === true ? "active" : null),
+        users: firstNumber(item, ["users", "userCount", "usersCount", "employees", "memberCount", "seats"]),
+      },
+    ];
+  });
+}
+
+/** `GET /platform/overview?months=&limit=`: the Platform Super Admin dashboard. */
+export async function getPlatformOverview(
+  config: BcmsApiConfig,
+  token: string,
+  query: { months: number; limit: number },
+  fetchImpl: typeof fetch = fetch,
+): Promise<PlatformOverviewResult> {
+  const unavailable = { ok: false, status: 502, code: "UNAVAILABLE", message: "BCMS is unavailable right now." } as const;
+  if (!config.baseUrl) return unavailable;
+  const url = new URL(`${config.baseUrl}/api/v1/platform/overview`);
+  url.searchParams.set("months", String(query.months));
+  url.searchParams.set("limit", String(query.limit));
+  let response: Response;
+  try {
+    response = await fetchImpl(url.toString(), {
+      headers: { authorization: `Bearer ${token}`, accept: "application/json" },
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+      cache: "no-store",
+    });
+  } catch {
+    return unavailable;
+  }
+  const body = await readJson(response);
+  if (!response.ok) return orgFailure(response, body, "BCMS has no platform overview.");
+  if (!body) return unavailable;
+  const data = isObject(body.data) ? body.data : body;
+  return { ok: true, overview: { stats: overviewStats(data), trend: overviewTrend(data), organisations: overviewOrganisations(data) } };
+}

@@ -12,6 +12,7 @@ import {
   getProvisioningDraft,
   listAuditEvents,
   PLAN_ENTITLEMENTS,
+  planDefaults,
   provisionTenant,
   PROVISIONING_SECONDS,
   renewalFor,
@@ -64,7 +65,26 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
+
+/** What this app's /api/bcms/organisations/subscription-tiers route answers in a test. */
+function bcmsTiers(reply: { status: number; body: unknown }) {
+  const fetchMock = vi.fn(async () => new Response(JSON.stringify(reply.body), { status: reply.status, headers: { "content-type": "application/json" } }));
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+const SIGNED_OUT = { status: 401, body: { error: { code: "SIGNED_OUT", message: "Sign in with BCMS to continue." } } };
+const tierSelect = async () => {
+  const select = screen.getByLabelText("Subscription Tier") as HTMLSelectElement;
+  await waitFor(() => expect(select.disabled).toBe(false));
+  return select;
+};
+const checkedFeatures = () =>
+  screen
+    .getAllByRole("checkbox")
+    .filter((box) => (box as HTMLInputElement).checked)
+    .map((box) => box.closest("label")!.querySelector("span span")!.textContent);
 
 describe("Provisioning form", () => {
   it("saves a partly filled draft without validating it", async () => {
@@ -76,22 +96,185 @@ describe("Provisioning form", () => {
     expect(screen.queryByText("Enter the admin name")).toBeNull();
   });
 
-  it("offers every platform feature and applies the plan's defaults", async () => {
+  it("offers every platform feature and, without BCMS, the sample plans' defaults", async () => {
+    bcmsTiers(SIGNED_OUT);
     const user = userEvent.setup();
     render(<ProvisionTenantView />);
     expect(screen.getByRole("checkbox", { name: /Talent Assessment/ })).toBeTruthy();
-    expect(screen.getAllByRole("checkbox")).toHaveLength(7);
+    expect(screen.getAllByRole("checkbox")).toHaveLength(6);
 
-    await user.selectOptions(screen.getByLabelText("Subscription Tier"), "Standard");
-    const checked = screen
-      .getAllByRole("checkbox")
-      .filter((box) => (box as HTMLInputElement).checked)
-      .map((box) => box.closest("label")!.querySelector("span span")!.textContent);
-    expect(checked).toEqual(["L&D Library", "Assessments", "Reports"]);
+    await user.selectOptions(await tierSelect(), "Standard");
+    expect(screen.getByText("Sample plans: Sign in with BCMS to continue.")).toBeTruthy();
+    expect(checkedFeatures()).toEqual(["L&D Library", "Assessments", "Reports"]);
     expect(screen.getByText(/Standard defaults/)).toBeTruthy();
 
     await user.click(screen.getByRole("checkbox", { name: /AI Coaching/ }));
     expect(screen.getByText(/Customised from the Standard defaults/)).toBeTruthy();
+  });
+});
+
+describe("Subscription tiers from BCMS", () => {
+  const TIERS = {
+    status: 200,
+    body: {
+      tiers: [
+        { id: "t1", name: "Growth", billingPeriod: "month", features: ["ai_coaching", "reports"] },
+        { id: "t2", name: "Scale", features: [] },
+      ],
+    },
+  };
+
+  it("lists the BCMS tiers and applies the features each one lists", async () => {
+    const fetchMock = bcmsTiers(TIERS);
+    const user = userEvent.setup();
+    render(<ProvisionTenantView />);
+    const select = await tierSelect();
+    expect(fetchMock).toHaveBeenCalledWith("/api/bcms/organisations/subscription-tiers", expect.anything());
+    expect([...select.options].map((o) => o.value)).toEqual(["Growth", "Scale"]);
+    // The sample default gives way to the first BCMS tier.
+    expect(select.value).toBe("Growth");
+    await waitFor(() => expect(checkedFeatures()).toEqual(["AI Coaching", "Reports"]));
+    expect(screen.getByText(/Growth defaults/)).toBeTruthy();
+
+    // A tier with no features this app knows keeps the current choice and says so.
+    await user.selectOptions(select, "Scale");
+    expect(checkedFeatures()).toEqual(["AI Coaching", "Reports"]);
+    expect(screen.getByText(/Scale lists no features this app recognises/)).toBeTruthy();
+  });
+
+  it("creates the organisation in BCMS with tier and feature codes", async () => {
+    const tiers = { tiers: [{ id: "t1", name: "Standard", code: "STANDARD", features: ["ld_library", "assessments", "reports"] }] };
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/bcms/organisations" && init?.method === "POST") {
+        const sent = JSON.parse(String(init.body));
+        return new Response(
+          JSON.stringify({ organisation: { id: "org_1", name: sent.name, slug: sent.slug, subscriptionTier: sent.subscriptionTier, status: "active", features: sent.features, admin: sent.admin, activationCode: null, inviteUrl: null } }),
+          { status: 201, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify(tiers), { status: 200, headers: { "content-type": "application/json" } });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    render(<ProvisionTenantView />);
+    await tierSelect();
+    // BCMS decides how the first admin is invited.
+    expect(screen.queryByLabelText("Account setup")).toBeNull();
+    await user.click(screen.getByRole("checkbox", { name: /AI Coaching/ }));
+    await user.type(screen.getByLabelText("Legal Entity Name"), "Acme Corp");
+    await user.type(screen.getByLabelText("Tenant URL Slug"), "acme");
+    await user.type(screen.getByLabelText("Admin Name"), "Ada Admin");
+    await user.type(screen.getByLabelText("Admin Email"), "ada@acme.com");
+    await user.click(screen.getByRole("button", { name: "Provision Resources" }));
+
+    await waitFor(() => expect(screen.getByLabelText("Created organisation")).toBeTruthy());
+    const post = fetchMock.mock.calls.find(([url, init]) => url === "/api/bcms/organisations" && init?.method === "POST")!;
+    expect(JSON.parse(String(post[1]!.body))).toEqual({
+      name: "Acme Corp",
+      slug: "acme",
+      subscriptionTier: "STANDARD",
+      features: ["ai_coaching", "ld_library", "assessments", "reports"],
+      admin: { name: "Ada Admin", email: "ada@acme.com" },
+    });
+    // Nothing is added to the sample tenants.
+    expect(tenantForOrganisation("org-acme")).toBeNull();
+    expect(within(screen.getByLabelText("Created organisation")).getByText(/Ada Admin \(ada@acme.com\)/)).toBeTruthy();
+  });
+
+  it("shows BCMS's field problems on the form", async () => {
+    const tiers = { tiers: [{ id: "t1", name: "Standard", code: "STANDARD", features: ["reports"] }] };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) =>
+        url === "/api/bcms/organisations" && init?.method === "POST"
+          ? new Response(JSON.stringify({ error: { code: "SLUG_TAKEN", message: "That address is taken.", fields: { slug: "Already in use" } } }), { status: 409 })
+          : new Response(JSON.stringify(tiers), { status: 200 }),
+      ),
+    );
+    const user = userEvent.setup();
+    render(<ProvisionTenantView />);
+    await tierSelect();
+    await user.type(screen.getByLabelText("Legal Entity Name"), "Acme Corp");
+    await user.type(screen.getByLabelText("Tenant URL Slug"), "acme");
+    await user.type(screen.getByLabelText("Admin Name"), "Ada Admin");
+    await user.type(screen.getByLabelText("Admin Email"), "ada@acme.com");
+    await user.click(screen.getByRole("button", { name: "Provision Resources" }));
+    await waitFor(() => expect(screen.getByText("Already in use")).toBeTruthy());
+    expect(screen.queryByLabelText("Created organisation")).toBeNull();
+  });
+
+  it("saves a draft in BCMS with only the fields filled in", async () => {
+    const tiers = {
+      tiers: [
+        { id: "t1", name: "Standard", code: "STANDARD", features: ["reports"] },
+        { id: "t2", name: "Pilot / Trial", code: "PILOT_TRIAL", features: ["ai_coaching"] },
+      ],
+    };
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) =>
+      url === "/api/bcms/organisations/drafts" && init?.method === "POST"
+        ? new Response(JSON.stringify({ draft: { id: "draft_1", name: "Globex Ltd", slug: "globex", status: "draft" } }), { status: 201 })
+        : new Response(JSON.stringify(tiers), { status: 200 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    render(<ProvisionTenantView />);
+    await user.selectOptions(await tierSelect(), "Pilot / Trial");
+    await user.type(screen.getByLabelText("Legal Entity Name"), "Globex Ltd");
+    await user.type(screen.getByLabelText("Tenant URL Slug"), "globex");
+    await user.type(screen.getByLabelText("Admin Name"), "Gary Globex");
+    await user.click(screen.getByRole("button", { name: "Save Draft" }));
+
+    await waitFor(() => expect(screen.getByText(/Draft saved in BCMS \(ID draft_1\)/)).toBeTruthy());
+    const post = fetchMock.mock.calls.find(([url, init]) => url === "/api/bcms/organisations/drafts" && init?.method === "POST")!;
+    expect(JSON.parse(String(post[1]!.body))).toEqual({ name: "Globex Ltd", slug: "globex", subscriptionTier: "PILOT_TRIAL", admin: { name: "Gary Globex" } });
+    // Nothing was kept as a local draft.
+    expect(getProvisioningDraft()).toBeNull();
+  });
+
+  it("continues a BCMS draft and updates it instead of creating another", async () => {
+    const tiers = { tiers: [{ id: "t1", name: "Standard", code: "STANDARD", features: ["reports"] }, { id: "t2", name: "Pilot / Trial", code: "PILOT_TRIAL", features: [] }] };
+    const draft = { id: "d1", name: "Globex Ltd", slug: "globex", subscriptionTier: "PILOT_TRIAL", status: "draft", features: [], admin: { name: "Gary Globex", email: null } };
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+      if (url === "/api/bcms/organisations/subscription-tiers") return ok(tiers);
+      if (url === "/api/bcms/organisations?status=draft") return ok({ organisations: [draft] });
+      if (url === "/api/bcms/organisations/d1" && init?.method === "PATCH") return ok({ organisation: { ...draft, ...JSON.parse(String(init.body)) } });
+      if (url === "/api/bcms/organisations/d1") return ok({ organisation: draft });
+      return new Response("{}", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    render(<ProvisionTenantView />);
+    await tierSelect();
+    await user.click(await screen.findByRole("button", { name: "Continue Globex Ltd" }));
+
+    // The draft fills the form.
+    await waitFor(() => expect((screen.getByLabelText("Legal Entity Name") as HTMLInputElement).value).toBe("Globex Ltd"));
+    expect((screen.getByLabelText("Tenant URL Slug") as HTMLInputElement).value).toBe("globex");
+    expect((screen.getByLabelText("Subscription Tier") as HTMLSelectElement).value).toBe("Pilot / Trial");
+    expect((screen.getByLabelText("Admin Name") as HTMLInputElement).value).toBe("Gary Globex");
+    expect(screen.getByText(/Continuing draft/)).toBeTruthy();
+
+    // Saving with nothing changed sends nothing.
+    await user.click(screen.getByRole("button", { name: "Save Draft" }));
+    await waitFor(() => expect((screen.getByRole("button", { name: "Save Draft" }) as HTMLButtonElement).disabled).toBe(false));
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PATCH")).toBe(false);
+
+    await user.type(screen.getByLabelText("Admin Email"), "gary@globex.com");
+    await user.click(screen.getByRole("button", { name: "Save Draft" }));
+    await waitFor(() => expect(screen.getByText(/Saving again updates it/)).toBeTruthy());
+    const patch = fetchMock.mock.calls.find(([url, init]) => url === "/api/bcms/organisations/d1" && init?.method === "PATCH")!;
+    // Only what changed since the draft was loaded.
+    expect(JSON.parse(String(patch[1]!.body))).toEqual({ admin: { email: "gary@globex.com" } });
+    expect(fetchMock.mock.calls.some(([url, init]) => url === "/api/bcms/organisations/drafts" && init?.method === "POST")).toBe(false);
+  });
+
+  it("reads BCMS tier features loosely and trial tiers by name", () => {
+    expect(planDefaults("Growth", ["AI-Coaching", "l&d library", "unknown"])).toEqual(["AI Coaching", "L&D Library"]);
+    expect(planDefaults("Standard")).toEqual([...PLAN_ENTITLEMENTS.Standard]);
+    expect(planDefaults("Scale", [])).toBeNull();
+    expect(renewalFor("Free Trial", new Date(2026, 10, 23, 12))).toBe("Trial ends 23 Dec 2026");
+    expect(renewalFor("Growth", new Date(), "monthly")).toBe("Monthly");
   });
 });
 

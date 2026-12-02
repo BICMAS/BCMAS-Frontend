@@ -775,7 +775,7 @@ export const navigationByPortal: Record<UserPortal, NavigationConfig> = {
 
 /**
  * Menu paths owned by each tenant feature (the Platform Super Admin turns features on per tenant).
- * Paths not listed here are core and always shown. Multi-BU and SAML have no menus of their own.
+ * Paths not listed here are core and always shown. Multi-BU has no menu of its own.
  */
 export const FEATURE_ROUTES: Record<string, string[]> = {
   "AI Coaching": ["/ai/coaching"],
