@@ -7,10 +7,10 @@
  * only in server environment variables (never `NEXT_PUBLIC_*`).
  *
  * Credentials:
- *  - production: the platform session token from the httpOnly cookie set by the real
- *    authentication system (`AI_SESSION_COOKIE`, default `cfp_session`), forwarded as a bearer
- *    token. The frontend has no real authentication yet, so until it exists, live calls in
- *    production are rejected with 401 rather than impersonating anyone.
+ *  - production: the BCMS session token from the httpOnly cookie set at sign-in
+ *    (`AI_SESSION_COOKIE`, else `AUTH_SESSION_COOKIE`, default `bcms_session`), forwarded as a
+ *    bearer token. Without that cookie, live calls are rejected with 401 rather than
+ *    impersonating anyone.
  *  - local development only (`AI_DEV_AUTH=true`, never in production): the mock persona named
  *    by the `x-cfp-dev-user` header is exchanged for a dev token from the AI service's
  *    `/v1/_dev/tokens`, cached server-side.
@@ -35,7 +35,8 @@ export function bffConfig(env: Record<string, string | undefined> = process.env)
   return {
     serviceUrl: env.AI_SERVICE_URL ? env.AI_SERVICE_URL.replace(/\/+$/, "") : null,
     devAuth: !production && env.AI_DEV_AUTH === "true",
-    sessionCookie: env.AI_SESSION_COOKIE || "cfp_session",
+    // The BCMS sign-in cookie (see src/lib/bcms-api), so AI calls carry the signed-in person's token.
+    sessionCookie: env.AI_SESSION_COOKIE || env.AUTH_SESSION_COOKIE || "bcms_session",
     production,
     timeoutMs: Number.isFinite(timeout) && timeout > 0 ? timeout : DEFAULT_TIMEOUT_MS,
   };
