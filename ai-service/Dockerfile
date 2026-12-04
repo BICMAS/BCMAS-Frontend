@@ -47,6 +47,10 @@ CMD ["uvicorn", "cfp_ai.main:app", "--host", "0.0.0.0", "--port", "8000", "--rel
 # ── runtime (production) ─────────────────────────────────────────────────────────────
 FROM base AS runtime
 ARG RELEASE=unknown
+# Demo builds only: KEEP_MOCK_BACKEND=true keeps the mock backend so a dev-mode demo
+# (CFP_AI_ENV=dev, CFP_AI_BACKEND_MODE=mock) can run from this image. Never set it for production;
+# Settings still refuse backend_mode=mock when CFP_AI_ENV is staging or prod.
+ARG KEEP_MOCK_BACKEND=false
 LABEL org.opencontainers.image.title="cfp-ai-service" \
       org.opencontainers.image.description="CFP AI intelligence layer (multi-agent)" \
       org.opencontainers.image.revision="${RELEASE}"
@@ -54,9 +58,14 @@ RUN useradd --create-home --uid 10001 --shell /usr/sbin/nologin app \
  && mkdir -p /data \
  && chown app:app /data
 COPY --from=build /app/.venv /app/.venv
-# Mock data is dev/test-only: physically remove it from the production image and prove it.
-RUN rm -rf /app/.venv/lib/python*/site-packages/cfp_ai/integrations/backend/mock \
- && /app/.venv/bin/python -c "import importlib.util, sys; sys.exit(importlib.util.find_spec('cfp_ai.integrations.backend.mock') is not None)"
+# Mock data is dev/test-only: physically remove it from the production image and prove it
+# (unless this is a demo build, see KEEP_MOCK_BACKEND above).
+RUN if [ "$KEEP_MOCK_BACKEND" = "true" ]; then \
+      echo "WARNING: demo build, mock backend kept in the image"; \
+    else \
+      rm -rf /app/.venv/lib/python*/site-packages/cfp_ai/integrations/backend/mock \
+      && /app/.venv/bin/python -c "import importlib.util, sys; sys.exit(importlib.util.find_spec('cfp_ai.integrations.backend.mock') is not None)"; \
+    fi
 ENV PATH="/app/.venv/bin:${PATH}" \
     CFP_AI_ENV=prod \
     CFP_AI_LOG_JSON=true \
