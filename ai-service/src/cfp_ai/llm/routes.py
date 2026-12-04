@@ -1,7 +1,10 @@
 """LLM route table loader (``cfp_ai/config/llm_routes.yaml``).
 
 Each route may say ``provider: default`` / ``model: default``; these resolve to
-``CFP_AI_LLM_DEFAULT_PROVIDER`` and that provider's default model. Routes on a
+``CFP_AI_LLM_DEFAULT_PROVIDER`` and that provider's default model. ``model`` may
+also map providers to models (``{openai: gpt-luna}``); a provider not in the map
+uses its default model, so switching provider never sends another vendor's model
+name. Routes on a
 provider without a configured model (OpenAI has no default by design) are
 reported as unusable rather than guessed.
 """
@@ -48,7 +51,11 @@ def load_routes(path: Path, settings: Settings) -> RouteTable:
         provider = str(merged.get("provider", "default"))
         if provider == "default":
             provider = settings.llm_default_provider.value
-        model = str(merged.get("model", "default"))
+        model_spec = merged.get("model", "default")
+        if isinstance(model_spec, dict):
+            # Per-provider model, e.g. {openai: gpt-luna}; other providers use their default.
+            model_spec = model_spec.get(provider, "default")
+        model = str(model_spec)
         if model == "default":
             resolved = _default_model(provider, settings)
             if resolved is None:

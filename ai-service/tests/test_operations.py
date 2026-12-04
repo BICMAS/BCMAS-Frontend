@@ -285,8 +285,10 @@ def test_env_templates_name_real_settings_and_hold_no_secrets(name: str) -> None
 def test_production_template_satisfies_the_startup_guard() -> None:
     values = _env_template(".env.production.example")
     assert values["CFP_AI_ENV"] == "prod" and values["CFP_AI_BACKEND_MODE"] == "http"
-    for secret in ("ANTHROPIC_API_KEY", "CFP_AI_LOG_HASH_KEY"):
+    for secret in ("OPENAI_API_KEY", "CFP_AI_LOG_HASH_KEY"):
         assert values[secret] == ""  # placeholders only
+    assert values["CFP_AI_LLM_DEFAULT_PROVIDER"] == "openai"
+    assert values["CFP_AI_OPENAI_DEFAULT_MODEL"] == "gpt-terra"
     filled = {k: v for k, v in values.items() if k.startswith("CFP_AI_") and v and not v.startswith("<")}
     filled |= {
         "CFP_AI_RELEASE": "abc123",
@@ -303,8 +305,9 @@ def test_production_template_satisfies_the_startup_guard() -> None:
     for key, value in filled.items():
         field = key.removeprefix("CFP_AI_").lower()
         kwargs[field] = json.loads(value) if value.startswith("[") or value.startswith("{") else value
-    settings = Settings(_env_file=None, anthropic_api_key="test-key", **kwargs)  # type: ignore[call-arg]
+    settings = Settings(_env_file=None, openai_api_key="test-key", **kwargs)  # type: ignore[call-arg]
     assert settings.env.value == "prod" and settings.llm_monthly_token_budget == 50_000_000
+    assert settings.llm_default_provider.value == "openai" and settings.openai_default_model == "gpt-terra"
     with pytest.raises(ValueError, match="log_hash_key is required"):
         Settings(_env_file=None, **{**kwargs, "log_hash_key": None})  # type: ignore[call-arg]
 
