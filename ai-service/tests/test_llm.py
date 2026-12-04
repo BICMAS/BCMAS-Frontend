@@ -72,14 +72,32 @@ def test_route_table_resolves_default_provider_and_model() -> None:
 
 def test_openai_routes_unusable_without_explicit_model() -> None:
     table = load_routes(DEFAULT_CONFIG_DIR / "llm_routes.yaml", make_settings(llm_default_provider="openai"))
-    assert table.routes == {}
-    assert "no default model" in table.unusable["system.diagnostics"]
+    # Medium-effort routes use the default model, so they are unusable until it is set.
+    assert table.get("coaching.conversation_turn") is None
+    assert "no default model" in table.unusable["coaching.conversation_turn"]
     table = load_routes(
         DEFAULT_CONFIG_DIR / "llm_routes.yaml",
         make_settings(llm_default_provider="openai", openai_default_model="my-org-model"),
     )
-    route = table.get("system.diagnostics")
+    route = table.get("coaching.conversation_turn")
     assert route is not None and route.model == "my-org-model"
+    assert table.unusable == {}
+
+
+def test_openai_routes_use_luna_terra_sol_by_effort() -> None:
+    table = load_routes(
+        DEFAULT_CONFIG_DIR / "llm_routes.yaml",
+        make_settings(llm_default_provider="openai", openai_default_model="gpt-terra"),
+    )
+    for route in table.routes.values():
+        expected = {"low": "gpt-luna", "medium": "gpt-terra", "high": "gpt-sol"}[route.effort]
+        assert (route.route_id, route.provider, route.model) == (route.route_id, "openai", expected)
+
+
+@pytest.mark.parametrize("provider,model", [("anthropic", "claude-opus-5-5"), ("fake", "fake-model")])
+def test_openai_model_tiers_do_not_leak_to_other_providers(provider: str, model: str) -> None:
+    table = load_routes(DEFAULT_CONFIG_DIR / "llm_routes.yaml", make_settings(llm_default_provider=provider))
+    assert {route.model for route in table.routes.values()} == {model}
 
 
 # ── Anthropic adapter against the real SDK (mock HTTP transport) ─────────────
