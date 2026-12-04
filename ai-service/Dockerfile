@@ -61,8 +61,8 @@ ENV PATH="/app/.venv/bin:${PATH}" \
     CFP_AI_ENV=prod \
     CFP_AI_LOG_JSON=true \
     CFP_AI_RELEASE=${RELEASE}
-# Durable workflow state (SQLite, CFP_AI_WORKFLOW_STORE_PATH=/data/workflows.db) lives on a mounted volume.
-VOLUME ["/data"]
+# Durable workflow state (SQLite, CFP_AI_WORKFLOW_STORE_PATH=/data/workflows.db) lives on a volume mounted
+# at /data by the platform (compose, Kubernetes, Railway Volumes). No VOLUME instruction: Railway rejects it.
 USER app
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
