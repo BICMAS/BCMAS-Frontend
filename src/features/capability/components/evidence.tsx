@@ -27,7 +27,7 @@ export function EvidenceList({ item }: { item: AssessmentItem }) {
             {isRecent(e) ? null : <Badge variant="warning">Over 12 months old</Badge>}
           </p>
           <p className="text-xs text-slate-500">
-            {e.fileNames.join(", ")} · work done {formatDay(e.workDate)}
+            {e.fileNames.length ? `${e.fileNames.join(", ")} · ` : ""}work done {formatDay(e.workDate)}
           </p>
           {e.notes ? <p className="mt-1 text-sm text-slate-600">{e.notes}</p> : null}
         </li>
@@ -36,17 +36,7 @@ export function EvidenceList({ item }: { item: AssessmentItem }) {
   );
 }
 
-export function EvidenceForm({
-  user,
-  assessmentId,
-  item,
-  onDone,
-}: {
-  user: MockUser;
-  assessmentId: string;
-  item: AssessmentItem;
-  onDone: () => void;
-}) {
+export function EvidenceForm({ user, assessmentId, item, onDone }: { user: MockUser; assessmentId: string; item: AssessmentItem; onDone: () => void }) {
   const [title, setTitle] = useState("");
   const [notes, setNotes] = useState("");
   const [workDate, setWorkDate] = useState("");
@@ -57,12 +47,22 @@ export function EvidenceForm({
       aria-label={`Add evidence for ${item.name}`}
       onSubmit={(event) => {
         event.preventDefault();
-        if (runCapability(() => addCapabilityEvidence(user, assessmentId, item.skillId, { title, notes, workDate, fileNames: files }), "Evidence added")) onDone();
+        if (
+          runCapability(
+            () =>
+              addCapabilityEvidence(user, assessmentId, item.skillId, {
+                title,
+                notes,
+                workDate,
+                fileNames: files,
+              }),
+            "Evidence added",
+          )
+        )
+          onDone();
       }}
     >
-      <p className="text-xs text-slate-500">
-        Use your own recent work (last 12 months) that shows this skill. Several examples are stronger than one.
-      </p>
+      <p className="text-xs text-slate-500">Use your own recent work (last 12 months) that shows this skill. Several examples are stronger than one.</p>
       <label className="block text-xs font-bold text-navy">
         Title
         <Input className="mt-1 font-normal" value={title} maxLength={120} onChange={(e) => setTitle(e.target.value)} />
@@ -108,7 +108,6 @@ export function EvidenceForm({
   );
 }
 
-/** Evidence with an "Add evidence" button that opens the form. */
 export function EvidenceSection({ user, assessmentId, item, canAdd }: { user: MockUser; assessmentId: string; item: AssessmentItem; canAdd: boolean }) {
   const [adding, setAdding] = useState(false);
   return (

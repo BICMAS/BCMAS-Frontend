@@ -29,9 +29,7 @@ export function NoAssessment() {
   return (
     <div className="mx-auto max-w-3xl rounded-2xl border border-border-slate bg-white p-8">
       <h1 className="text-xl font-bold text-navy">No assessment is open for you</h1>
-      <p className="mt-2 text-sm text-slate-500">
-        You are assessed when a cycle is open, your role mapping is approved and your role profile is approved.
-      </p>
+      <p className="mt-2 text-sm text-slate-500">You are assessed when a cycle is open, your role mapping is approved and your role profile is approved.</p>
       <Link href="/me" className={cn(buttonVariants({ variant: "secondary" }), "mt-4")}>
         Back to home
       </Link>
@@ -80,21 +78,14 @@ function SelfAssessment({ user, routeId }: { user: MockUser; routeId: string }) 
         <summary className="cursor-pointer font-bold text-navy">How it works</summary>
         <ul className="mt-2 list-disc space-y-1 pl-5">
           <li>Your self-rating is a starting point. Your result comes from your reviewer&apos;s check of your evidence.</li>
-          <li>
-            {assessment.reviewer.name} reviews your ratings and evidence. HR and your HR Admin can see your results.
-            Colleagues cannot.
-          </li>
+          <li>{assessment.reviewer.name} reviews your ratings and evidence. HR and your HR Admin can see your results. Colleagues cannot.</li>
           <li>You see your results once every skill has been reviewed and results are released.</li>
-          <li>
-            The purpose is development. Results are not used alone to decide pay, promotion, discipline or dismissal.
-          </li>
+          <li>The purpose is development. Results are not used alone to decide pay, promotion, discipline or dismissal.</li>
         </ul>
       </details>
 
       <section className="rounded-3xl border border-border-slate bg-white p-8 shadow-sm">
-        <p className="text-xs font-bold tracking-widest text-green-deep uppercase">
-          {item.category === "technical" ? "Technical" : "Behavioural"}
-        </p>
+        <p className="text-xs font-bold tracking-widest text-green-deep uppercase">{item.category === "technical" ? "Technical" : "Behavioural"}</p>
         <h2 className="mt-3 text-xl font-bold text-navy">{item.name}</h2>
         <p className="mt-1 text-sm text-slate-500">Your role requires {levelLabel(item.required)}.</p>
         <fieldset className="mt-6 space-y-3">
@@ -183,8 +174,7 @@ function Review({ user, routeId }: { user: MockUser; routeId: string }) {
           ))}
         </ul>
         <p className="mt-4 text-sm text-slate-500">
-          Your answers will be shared with {assessment.reviewer.name} for verification. You can submit once; ratings cannot be
-          changed afterwards.
+          Your answers will be shared with {assessment.reviewer.name} for verification. You can submit once; ratings cannot be changed afterwards.
         </p>
       </section>
       {submitted ? (
@@ -223,9 +213,7 @@ function Closed({ user, assessment }: { user: MockUser; assessment: CapabilityAs
     <div className="mx-auto max-w-3xl space-y-6">
       <div className="rounded-2xl border border-border-slate bg-white p-8">
         <h1 className="text-xl font-bold text-navy">Self-assessment has closed</h1>
-        <p className="mt-2 text-sm text-slate-500">
-          Your ratings so far are saved. Ask {assessment.reviewer.name} or your HR Admin for an extension.
-        </p>
+        <p className="mt-2 text-sm text-slate-500">Your ratings so far are saved. Ask {assessment.reviewer.name} or your HR Admin for an extension.</p>
       </div>
       <Adjustments user={user} assessment={assessment} />
     </div>
@@ -242,9 +230,7 @@ export function Adjustments({ user, assessment }: { user: MockUser; assessment: 
       {assessment.adjustments.map((a) => (
         <p key={a.at} className="rounded-lg bg-slate-50 p-3 text-sm text-navy">
           {a.request}
-          <span className="block text-xs text-slate-500">
-            {a.response ? `${a.response.by}: ${a.response.text}` : "Waiting for a response"}
-          </span>
+          <span className="block text-xs text-slate-500">{a.response ? `${a.response.by}: ${a.response.text}` : "Waiting for a response"}</span>
         </p>
       ))}
       <form

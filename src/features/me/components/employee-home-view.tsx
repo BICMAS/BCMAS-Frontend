@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 
 import { buttonVariants } from "@/components/ui/button";
-import { levelLabel, myAssessment, myLatestResults, stageOf } from "@/features/capability/services/capability";
+import { aiAssessmentClosed, levelLabel, myAssessment, myLatestResults, stageOf } from "@/features/capability/services/capability";
 import { capabilityMatch, gapOf, verifiedLevel } from "@/features/capability/services/scoring";
 import { useCapabilityUser } from "@/features/capability/use-capability";
 import { useSessionStore } from "@/stores/session-store";
@@ -50,7 +50,10 @@ export function EmployeeHomeView() {
   const results = user ? myLatestResults(user) : null;
   const stage = current ? stageOf(current) : null;
   const due = stage === "not_started" || stage === "in_progress";
-  const reviewing = !!current?.submittedAt && !current.releasedAt;
+  // Part 2: the AI capability assessment, once the self-assessment is submitted.
+  const aiDue =
+    stage === "ai_assessment" && !!current && !aiAssessmentClosed(current);
+  const reviewing = !!current?.submittedAt && !current.releasedAt && !aiDue;
   const match = capabilityMatch(results?.items ?? []);
   const percent = match.percent ?? 0;
   const skills = (results?.items ?? []).slice(0, 4);
@@ -87,25 +90,43 @@ export function EmployeeHomeView() {
               <h2 className="mb-2 text-xl font-bold">
                 {due
                   ? "Your Capability Assessment Is Due"
-                  : reviewing
+                  : aiDue
+                    ? "Your AI Capability Assessment Is Due"
+                    : reviewing
                     ? "Your Capability Assessment Is Being Reviewed"
                     : "Your Capability Results"}
               </h2>
               <p className="mb-6 text-sm leading-relaxed text-white/70">
                 {due
                   ? "Evaluate your current proficiency against the skills required for your role. Complete your self-assessment and provide supporting evidence where required."
-                  : reviewing
+                  : aiDue
+                    ? "Part 2 of 2: an AI assessor asks you three questions about each of your skills, by voice or typing. The HRBP checks the scores it recommends."
+                    : reviewing
                     ? "Your reviewer is checking your evidence. Results appear when they are released."
                     : "See your verified levels, your gaps and your development plan."}
               </p>
               <Link
-                href={due ? `/me/assessments/${current!.cycleId}/start` : "/me/assessments/current/results"}
+                href={
+                  due
+                    ? `/me/assessments/${current!.cycleId}/start`
+                    : aiDue
+                      ? `/me/assessments/${current!.cycleId}/ai`
+                      : "/me/assessments/current/results"
+                }
                 className={cn(
                   buttonVariants({ variant: "accent" }),
                   "rounded-xl",
                 )}
               >
-                {stage === "not_started" ? "Start Assessment" : due ? "Continue Assessment" : "View progress and results"}
+                {stage === "not_started"
+                  ? "Start Assessment"
+                  : due
+                    ? "Continue Assessment"
+                    : aiDue
+                      ? current!.ai?.status === "started"
+                        ? "Continue AI Assessment"
+                        : "Start AI Assessment"
+                      : "View progress and results"}
                 <ArrowRightIcon className="size-3.5" aria-hidden />
               </Link>
             </div>

@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getMockUser } from "@/config/mock-users";
 import { getNavigationConfig } from "@/config/navigation";
+import { releasedGaps } from "@/features/capability/services/capability";
 import { BulkMappingView } from "@/features/employees/components/bulk-mapping-view";
 import { MappingWorkspaceView } from "@/features/employees/components/mapping-workspace-view";
 import { useMappingApprovals } from "@/features/employees/services/mapping-approvals";
@@ -260,7 +261,10 @@ describe("Training Plan", () => {
   it("summarises, filters and exports all 13 columns to Excel", async () => {
     const user = userEvent.setup();
     render(<TrainingPlanView />);
-    expect(screen.getByRole("button", { name: /^4\s*Awaiting Allocation/ })).toBeTruthy();
+    // 4 sample rows plus a row for each skill gap in the released demo results.
+    const demoGaps = releasedGaps(getMockUser("user-sarah")).filter((g) => g.assessment.employeeId.startsWith("demo-")).length;
+    expect(demoGaps).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: new RegExp(`^${4 + demoGaps}\\s*Awaiting Allocation`) })).toBeTruthy();
     expect(TRAINING_PLAN_COLUMNS).toHaveLength(13);
     await user.selectOptions(screen.getByLabelText("Status filter"), "Overdue");
     expect(screen.getAllByRole("row")).toHaveLength(2); // header + 1

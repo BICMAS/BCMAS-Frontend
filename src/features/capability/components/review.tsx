@@ -34,9 +34,11 @@ import {
   stageOf,
   type DecisionInput,
 } from "../services/capability";
-import { capabilityMatch, evidenceWarnings, gapOf, isRecent, verifiedLevel } from "../services/scoring";
+import type { EvidenceSuggestion } from "../services/evidence-assist";
+import { capabilityMatch, evidenceWarnings, gapOf, hasRecentWorkEvidence, verifiedLevel } from "../services/scoring";
 import { DECISION_LABEL, STAGE_LABEL, type AssessmentItem, type CapabilityAssessment, type VerificationDecision } from "../types";
 import { downloadText, formatDay, runCapability, WithCapabilityUser } from "../use-capability";
+import { AiSuggestionPanel } from "./ai-assist";
 import { EvidenceList } from "./evidence";
 import { MatchCards } from "./results";
 import { AuditTrail, PriorityBadge, StageBadge } from "./shared";
@@ -49,8 +51,7 @@ const DETAIL: Record<VerificationDecision, string> = {
   not_verified: "The evidence does not meet the requirements yet. Choose the level it supports.",
 };
 
-const GUIDANCE =
-  "Provide feedback on the evidence submitted, observed strengths, areas requiring improvement and recommended next steps.";
+const GUIDANCE = "Provide feedback on the evidence submitted, observed strengths, areas requiring improvement and recommended next steps.";
 
 /* ── Review one employee's assessment ─────────────────────────────────── */
 
@@ -86,6 +87,12 @@ function ReviewAssessment({ user, id }: { user: MockUser; id: string }) {
             ? "Self-assessment closed before the employee submitted. Agree an extension if there is a good reason."
             : "The employee has not submitted this self-assessment yet, so nothing can be decided."}
         </p>
+      ) : a.ai && a.ai.status !== "reviewed" ? (
+        <p className="rounded-xl bg-info-soft p-4 text-sm text-info-soft-foreground" role="status">
+          {a.ai.status === "assigned" || a.ai.status === "started"
+            ? "The employee has not finished the AI capability assessment yet (part 2). You can read the evidence; decisions open once the HRBP has confirmed the AI scores."
+            : "The HRBP is checking the AI capability assessment scores. You can read the evidence; decisions open once they are confirmed."}
+        </p>
       ) : (
         <p className="text-sm text-slate-500" aria-live="polite">
           {decided} of {a.items.length} skills decided
@@ -114,9 +121,17 @@ function SkillReview({
   isReviewer: boolean;
 }) {
   const [editing, setEditing] = useState(false);
+  /** The AI suggestion the reviewer chose to start from; `n` resets the form each time. */
+  const [prefill, setPrefill] = useState<{
+    s: EvidenceSuggestion;
+    n: number;
+  } | null>(null);
   const v = item.verification;
   const secondReviewer = !!item.disagreement && !item.disagreement.outcome && item.disagreement.reviewer?.userId === user.id;
-  const canDecide = isReviewer && !!a.submittedAt && (a.releasedAt ? !v : true);
+  // Part 2 first: the HRBP confirms the AI scores before the reviewer decides.
+  const aiReady = !a.ai || a.ai.status === "reviewed";
+  const canDecide = isReviewer && !!a.submittedAt && aiReady && (a.releasedAt ? !v : true);
+  const ai = a.ai?.skills.find((s) => s.skillId === item.skillId);
   const showForm = secondReviewer || (canDecide && (!v || editing));
   return (
     <section className="space-y-4 rounded-2xl border border-border-slate bg-white p-6" aria-label={item.name}>
@@ -124,10 +139,23 @@ function SkillReview({
         <h2 className="font-bold text-navy">{item.name}</h2>
         {v ? <PriorityBadge item={item} /> : <Badge variant="secondary">Not decided</Badge>}
       </div>
-      <div className="grid gap-3 text-sm text-navy sm:grid-cols-2">
+      <div className="grid gap-3 text-sm text-navy sm:grid-cols-3">
         <p>Required: {levelLabel(item.required)}</p>
         <p>Self-rated: {item.self === null ? "Not rated" : levelLabel(item.self)}</p>
+        {ai ? (
+          <p>
+            AI assessment:{" "}
+            {ai.review
+              ? `${ai.review.level === null ? "No score" : levelLabel(ai.review.level)} (${ai.review.decision === "confirmed" ? "confirmed" : "overridden"} by ${ai.review.by})`
+              : "Waiting for the HRBP"}
+          </p>
+        ) : null}
       </div>
+      {ai?.review?.decision === "overridden" ? (
+        <p className="text-xs text-slate-500">
+          HRBP override from {ai.recommendation?.level === null || !ai.recommendation ? "no score" : levelLabel(ai.recommendation.level)}: {ai.review.reason}
+        </p>
+      ) : null}
       <p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-600">
         <span className="font-bold text-navy">What the required level looks like:</span> {levelDescription(item.skillId, item.required)}
       </p>
@@ -143,7 +171,8 @@ function SkillReview({
         <p className="text-sm text-slate-600">
           <span className="font-bold text-navy">{DECISION_LABEL[v.decision]}</span>
           {v.level === null ? "" : ` · ${levelLabel(v.level)}`}
-          {v.late ? " · after the deadline" : ""} · {v.by}, {formatDay(v.at)}. {v.feedback}
+          {v.late ? " · after the deadline" : ""} · {v.by}, {formatDay(v.at)}
+          {v.aiSuggestion ? " · started from an AI suggestion" : ""}. {v.feedback}
         </p>
       ) : null}
       {item.disagreement ? <DisagreementNote user={user} assessment={a} item={item} /> : null}
@@ -152,15 +181,19 @@ function SkillReview({
           Change decision
         </Button>
       ) : null}
+      {showForm && item.evidence.length ? <AiSuggestionPanel item={item} onUse={(s) => setPrefill((p) => ({ s, n: (p?.n ?? 0) + 1 }))} /> : null}
       {showForm ? (
         <DecisionForm
-          key={`${item.skillId}-${secondReviewer}`}
+          key={`${item.skillId}-${secondReviewer}-${prefill?.n ?? 0}`}
           item={item}
           second={secondReviewer}
+          suggestion={prefill?.s ?? null}
           onSubmit={(input) => {
-            const act = () =>
-              secondReviewer ? decideSecondReview(user, a.id, item.skillId, input) : decide(user, a.id, item.skillId, input);
-            if (runCapability(act, "Verification submitted")) setEditing(false);
+            const act = () => (secondReviewer ? decideSecondReview(user, a.id, item.skillId, input) : decide(user, a.id, item.skillId, input));
+            if (runCapability(act, "Verification submitted")) {
+              setEditing(false);
+              setPrefill(null);
+            }
           }}
         />
       ) : null}
@@ -168,14 +201,28 @@ function SkillReview({
   );
 }
 
-function DecisionForm({ item, second, onSubmit }: { item: AssessmentItem; second: boolean; onSubmit: (input: DecisionInput) => void }) {
-  const [decision, setDecision] = useState<VerificationDecision | "">("");
-  const [level, setLevel] = useState<number | null>(null);
-  const [feedback, setFeedback] = useState("");
+function DecisionForm({
+  item,
+  second,
+  suggestion,
+  onSubmit,
+}: {
+  item: AssessmentItem;
+  second: boolean;
+  /** Fills the form as a starting point; the reviewer can change everything. */
+  suggestion: EvidenceSuggestion | null;
+  onSubmit: (input: DecisionInput) => void;
+}) {
   const options: VerificationDecision[] = second ? ["verified", "not_verified"] : ["verified", "more_evidence", "not_verified"];
-  const canVerify = item.evidence.some((e) => isRecent(e));
+  const usable = suggestion && options.includes(suggestion.suggestion.decision) ? suggestion : null;
+  const [decision, setDecision] = useState<VerificationDecision | "">(usable?.suggestion.decision ?? "");
+  const [level, setLevel] = useState<number | null>(usable?.suggestion.level ?? null);
+  const [feedback, setFeedback] = useState(suggestion?.draftFeedback ?? "");
+  const canVerify = hasRecentWorkEvidence(item);
   const levels = Array.from({ length: item.required }, (_, i) => i);
-  const higher = frameworkLevels().map((l) => l.rank).filter((l) => l >= item.required);
+  const higher = frameworkLevels()
+    .map((l) => l.rank)
+    .filter((l) => l >= item.required);
   const id = `feedback-${item.skillId}`;
   return (
     <form
@@ -183,10 +230,21 @@ function DecisionForm({ item, second, onSubmit }: { item: AssessmentItem; second
       aria-label={`Decision for ${item.name}`}
       onSubmit={(event) => {
         event.preventDefault();
-        if (decision) onSubmit({ decision, level, feedback });
+        if (decision)
+          onSubmit({
+            decision,
+            level,
+            feedback,
+            aiSuggestion: suggestion?.suggestion ?? null,
+          });
       }}
     >
       <h3 className="text-sm font-bold text-navy">{second ? "Second review" : "Manager Validation"}</h3>
+      {suggestion ? (
+        <p className="rounded-lg bg-info-soft px-3 py-2 text-xs text-info-soft-foreground">
+          Filled in from the AI suggestion. Check the decision and level, and make the feedback your own before you submit.
+        </p>
+      ) : null}
       {options.map((option) => (
         <label
           key={option}
@@ -210,7 +268,7 @@ function DecisionForm({ item, second, onSubmit }: { item: AssessmentItem; second
           <span>
             <span className="block text-sm font-bold text-navy">{DECISION_LABEL[option]}</span>
             <span className="text-xs text-slate-500">
-              {option === "verified" && !canVerify ? "Needs evidence from the last 12 months." : DETAIL[option]}
+              {option === "verified" && !canVerify ? "Needs work evidence from the last 12 months; interview answers alone are not enough." : DETAIL[option]}
             </span>
           </span>
         </label>
@@ -218,7 +276,11 @@ function DecisionForm({ item, second, onSubmit }: { item: AssessmentItem; second
       {decision === "not_verified" || decision === "verified" ? (
         <label className="block text-xs font-bold text-navy">
           Level the evidence supports
-          <select className={cn(selectClass, "mt-1 block font-normal")} value={level ?? ""} onChange={(e) => setLevel(e.target.value === "" ? null : Number(e.target.value))}>
+          <select
+            className={cn(selectClass, "mt-1 block font-normal")}
+            value={level ?? ""}
+            onChange={(e) => setLevel(e.target.value === "" ? null : Number(e.target.value))}
+          >
             {decision === "verified" ? null : <option value="">Choose…</option>}
             {(decision === "verified" ? higher : levels).map((l) => (
               <option key={l} value={l}>
@@ -414,16 +476,19 @@ export function TeamVerificationView() {
         return (
           <div className="mx-auto max-w-5xl space-y-6">
             <PageHeader
-              breadcrumbs={
-                <p className="text-[11px] font-bold tracking-[0.1em] text-slate-400 uppercase">Assessment Hub / Team Verification</p>
-              }
+              breadcrumbs={<p className="text-[11px] font-bold tracking-[0.1em] text-slate-400 uppercase">Assessment Hub / Team Verification</p>}
               title="Team Verification Hub"
               description="Review the self-assessments and evidence your team members have submitted."
               actions={
                 <Button
                   type="button"
                   variant="secondary"
-                  onClick={() => downloadText("team-verification.txt", queue.map((a) => `${a.employeeName},${STAGE_LABEL[stageOf(a)]}`))}
+                  onClick={() =>
+                    downloadText(
+                      "team-verification.txt",
+                      queue.map((a) => `${a.employeeName},${STAGE_LABEL[stageOf(a)]}`),
+                    )
+                  }
                 >
                   Export Team Status
                 </Button>
@@ -463,7 +528,9 @@ export function VerificationOverviewView() {
           <div className="mx-auto max-w-6xl space-y-8">
             <PageHeader
               title="Capability Verification Hub"
-              description={cycle ? `${cycle.name} · verification due ${cycle.verifyBy ? formatDay(cycle.verifyBy) : cycle.verificationDeadline}` : "No cycle is active."}
+              description={
+                cycle ? `${cycle.name} · verification due ${cycle.verifyBy ? formatDay(cycle.verifyBy) : cycle.verificationDeadline}` : "No cycle is active."
+              }
               actions={
                 <Link href="/verification/results" className={cn(buttonVariants({ variant: "secondary" }))}>
                   Released results
@@ -525,10 +592,7 @@ export function VerificationResultsView() {
                   onClick={() =>
                     downloadText(
                       "verification-audit.txt",
-                      results.flatMap((a) => [
-                        `${a.employeeName} (${a.roleTitle})`,
-                        ...a.events.map((e) => `  ${e.at}  ${e.actor}  ${e.action}  ${e.detail}`),
-                      ]),
+                      results.flatMap((a) => [`${a.employeeName} (${a.roleTitle})`, ...a.events.map((e) => `  ${e.at}  ${e.actor}  ${e.action}  ${e.detail}`)]),
                     )
                   }
                 >

@@ -86,12 +86,15 @@ export function RoleDetailView({ role }: RoleDetailViewProps) {
             <h3 className="mb-4 text-lg font-bold text-navy">Role Overview</h3>
             <p className="leading-relaxed text-slate-600">{role.overview}</p>
             <div className="mt-6 flex flex-wrap gap-3">
-              <Link
-                href={`/roles/${role.id}/profile/review`}
-                className={cn(buttonVariants({ variant: "secondary" }))}
-              >
-                Open review
-              </Link>
+              {/* Only a submitted profile has something to review. */}
+              {role.status === "awaiting_review" ? (
+                <Link
+                  href={`/roles/${role.id}/profile/review`}
+                  className={cn(buttonVariants({ variant: "secondary" }))}
+                >
+                  Open review
+                </Link>
+              ) : null}
               <Button
                 type="button"
                 variant="accent"

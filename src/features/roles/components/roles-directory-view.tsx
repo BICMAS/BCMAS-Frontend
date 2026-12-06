@@ -9,6 +9,7 @@ import {
   ListIcon,
   PenLineIcon,
   PlusIcon,
+  UploadIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -28,6 +29,7 @@ import {
 import { OrgMetricCard } from "@/features/organisation/components/org-metric-card";
 import type { OrgMetric } from "@/features/organisation/types";
 import { CreateRoleDialog } from "@/features/roles/components/create-role-dialog";
+import { RoleBulkUploadDialog } from "@/features/roles/components/role-bulk-upload-dialog";
 import { RoleEmployeesDialog } from "@/features/roles/components/role-employees-dialog";
 import { skillCoverage } from "@/features/roles/data/role-insights";
 import { useHydratedUser } from "@/features/talent/use-hydrated-user";
@@ -59,6 +61,7 @@ export function RolesDirectoryView({
   const [roles, setRoles] = useState(initialRoles);
   const [view, setView] = useState<"table" | "grid">("table");
   const [createOpen, setCreateOpen] = useState(false);
+  const [bulkOpen, setBulkOpen] = useState(false);
   const [deactivateTarget, setDeactivateTarget] = useState<RoleRecord | null>(
     null,
   );
@@ -254,10 +257,16 @@ export function RolesDirectoryView({
         title="Roles Directory"
         description="Define and manage organisational roles, their responsibilities and the skills and competencies required for effective performance."
         actions={
-          <Button type="button" onClick={() => setCreateOpen(true)}>
-            <PlusIcon className="size-4" aria-hidden />
-            Create New Role
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="secondary" onClick={() => setBulkOpen(true)}>
+              <UploadIcon className="size-4" aria-hidden />
+              Bulk Upload
+            </Button>
+            <Button type="button" onClick={() => setCreateOpen(true)}>
+              <PlusIcon className="size-4" aria-hidden />
+              Create New Role
+            </Button>
+          </div>
         }
       />
 
@@ -390,6 +399,12 @@ export function RolesDirectoryView({
         onOpenChange={(open) => {
           if (!open) setEmployeesRole(null);
         }}
+      />
+
+      <RoleBulkUploadDialog
+        open={bulkOpen}
+        onOpenChange={setBulkOpen}
+        onCreated={(created) => setRoles((prev) => [...created, ...prev])}
       />
 
       <CreateRoleDialog

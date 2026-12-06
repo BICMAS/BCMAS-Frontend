@@ -75,7 +75,7 @@ export const navigationByPortal: Record<UserPortal, NavigationConfig> = {
             icon: UserCogIcon,
             matchPrefix: "/skills",
             children: [
-               {
+              {
                 id: "skills-framework",
                 label: "Framework Settings",
                 href: "/skills/framework",
@@ -87,7 +87,6 @@ export const navigationByPortal: Record<UserPortal, NavigationConfig> = {
                 href: "/skills",
                 icon: LibraryIcon,
               },
-             
             ],
           },
           {
@@ -98,16 +97,16 @@ export const navigationByPortal: Record<UserPortal, NavigationConfig> = {
             matchPrefix: "/employees",
             children: [
               {
-                id: "employee-directory",
-                label: "Employee Directory",
-                href: "/employees",
-                icon: UsersIcon,
-              },
-              {
                 id: "bulk-mapping",
                 label: "Bulk Mapping",
                 href: "/employees/mapping/bulk",
                 icon: ListChecksIcon,
+              },
+              {
+                id: "employee-directory",
+                label: "Employee Directory",
+                href: "/employees",
+                icon: UsersIcon,
               },
               {
                 id: "mapping",
@@ -152,6 +151,12 @@ export const navigationByPortal: Record<UserPortal, NavigationConfig> = {
             matchPrefix: "/org",
             children: [
                 {
+                id: "bulk-upload",
+                label: "Bulk Upload",
+                href: "/org/bulk-upload",
+                icon: CirclePlusIcon,
+              },
+              {
                 id: "org-chart",
                 label: "Org Chart",
                 href: "/org/chart",
@@ -162,12 +167,6 @@ export const navigationByPortal: Record<UserPortal, NavigationConfig> = {
                 label: "Departments",
                 href: "/org/departments",
                 icon: Building2Icon,
-              },
-              {
-                id: "bulk-upload",
-                label: "Bulk Upload",
-                href: "/org/bulk-upload",
-                icon: CirclePlusIcon,
               },
             ],
           },
@@ -325,17 +324,17 @@ export const navigationByPortal: Record<UserPortal, NavigationConfig> = {
             icon: UsersIcon,
             matchPrefix: "/employees",
             children: [
+               {
+                id: "bulk-mapping",
+                label: "Bulk Mapping",
+                href: "/employees/mapping/bulk",
+                icon: ListChecksIcon,
+              },
               {
                 id: "employee-directory",
                 label: "Employee Directory",
                 href: "/employees",
                 icon: UsersIcon,
-              },
-              {
-                id: "bulk-mapping",
-                label: "Bulk Mapping",
-                href: "/employees/mapping/bulk",
-                icon: ListChecksIcon,
               },
               {
                 id: "mapping",
@@ -351,6 +350,22 @@ export const navigationByPortal: Record<UserPortal, NavigationConfig> = {
             href: "/assessments/cycles",
             icon: ChartPieIcon,
             matchPrefix: "/assessments",
+            children: [
+              {
+                id: "assessment-cycles",
+                label: "Assessment Cycles",
+                href: "/assessments/cycles",
+                icon: ChartPieIcon,
+                matchPrefix: "/assessments/cycles",
+              },
+              {
+                id: "ai-score-review",
+                label: "AI Score Review",
+                href: "/assessments/ai-review",
+                icon: BotIcon,
+                matchPrefix: "/assessments/ai-review",
+              },
+            ],
           },
           {
             id: "learning",
@@ -426,7 +441,13 @@ export const navigationByPortal: Record<UserPortal, NavigationConfig> = {
       },
     ],
     mobileTabs: [
-      { id: "home", label: "Roles", href: "/roles", icon: NetworkIcon, matchPrefix: "/roles" },
+      {
+        id: "home",
+        label: "Roles",
+        href: "/roles",
+        icon: NetworkIcon,
+        matchPrefix: "/roles",
+      },
       {
         id: "team",
         label: "Team",
@@ -601,7 +622,7 @@ export const navigationByPortal: Record<UserPortal, NavigationConfig> = {
       },
       {
         id: "practice",
-        title: "Practice",
+        title: "",
         items: [
           {
             id: "learning",
@@ -781,7 +802,11 @@ export const FEATURE_ROUTES: Record<string, string[]> = {
   "AI Coaching": ["/ai/coaching"],
   "L&D Library": ["/learning", "/training-plan", "/ld"],
   Assessments: ["/assessments", "/verification"],
-  "Talent Assessment": ["/talent", "/manager/vacancies", "/manager/recruitment"],
+  "Talent Assessment": [
+    "/talent",
+    "/manager/vacancies",
+    "/manager/recruitment",
+  ],
   Reports: ["/insights"],
 };
 
@@ -791,12 +816,23 @@ export const FEATURE_ROUTES: Record<string, string[]> = {
  * Admin Hub (except About BCMS) or AI section.
  */
 export const PORTAL_BLOCKED_ROUTES: Partial<Record<UserPortal, string[]>> = {
-  hr_ld_admin: ["/org", "/skills/framework", "/settings", "/insights", "/ai", "/ld", "/growth", "/verification"],
+  hr_ld_admin: [
+    "/org",
+    "/skills/framework",
+    "/settings",
+    "/insights",
+    "/ai",
+    "/ld",
+    "/growth",
+    "/verification",
+  ],
 };
 
 /** True when the portal may not open this page. */
 export function isPathBlockedForPortal(href: string, portal: UserPortal) {
-  return (PORTAL_BLOCKED_ROUTES[portal] ?? []).some((prefix) => startsWithPath(href, prefix));
+  return (PORTAL_BLOCKED_ROUTES[portal] ?? []).some((prefix) =>
+    startsWithPath(href, prefix),
+  );
 }
 
 function startsWithPath(href: string, prefix: string) {
@@ -819,9 +855,14 @@ export function isPathAllowed(href: string, entitlements: readonly string[]) {
 
 const allowed = isPathAllowed;
 
-function filterItems(items: NavItem[], entitlements: readonly string[]): NavItem[] {
+function filterItems(
+  items: NavItem[],
+  entitlements: readonly string[],
+): NavItem[] {
   return items.flatMap((item) => {
-    const children = item.children ? filterItems(item.children, entitlements) : undefined;
+    const children = item.children
+      ? filterItems(item.children, entitlements)
+      : undefined;
     if (!allowed(item.href, entitlements)) {
       // A group whose own link is switched off stays only if some of its children are on.
       if (!children?.length) return [];
@@ -835,19 +876,29 @@ function filterItems(items: NavItem[], entitlements: readonly string[]): NavItem
  * Navigation for a portal. Pass the tenant's enabled features to hide the menus of features it
  * does not have; omit them (or pass null) to show everything.
  */
-export function getNavigationConfig(portal: UserPortal, entitlements?: readonly string[] | null): NavigationConfig {
+export function getNavigationConfig(
+  portal: UserPortal,
+  entitlements?: readonly string[] | null,
+): NavigationConfig {
   const config = navigationByPortal[portal];
   if (!entitlements || portal === "platform_super_admin") return config;
   const sections = config.sections
-    .map((section) => ({ ...section, items: filterItems(section.items, entitlements) }))
+    .map((section) => ({
+      ...section,
+      items: filterItems(section.items, entitlements),
+    }))
     .filter((section) => section.items.length > 0);
-  const mobileTabs: MobileTab[] = config.mobileTabs.filter((tab) => allowed(tab.href, entitlements));
+  const mobileTabs: MobileTab[] = config.mobileTabs.filter((tab) =>
+    allowed(tab.href, entitlements),
+  );
   const firstHref = sections[0]?.items[0]?.href ?? config.defaultHref;
   return {
     ...config,
     sections,
     mobileTabs,
-    defaultHref: allowed(config.defaultHref, entitlements) ? config.defaultHref : firstHref,
+    defaultHref: allowed(config.defaultHref, entitlements)
+      ? config.defaultHref
+      : firstHref,
   };
 }
 

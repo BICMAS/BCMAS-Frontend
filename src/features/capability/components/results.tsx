@@ -10,7 +10,7 @@ import { createGoal } from "@/features/me/services/portal-state";
 import { cn } from "@/lib/utils";
 import type { MockUser } from "@/types/user";
 
-import { canDisagree, cycleOf, disagree, levelLabel, myAssessment, myLatestResults, stageOf } from "../services/capability";
+import { aiAssessmentClosed, canDisagree, cycleOf, disagree, levelLabel, myAssessment, myLatestResults, stageOf } from "../services/capability";
 import { capabilityMatch, disagreeBy, gapOf, priorityOf, verifiedLevel } from "../services/scoring";
 import { DECISION_LABEL, type AssessmentItem, type CapabilityAssessment } from "../types";
 import { formatDay, runCapability, WithCapabilityUser } from "../use-capability";
@@ -26,11 +26,7 @@ export function AssessmentResultsView({ assessmentId = "current" }: { assessment
         const latest = myLatestResults(user);
         const assessment = assessmentId === "latest" ? latest : (myAssessment(user) ?? latest);
         if (!assessment) return <NoAssessment />;
-        return assessment.releasedAt ? (
-          <Results user={user} assessment={assessment} />
-        ) : (
-          <Progress user={user} assessment={assessment} />
-        );
+        return assessment.releasedAt ? <Results user={user} assessment={assessment} /> : <Progress user={user} assessment={assessment} />;
       }}
     </WithCapabilityUser>
   );
@@ -38,6 +34,7 @@ export function AssessmentResultsView({ assessmentId = "current" }: { assessment
 
 function Progress({ user, assessment }: { user: MockUser; assessment: CapabilityAssessment }) {
   const requested = assessment.items.filter((i) => i.verification?.decision === "more_evidence");
+  const aiToDo = !!assessment.submittedAt && !!assessment.ai && !assessment.ai.submittedAt;
   return (
     <div className="mx-auto max-w-3xl space-y-6">
       <div className="space-y-2">
@@ -45,22 +42,26 @@ function Progress({ user, assessment }: { user: MockUser; assessment: Capability
         {/* Decisions are hidden until release, so a fully reviewed assessment also reads as awaiting. */}
         <StageBadge stage={stageOf(assessment)} />
         <p className="text-sm text-slate-500">
-          {assessment.submittedAt
-            ? `${assessment.reviewer.name} is reviewing your evidence. You will see your results when they are released.`
-            : "You have not submitted your self-assessment yet."}
+          {!assessment.submittedAt
+            ? "You have not submitted your self-assessment yet (part 1 of 2)."
+            : aiToDo
+              ? "Your self-assessment is submitted. Next, complete the AI capability assessment (part 2 of 2)."
+              : assessment.ai && assessment.ai.status !== "reviewed"
+                ? "The HRBP is checking your AI assessment scores. Then your reviewer verifies your assessment."
+                : `${assessment.reviewer.name} is reviewing your evidence. You will see your results when they are released.`}
         </p>
       </div>
-      {assessment.submittedAt ? null : (
+      {!assessment.submittedAt ? (
         <Link href={`/me/assessments/${assessment.cycleId}/start`} className={cn(buttonVariants())}>
           Continue self-assessment
         </Link>
-      )}
+      ) : aiToDo && !aiAssessmentClosed(assessment) ? (
+        <Link href={`/me/assessments/${assessment.cycleId}/ai`} className={cn(buttonVariants())}>
+          {assessment.ai!.status === "started" ? "Continue AI capability assessment" : "Start AI capability assessment"}
+        </Link>
+      ) : null}
       {requested.map((item) => (
-        <section
-          key={item.skillId}
-          className="space-y-3 rounded-2xl border border-warning/40 bg-white p-6"
-          aria-label={`More evidence: ${item.name}`}
-        >
+        <section key={item.skillId} className="space-y-3 rounded-2xl border border-warning/40 bg-white p-6" aria-label={`More evidence: ${item.name}`}>
           <h2 className="font-bold text-navy">More evidence needed: {item.name}</h2>
           <p className="text-sm text-slate-600">
             {item.verification!.by}: {item.verification!.feedback}
@@ -118,9 +119,9 @@ function Results({ user, assessment }: { user: MockUser; assessment: CapabilityA
         <SkillResult key={item.skillId} user={user} assessment={assessment} item={item} />
       ))}
       <p className="text-xs text-slate-500">
-        Capability match is the average of verified ÷ required level, up to 100% for each skill. Skills not yet verified are left
-        out. The last day to ask for a second review is {formatDay(disagreeBy(assessment.releasedAt!).toISOString())}. These
-        results are for development and are not used alone to decide pay, promotion, discipline or dismissal.
+        Capability match is the average of verified ÷ required level, up to 100% for each skill. Skills not yet verified are left out. The last day to ask for a
+        second review is {formatDay(disagreeBy(assessment.releasedAt!).toISOString())}. These results are for development and are not used alone to decide pay,
+        promotion, discipline or dismissal.
       </p>
       <AuditTrail events={assessment.events} />
     </div>
@@ -170,16 +171,17 @@ function SkillResult({ user, assessment, item }: { user: MockUser; assessment: C
               : "Second review requested. A reviewer will be assigned."}
         </p>
       ) : null}
-      {disputed || v?.decision === "more_evidence" ? (
-        <EvidenceSection user={user} assessmentId={assessment.id} item={item} canAdd />
-      ) : null}
+      {disputed || v?.decision === "more_evidence" ? <EvidenceSection user={user} assessmentId={assessment.id} item={item} canAdd /> : null}
       <div className="flex flex-wrap gap-2">
         {gap > 0 ? (
           <Button
             type="button"
             size="sm"
             onClick={async () => {
-              const goal = await createGoal(item.name, { current: verifiedLevel(item)!, target: item.required });
+              const goal = await createGoal(item.name, {
+                current: verifiedLevel(item)!,
+                target: item.required,
+              });
               router.push(`/me/growth/${goal.id}`);
             }}
           >

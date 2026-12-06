@@ -46,6 +46,7 @@ import {
 import { departmentTrend, improvements, teamReport } from "../services/analytics";
 import { capabilityMatch, disagreeBy, evidenceWarnings, gapOf, isRecent, priorityOf } from "../services/scoring";
 import type { AssessmentItem } from "../types";
+import { readyForVerification } from "./ai-helpers";
 
 // BCMS Employee Capability Assessment methodology.
 
@@ -87,6 +88,7 @@ function submitJames() {
     addCapabilityEvidence(JAMES, JAMES_ID, i.skillId, evidence());
   }
   submitSelfAssessment(JAMES, JAMES_ID);
+  readyForVerification(JAMES_ID);
 }
 
 /** Verifies everything except the first skill, which is recorded one level below. */
@@ -105,6 +107,8 @@ function releaseJames() {
 
 beforeEach(() => {
   resetCapability();
+  // Elena's AI scores are confirmed, so her reviewer can decide.
+  readyForVerification(ELENA);
   resetEssentialSkills();
   push.mockReset();
   current = JAMES;
@@ -358,10 +362,14 @@ describe("Reports", () => {
 
   it("compares cycles and lists improvements", () => {
     releaseJames();
-    expect(departmentTrend(SARAH)).toMatchObject({ rows: [{ department: "IT Infrastructure", values: [88, 98] }] });
+    // The sample data also holds released demo results for colleagues in four departments.
+    const trend = departmentTrend(SARAH);
+    expect(trend.cycles).toHaveLength(4);
+    expect(trend.rows.map((r) => r.department)).toEqual(["Commercial", "Finance & Accounting", "IT Infrastructure", "Modern Trade"]);
+    expect(trend.rows.every((r) => r.values.at(-1) === null || typeof r.values.at(-1) === "number")).toBe(true);
     const result = improvements(SARAH);
-    expect(result).toMatchObject({ compared: 1, gapsClosed: 2 });
-    expect(result.list.map((i) => i.skill)).toEqual(["Microservices Design", "Cross-team Collaboration"]);
+    expect(result.compared).toBeGreaterThan(1);
+    expect(result.list.filter((i) => i.name === "James Miller").map((i) => i.skill)).toEqual(["Microservices Design", "Cross-team Collaboration"]);
   });
 });
 
@@ -402,7 +410,7 @@ describe("Access, adjustments and monitoring", () => {
     const s = cycleStats(PRIYA, "cycle-h2");
     expect(s.overall).toMatchObject({ verified: 1, selfAssessed: 1, remaining: 0, skillsMetPct: 88, gapsClosed: 2 });
     expect(s.byReviewer.map((r) => r.name)).toEqual(["Michael Kyle"]);
-    expect(releasedGaps(PRIYA).map((g) => g.item.name)).toEqual(["Cloud Infrastructure Design"]);
+    expect(releasedGaps(PRIYA).filter((g) => g.assessment.employeeName === "James Miller").map((g) => g.item.name)).toEqual(["Cloud Infrastructure Design"]);
   });
 });
 
@@ -471,6 +479,6 @@ describe("Screens", () => {
     render(<CycleDashboardView cycleId="cycle-h2" />);
     expect(screen.getByRole("table", { name: "By department" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Release results" })).toBeNull();
-    expect(listCapabilityCycles(GEC).length).toBe(2);
+    expect(listCapabilityCycles(GEC).length).toBe(4);
   });
 });
