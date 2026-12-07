@@ -256,7 +256,13 @@ class IntrospectionTokenVerifier:
             raise AppError("upstream_unavailable", internal_detail="introspect: no user in reply")
 
         user_id = _text(user.get("id")) or _text(user.get("_id"))
-        roles = sorted({role_for(name) for name in _role_names(user)} or {"employee"})
+        # A platform super admin has no role row (role_id is null), only the is_super_admin flag.
+        super_admin = any(user.get(k) is True for k in ("isSuperAdmin", "is_super_admin", "superAdmin"))
+        roles = (
+            ["platform_super_admin"]
+            if super_admin
+            else sorted({role_for(name) for name in _role_names(user)} or {"employee"})
+        )
         org = next(
             (user[k] for k in ("organisation", "organization", "tenant") if isinstance(user.get(k), Mapping)),
             None,

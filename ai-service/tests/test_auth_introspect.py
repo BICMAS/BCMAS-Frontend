@@ -111,6 +111,14 @@ async def test_backend_outage_is_retryable_not_a_sign_out() -> None:
     assert err2.value.code == "upstream_unavailable"
 
 
+@pytest.mark.parametrize("flag", ["isSuperAdmin", "is_super_admin"])
+async def test_super_admin_flag_without_role_or_organisation(flag: str) -> None:
+    verifier, _ = _verifier(_me({"id": "u1", "roleId": None, "organisationId": None, flag: True}))
+    principal = await verifier.verify(_token())
+    assert principal.roles == frozenset({"platform_super_admin"})
+    assert principal.tenant_id == "platform"
+
+
 async def test_user_without_organisation_is_refused() -> None:
     verifier, _ = _verifier(_me({"id": "u1", "role": "EMPLOYEE"}))
     with pytest.raises(AppError) as err:

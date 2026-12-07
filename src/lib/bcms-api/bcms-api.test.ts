@@ -54,6 +54,14 @@ describe("Reading the person", () => {
     expect(user).toMatchObject({ id: "live-u1", name: "Ada Obi", portal: "hr_ld_admin", roleLabel: "HRBP", organisationId: "o1", organisationName: "Acme" });
     expect(sessionUserFrom({ name: "No email" })).toBeNull();
   });
+
+  it("treats the is_super_admin flag as the platform super admin, even with no role", () => {
+    for (const flag of [{ isSuperAdmin: true }, { is_super_admin: true }]) {
+      const user = sessionUserFrom({ id: "u9", email: "root@bcms.example", roleId: null, organisationId: null, ...flag });
+      expect(user).toMatchObject({ portal: "platform_super_admin", roleLabel: "Platform Super Admin" });
+    }
+    expect(sessionUserFrom({ id: "u8", email: "e@x.example", isSuperAdmin: false, role: "EMPLOYEE" })?.portal).toBe("employee");
+  });
 });
 
 describe("Signing in", () => {

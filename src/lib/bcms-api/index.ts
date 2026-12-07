@@ -126,6 +126,11 @@ function roleName(user: Json): string | null {
   return text(role) ?? (isObject(role) ? text(role.name) ?? text(role.code) : null);
 }
 
+/** The backend's `is_super_admin` flag, in either spelling. */
+export function isSuperAdmin(user: Json): boolean {
+  return user.isSuperAdmin === true || user.is_super_admin === true || user.superAdmin === true;
+}
+
 /** Two letters on a coloured square, for people with no photo. */
 function initialsAvatar(name: string) {
   const letters = name.split(/\s+/).map((w) => w[0] ?? "").join("").slice(0, 2).toUpperCase() || "?";
@@ -143,7 +148,8 @@ export function sessionUserFrom(user: Json): SessionUser | null {
   const organisationName = (org ? text(org.name) : null) ?? text(user.organisationName) ?? text(user.organizationName) ?? "Your organisation";
   const full = [text(user.firstName), text(user.lastName)].filter(Boolean).join(" ");
   const name = text(user.name) ?? text(user.fullName) ?? (full || null) ?? email;
-  const portal = portalFor(roleName(user));
+  // A platform super admin has no role row (role_id is null), only the is_super_admin flag.
+  const portal = isSuperAdmin(user) ? "platform_super_admin" : portalFor(roleName(user));
   return {
     id: `live-${id}`,
     name,
