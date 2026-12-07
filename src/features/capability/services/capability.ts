@@ -1,31 +1,28 @@
 /**
- * Employee capability assessment: cycles, self-assessment, evidence, verification and results
- * (sample data). One store drives the employee, manager and admin screens.
+ * Employee capability assessment (BCMS Employee Capability Assessment Developer Guide), sample data.
+ * One store drives the employee, manager and admin screens.
  *
- * Behaviour the backend must provide (methodology):
- *  - HR Admins create, activate and close cycles. HRBPs view only.
- *  - Only employees with an approved mapping to an approved role profile are assessed. The profile
- *    is copied when the cycle is activated, so later profile changes do not alter a live assessment.
- *  - Employees rate every skill, add evidence and submit once. Self-ratings never become results.
- *  - Reviewers can ask for an AI suggestion (services/evidence-assist.ts). It is advisory: the
- *    reviewer decides, and the suggestion they started from is recorded with the decision.
- *  - Self-assessment closes at the end of the cycle's last day, unless an extension is agreed.
- *    Decisions after the verification deadline are accepted and flagged late.
- *  - Only the assigned reviewer decides, with feedback every time. Verified records the required level
- *    or a higher one the evidence supports;
- *    Not verified records the lower level the evidence supports; More evidence returns the skill.
- *  - Results stay hidden until every skill has a decision, calibration is recorded and an
- *    HR Admin releases them.
- *  - Within 10 working days an employee may disagree; a different reviewer looks again.
+ * Behaviour the backend must provide:
+ *  - HR Admins create, activate and close cycles; HRBPs view only. Only employees with an approved
+ *    mapping to an approved role profile are assessed. The profile is copied when the cycle is
+ *    activated, so later profile changes do not alter a live assessment.
+ *  - 1. Self-assessment: the employee rates every skill and may write a short answer about their
+ *    knowledge, application and experience. The self-rating is an input, never the result. A cycle
+ *    can require evidence (or an explanation) for ratings at or above a level.
+ *  - 2. AI Avatar interview (services/ai-assessor.ts): opens once the self-assessment is submitted,
+ *    with consent. Core question per skill, follow-ups, default 15 minutes (10–20), voice or text.
+ *  - 3. Supporting evidence: files with a title and description, linked to one or more skills;
+ *    a certificate alone shows learning, not proficiency; an explanation is the route without a document.
+ *  - 4. BCMS recommendation per skill when the interview is submitted, updated when evidence arrives.
+ *    It stays pending until the line manager verifies; it is hidden from the employee until release.
+ *  - 5. Line manager verification: only the assigned reviewer decides, after the interview (or once it
+ *    has closed). Feedback is compulsory. A level that differs from the recommendation needs a reason;
+ *    Not verified needs a next action. The original recommendation is kept with the decision.
+ *  - Self-assessment and the interview close at the end of the cycle's last day, unless an extension
+ *    is agreed. Decisions after the verification deadline are accepted and flagged late.
+ *  - Results stay hidden until every skill has a decision, calibration is recorded and an HR Admin
+ *    releases them. Within 10 working days an employee may disagree; a different reviewer looks again.
  *  - Every action is logged.
- *
- * Part 2, the AI capability assessment (Assessment Module FRD, services/ai-assessor.ts):
- *  - Assigned with the assessment. It opens once the self-assessment is submitted and closes with it.
- *  - The avatar assessor asks about every skill; the employee answers by voice or typing.
- *  - On submit the AI recommends a level per skill. Only the HRBP confirms or overrides each one,
- *    never for themselves, and an override needs a reason.
- *  - The line manager can decide only after the HRBP has confirmed the AI scores. Results from
- *    before the AI assessment existed have no AI part and are verified as before.
  */
 import { mockUsers } from "@/config/mock-users";
 import { mockEmployees } from "@/features/employees/data/mock-employees";
@@ -37,16 +34,18 @@ import { frameworkLevels, skillLevelDescription } from "@/features/skills/servic
 import type { MockUser } from "@/types/user";
 
 import type {
-  AiCapabilityAssessment,
   AssessmentItem,
+  AvatarInterview,
+  EvidenceKind,
+  InterviewEventKind,
   AssessmentStage,
   CapabilityAssessment,
   CapabilityCycle,
   Verification,
   VerificationDecision,
 } from "../types";
-import { assessmentQuestions, MAX_AI_ANSWER, MIN_OVERRIDE_REASON, recommendScore } from "./ai-assessor";
-import { capabilityMatch, disagreeBy, gapOf, hasRecentWorkEvidence, verifiedLevel } from "./scoring";
+import { AI_AVATAR, coreQuestion, followUpQuestion, INTERVIEW_MINUTES, MAX_ANSWER, MAX_WRITTEN, MIN_ADJUSTMENT_REASON, recommendSkill } from "./ai-assessor";
+import { capabilityMatch, disagreeBy, gapOf, verifiedLevel } from "./scoring";
 
 export class CapabilityError extends Error {}
 
@@ -84,7 +83,7 @@ export function levelDescription(skillId: string, level: number) {
 }
 
 function itemsFor(role: RoleRecord): AssessmentItem[] {
-  const base = { essential: false, self: null, evidence: [], verification: null, disagreement: null };
+  const base = { essential: false, self: null, written: "", evidence: [], recommendation: null, verification: null, disagreement: null };
   return [
     ...role.technicalSkills.map((s) => ({
       ...structuredClone(base),
@@ -109,18 +108,19 @@ function itemsFor(role: RoleRecord): AssessmentItem[] {
 
 type State = { cycles: CapabilityCycle[]; assessments: CapabilityAssessment[] };
 
-/** The AI capability assessment assigned with each new assessment: the plan's questions per skill. */
-function newAiAssessment(items: AssessmentItem[]): AiCapabilityAssessment {
+/** The AI Avatar interview assigned with each new assessment: one approved core question per skill. */
+function newInterview(a: CapabilityAssessment, plannedMinutes: number = INTERVIEW_MINUTES.default): AvatarInterview {
   return {
     status: "assigned",
     mode: null,
+    consentAt: null,
     startedAt: null,
     submittedAt: null,
-    reviewedAt: null,
-    skills: items.map((item) => {
-      const questions = assessmentQuestions(item);
-      return { skillId: item.skillId, name: item.name, questions, answers: questions.map(() => ""), recommendation: null, review: null };
-    }),
+    plannedMinutes,
+    elapsedSeconds: 0,
+    turns: a.items.map((item) => ({ skillId: item.skillId, kind: "core", question: coreQuestion(item, a.roleTitle), answer: "", answeredAt: null })),
+    closingNote: "",
+    events: [],
   };
 }
 
@@ -140,7 +140,7 @@ function makeAssessment(cycleId: string, employeeId: string): CapabilityAssessme
     profileVersion: role.profileVersions[0]?.version ?? "V1.0",
     reviewer: { ...MICHAEL },
     items: itemsFor(role),
-    ai: null,
+    interview: null,
     submittedAt: null,
     extension: null,
     releasedAt: null,
@@ -201,8 +201,9 @@ function seed(): State {
     { at: iso(-140), actor: ADMIN, action: "Results released", detail: "Calibration recorded" },
   );
 
-  const james = withAi(makeAssessment("cycle-h2", "emp-8721"));
+  const james = withInterview(makeAssessment("cycle-h2", "emp-8721"));
   james.items[0]!.self = 4;
+  james.items[0]!.written = "I design and review the cloud landing zones for our payment services.";
   james.items[0]!.evidence.push({
     id: "ev-james-1",
     title: "Payment gateway migration",
@@ -210,46 +211,67 @@ function seed(): State {
     notes: "I led the migration of the core payment gateway to Azure. The diagram shows the multi-region design I defined.",
     workDate: today(-60),
     addedAt: iso(-10),
+    kind: "work",
+    skillIds: [james.items[0]!.skillId],
   });
   james.items[2]!.self = 3;
 
-  const elena = withAi(makeAssessment("cycle-h2", "emp-7710"));
+  // Elena has finished her interview; her BCMS recommendations wait for Michael.
+  const elena = withInterview(makeAssessment("cycle-h2", "emp-7710"));
+  const top = Math.max(...frameworkLevels().map((l) => l.rank));
   elena.items.forEach((item, i) => {
     item.self = [4, 4, 4, 3, 3, 2, 3, 3][i]!;
+    item.written = i === 3 ? "" : `I use ${item.name} every week on the data platform.`;
     if (i !== 3) {
       item.evidence.push({
         id: `ev-elena-${i}`,
         title: `${item.name} – project example`,
         fileNames: [`${item.name.replace(/[^A-Za-z]+/g, "_")}.pdf`],
-        notes: "From the data platform rebuild.",
+        notes: i === 5 ? "Course completion certificate." : "From the data platform rebuild.",
         workDate: today(i === 1 ? -500 : -45),
         addedAt: iso(-6),
+        kind: i === 5 ? "certificate" : "work",
+        skillIds: [item.skillId],
       });
     }
   });
   elena.submittedAt = iso(-4);
   elena.events.push({ at: iso(-4), actor: "Elena Rodriguez", action: "Self-assessment submitted", detail: "8 skills" });
-  // Elena has taken the AI assessment; her recommended scores wait for the HRBP.
-  const ai = elena.ai!;
-  ai.skills.forEach((skill, i) => {
+  const talk = elena.interview!;
+  const turns: AvatarInterview["turns"] = [];
+  talk.turns.forEach((turn, i) => {
     const item = elena.items[i]!;
-    const top = Math.max(...frameworkLevels().map((l) => l.rank));
-    skill.answers =
+    const answer =
       i === 3
-        ? ["I am still learning this area and would ask for guidance.", "", ""]
-        : [
-            `I would agree the goal with the team first. ${levelDescription(item.skillId, item.required)}`,
-            "In the data platform rebuild I led this work end to end, and we delivered on time.",
-            i % 3 === 0 && item.required < top
-              ? `Yes, last quarter. ${levelDescription(item.skillId, item.required + 1)}`
-              : "Not yet. I would ask a senior colleague to coach me through it.",
-          ];
-    skill.recommendation = recommendScore(item, skill.answers, iso(-3));
+        ? "I am still learning this area and would ask for guidance."
+        : `In the data platform rebuild I led this work end to end. ${levelDescription(item.skillId, item.required)}${
+            i % 3 === 0 && item.required < top ? ` ${levelDescription(item.skillId, item.required + 1)}` : ""
+          }`;
+    turns.push({ ...turn, answer, answeredAt: iso(-3) });
+    const follow = followUpQuestion(item, answer);
+    if (follow) turns.push({ skillId: item.skillId, kind: "follow_up", question: follow, answer: "I would ask a senior colleague to coach me through it.", answeredAt: iso(-3) });
   });
-  Object.assign(ai, { status: "scored", mode: "voice", startedAt: iso(-3), submittedAt: iso(-3) });
+  Object.assign(talk, {
+    turns,
+    status: "submitted",
+    mode: "voice",
+    consentAt: iso(-3),
+    startedAt: iso(-3),
+    submittedAt: iso(-3),
+    elapsedSeconds: 13 * 60 + 40,
+    closingNote: "",
+    events: [
+      { at: iso(-3), kind: "consent", detail: "AI use, purpose and data handling explained" },
+      { at: iso(-3), kind: "started", detail: "Voice" },
+      { at: iso(-3), kind: "submitted", detail: "13 min 40 s" },
+    ],
+  });
+  elena.items.forEach((item) => {
+    item.recommendation = recommendSkill(item, { turns, profileVersion: elena.profileVersion, plannedMinutes: talk.plannedMinutes, at: iso(-3) });
+  });
   elena.events.push(
-    { at: iso(-3), actor: "Elena Rodriguez", action: "AI assessment submitted", detail: `${ai.skills.length} skills, with ${AI_NAME}` },
-    { at: iso(-3), actor: "System", action: "AI scores recommended", detail: "Waiting for the HRBP to confirm" },
+    { at: iso(-3), actor: "Elena Rodriguez", action: "AI interview submitted", detail: `With ${AI_AVATAR.name}, 13 min 40 s` },
+    { at: iso(-3), actor: "System", action: "BCMS recommendations generated", detail: `${elena.items.length} skills, ${elena.items[0]!.recommendation!.engine.model} ${elena.items[0]!.recommendation!.engine.version}` },
   );
 
   // Earlier completed cycles, for trends.
@@ -282,10 +304,8 @@ function seed(): State {
   };
 }
 
-const AI_NAME = "Zara";
-
-function withAi(a: CapabilityAssessment): CapabilityAssessment {
-  a.ai = newAiAssessment(a.items);
+function withInterview(a: CapabilityAssessment, plannedMinutes?: number): CapabilityAssessment {
+  a.interview = newInterview(a, plannedMinutes);
   return a;
 }
 
@@ -391,8 +411,8 @@ function demoResults(cycles: CapabilityCycle[]): CapabilityAssessment[] {
   );
 }
 
-// v4 adds the AI capability assessment; older saved data is ignored.
-const STORAGE_KEY = "bcms-capability-v4";
+// v5 follows the Developer Guide (interview, recommendation, manager verification); older saved data is ignored.
+const STORAGE_KEY = "bcms-capability-v5";
 let state: State | null = null;
 let loaded = false;
 let revision = 0;
@@ -481,6 +501,8 @@ function viewFor(a: CapabilityAssessment, u: Person): CapabilityAssessment {
   if (isOwner(a, u) && !a.releasedAt) {
     copy.items.forEach((item) => {
       if (item.verification && item.verification.decision !== "more_evidence") item.verification = null;
+      // The recommendation stays pending until verification.
+      item.recommendation = null;
     });
     copy.events = copy.events.filter((e) => e.action !== "Decision recorded");
   }
@@ -551,9 +573,7 @@ export function cycleOf(a: CapabilityAssessment) {
 export function stageOf(a: CapabilityAssessment): AssessmentStage {
   if (a.releasedAt) return "released";
   if (!a.submittedAt) return a.items.some((i) => i.self !== null || i.evidence.length) ? "in_progress" : "not_started";
-  if (a.ai && a.ai.status !== "reviewed" && !a.items.some((i) => i.verification)) {
-    return a.ai.status === "assigned" || a.ai.status === "started" ? "ai_assessment" : "ai_review";
-  }
+  if (!interviewReady(a) && !a.items.some((i) => i.verification)) return "interview";
   if (a.items.every((i) => i.verification)) {
     return a.items.some((i) => i.verification?.decision === "more_evidence") ? "more_evidence" : "reviewed";
   }
@@ -702,7 +722,10 @@ function exclusion(e: (typeof mockEmployees)[number]): string | null {
 }
 
 /** Opens a cycle with exact dates and creates an assessment for everyone eligible. */
-export function activateCycle(user: Person, id: string, dates: { startsOn: string; endsOn: string; verifyBy: string }) {
+export type CycleOptions = { startsOn: string; endsOn: string; verifyBy: string; interviewMinutes?: number; evidenceRequiredFrom?: number | null };
+
+export function activateCycle(user: Person, id: string, input: CycleOptions) {
+  const { interviewMinutes = INTERVIEW_MINUTES.default, evidenceRequiredFrom = null, ...dates } = input;
   requireAdmin(user);
   const cycle = db().cycles.find((c) => c.id === id && c.organisationId === user.organisationId);
   if (!cycle) throw new CapabilityError("Cycle not found.");
@@ -710,6 +733,12 @@ export function activateCycle(user: Person, id: string, dates: { startsOn: strin
   if (!dates.startsOn || !dates.endsOn || !dates.verifyBy) throw new CapabilityError("Enter all three dates.");
   if (dates.startsOn > dates.endsOn || dates.endsOn > dates.verifyBy) {
     throw new CapabilityError("The dates must run in order: start, self-assessment end, verification deadline.");
+  }
+  if (!Number.isInteger(interviewMinutes) || interviewMinutes < INTERVIEW_MINUTES.min || interviewMinutes > INTERVIEW_MINUTES.max) {
+    throw new CapabilityError(`The interview length must be ${INTERVIEW_MINUTES.min} to ${INTERVIEW_MINUTES.max} minutes.`);
+  }
+  if (evidenceRequiredFrom !== null && !frameworkLevels().some((l) => l.rank === evidenceRequiredFrom)) {
+    throw new CapabilityError("Choose a level from the scale for required evidence.");
   }
   const activeIds = db().cycles.filter((c) => c.organisationId === user.organisationId && c.status === "active").map((c) => c.id);
   // Sample employees belong to the seeded organisation.
@@ -722,13 +751,13 @@ export function activateCycle(user: Person, id: string, dates: { startsOn: strin
       (db().assessments.some((a) => a.employeeId === e.id && activeIds.includes(a.cycleId)) ? "Already in an active cycle" : null);
     if (reason) excluded.push({ name: e.name, reason });
     else {
-      const a = withAi(makeAssessment(cycle.id, e.id));
+      const a = withInterview(makeAssessment(cycle.id, e.id), interviewMinutes);
       a.events = [{ at: iso(), actor: user.name, action: "Assessment opened", detail: cycle.name }];
       created.push(a);
     }
   }
   if (!created.length) throw new CapabilityError("Nobody in this scope can be assessed yet. Check role mapping and role profiles.");
-  Object.assign(cycle, dates, { status: "active", excluded });
+  Object.assign(cycle, dates, { status: "active", excluded, interviewMinutes, evidenceRequiredFrom });
   db().assessments.push(...created);
   save();
   return { assessed: created.length, excluded };
@@ -806,7 +835,25 @@ export function saveSelfRating(user: Person, id: string, skillId: string, level:
   save();
 }
 
-export type NewEvidence = { title: string; fileNames: string[]; notes: string; workDate: string };
+/** The self-assessment's written answer for a skill (knowledge, application and experience). */
+export function saveWrittenAnswer(user: Person, id: string, skillId: string, text: string) {
+  const a = own(user, id);
+  requireOpen(a);
+  if (a.submittedAt) throw new CapabilityError("You have already submitted this self-assessment.");
+  requireInTime(a);
+  itemOf(a, skillId).written = text.slice(0, MAX_WRITTEN);
+  save();
+}
+
+export type NewEvidence = {
+  title: string;
+  fileNames: string[];
+  notes: string;
+  workDate: string;
+  kind?: EvidenceKind;
+  /** Other skills in this assessment the same evidence supports. */
+  alsoFor?: string[];
+};
 
 /** Evidence can be added until a decision is made, when more is requested, and with a disagreement. */
 function evidenceTarget(user: Person, id: string, skillId: string) {
@@ -835,21 +882,34 @@ function returnForVerification(a: CapabilityAssessment, item: AssessmentItem) {
 }
 
 export function addCapabilityEvidence(user: Person, id: string, skillId: string, input: NewEvidence) {
-  const { a, item } = evidenceTarget(user, id, skillId);
+  const kind = input.kind ?? "work";
+  const skillIds = [...new Set([skillId, ...(input.alsoFor ?? [])])];
+  const targets = skillIds.map((s) => evidenceTarget(user, id, s));
+  const a = targets[0]!.a;
   if (!input.title.trim()) throw new CapabilityError("Give the evidence a title.");
-  if (!input.fileNames.length) throw new CapabilityError("Attach at least one file.");
+  if (kind === "explanation") {
+    if (input.notes.trim().length < 20) throw new CapabilityError("Explain the work in at least 20 characters.");
+  } else if (!input.fileNames.length) {
+    throw new CapabilityError("Attach at least one file, or explain the work instead.");
+  }
   checkWorkDate(input.workDate);
-  item.evidence.push({
+  const evidence = {
     id: nextId("ev"),
     title: input.title.trim(),
-    fileNames: [...input.fileNames],
+    fileNames: kind === "explanation" ? [] : [...input.fileNames],
     notes: input.notes.trim(),
     workDate: input.workDate,
     addedAt: iso(),
-  });
-  log(a, a.employeeName, "Evidence added", `${item.name}: ${input.title.trim()}`);
-  // Back to the reviewer; the earlier request stays in the log.
-  returnForVerification(a, item);
+    kind,
+    skillIds,
+  };
+  for (const { item } of targets) {
+    item.evidence.push(structuredClone(evidence));
+    // Back to the reviewer; the earlier request stays in the log.
+    returnForVerification(a, item);
+  }
+  log(a, a.employeeName, "Evidence added", `${targets.map((t) => t.item.name).join(", ")}: ${evidence.title}`);
+  refreshRecommendations(a, targets.map((t) => t.item));
   save();
 }
 
@@ -869,118 +929,132 @@ export function submitSelfAssessment(user: Person, id: string) {
   requireInTime(a);
   const missing = a.items.filter((i) => i.self === null);
   if (missing.length) throw new CapabilityError(`Rate every skill first. ${missing.length} left: ${missing.map((i) => i.name).join(", ")}.`);
+  const from = db().cycles.find((c) => c.id === a.cycleId)?.evidenceRequiredFrom ?? null;
+  const unsupported = from === null ? [] : a.items.filter((i) => i.self! >= from && !i.evidence.length);
+  if (unsupported.length) {
+    throw new CapabilityError(
+      `Add evidence, or explain the work, for ratings of ${levelLabel(from)} or above: ${unsupported.map((i) => i.name).join(", ")}.`,
+    );
+  }
   a.submittedAt = iso();
   log(a, a.employeeName, "Self-assessment submitted", `${a.items.length} skills, shared with ${a.reviewer.name}`);
   save();
 }
 
-/* ── AI capability assessment ──────────────────────────────────────────── */
+/* ── AI Avatar interview and BCMS recommendation ──────────────────────── */
 
-export function aiAssessmentClosed(a: CapabilityAssessment) {
+/** The interview closes with the self-assessment window (end of the cycle, or the extension). */
+export function interviewClosed(a: CapabilityAssessment) {
   const ends = selfAssessmentEnds(a);
-  return !!a.ai && !a.ai.submittedAt && ends !== null && today() > ends;
+  return !!a.interview && a.interview.status !== "submitted" && ends !== null && today() > ends;
 }
 
-function ownAi(user: Person, id: string) {
+/** The manager can verify once the interview is submitted, or has closed without it. */
+export function interviewReady(a: CapabilityAssessment) {
+  return !a.interview || a.interview.status === "submitted" || interviewClosed(a);
+}
+
+function ownInterview(user: Person, id: string) {
   const a = own(user, id);
-  if (!a.ai) throw new CapabilityError("This assessment has no AI part.");
+  if (!a.interview) throw new CapabilityError("This assessment has no AI interview.");
   requireOpen(a);
   if (!a.submittedAt) throw new CapabilityError("Submit your self-assessment first.");
-  if (a.ai.submittedAt) throw new CapabilityError("You have already submitted the AI assessment.");
-  if (aiAssessmentClosed(a)) throw new CapabilityError("The AI assessment has closed. Ask your reviewer or HR Admin for an extension.");
-  return { a, ai: a.ai };
+  if (a.interview.status === "submitted") throw new CapabilityError("You have already submitted the AI interview.");
+  if (interviewClosed(a)) throw new CapabilityError("The AI interview has closed. Ask your manager or HR Admin for an extension.");
+  return { a, talk: a.interview };
 }
 
-export function startAiAssessment(user: Person, id: string, mode: "voice" | "text") {
-  const { a, ai } = ownAi(user, id);
-  if (!ai.startedAt) {
-    ai.startedAt = iso();
-    log(a, a.employeeName, "AI assessment started", `${ai.skills.length} skills, answering by ${mode === "voice" ? "voice" : "typing"}`);
+function talkEvent(talk: AvatarInterview, kind: InterviewEventKind, detail: string) {
+  talk.events.push({ at: iso(), kind, detail });
+}
+
+const duration = (seconds: number) => `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
+
+/** Starts (or resumes) the interview. Consent to the AI use, purpose and data handling is required. */
+export function startInterview(user: Person, id: string, input: { mode: "voice" | "text"; consent: boolean }) {
+  const { a, talk } = ownInterview(user, id);
+  if (!talk.consentAt) {
+    if (!input.consent) throw new CapabilityError("Agree to how the AI interview works before you start.");
+    talk.consentAt = iso();
+    talkEvent(talk, "consent", "AI use, purpose and data handling explained");
   }
-  ai.status = "started";
-  ai.mode = mode;
+  if (!talk.startedAt) {
+    talk.startedAt = iso();
+    talkEvent(talk, "started", input.mode === "voice" ? "Voice" : "Text");
+    log(a, a.employeeName, "AI interview started", `With ${AI_AVATAR.name}, ${talk.plannedMinutes} minutes planned, by ${input.mode === "voice" ? "voice" : "typing"}`);
+  } else {
+    talkEvent(talk, "resumed", `${input.mode === "voice" ? "Voice" : "Text"} after ${duration(talk.elapsedSeconds)}`);
+  }
+  talk.status = "started";
+  talk.mode = input.mode;
   save();
 }
 
-export function saveAiAnswer(user: Person, id: string, skillId: string, index: number, answer: string) {
-  const { ai } = ownAi(user, id);
-  if (ai.status !== "started") throw new CapabilityError("Start the AI assessment first.");
-  const skill = ai.skills.find((s) => s.skillId === skillId);
-  if (!skill || index < 0 || index >= skill.questions.length) throw new CapabilityError("That question is not part of this assessment.");
-  skill.answers[index] = answer.slice(0, MAX_AI_ANSWER);
+/**
+ * Saves an answer. After a core answer, one follow-up may be added for that skill, probing what the
+ * answer did not show, while there is time left.
+ */
+export function saveInterviewAnswer(user: Person, id: string, index: number, answer: string, elapsedSeconds?: number) {
+  const { a, talk } = ownInterview(user, id);
+  if (talk.status !== "started") throw new CapabilityError("Start the AI interview first.");
+  const turn = talk.turns[index];
+  if (!turn) throw new CapabilityError("That question is not part of this interview.");
+  turn.answer = answer.slice(0, MAX_ANSWER);
+  turn.answeredAt = turn.answer.trim() ? iso() : null;
+  if (elapsedSeconds !== undefined) talk.elapsedSeconds = Math.max(talk.elapsedSeconds, Math.round(elapsedSeconds));
+  const timeLeft = talk.elapsedSeconds < talk.plannedMinutes * 60;
+  const asked = talk.turns.some((t) => t.skillId === turn.skillId && t.kind === "follow_up");
+  if (turn.kind === "core" && timeLeft && !asked) {
+    const question = followUpQuestion(itemOf(a, turn.skillId), turn.answer);
+    if (question) talk.turns.splice(index + 1, 0, { skillId: turn.skillId, kind: "follow_up", question, answer: "", answeredAt: null });
+  }
   save();
 }
 
-/** Submits the answers; the AI then recommends a score per skill for the HRBP to confirm. */
-export function submitAiAssessment(user: Person, id: string) {
-  const { a, ai } = ownAi(user, id);
-  if (ai.status !== "started") throw new CapabilityError("Start the AI assessment first.");
-  const missing = ai.skills.filter((s) => !s.answers.some((x) => x.trim()));
-  if (missing.length) throw new CapabilityError(`Answer at least one question for every skill. ${missing.length} left: ${missing.map((s) => s.name).join(", ")}.`);
-  const at = iso();
-  ai.submittedAt = at;
-  ai.status = "submitted";
-  log(a, a.employeeName, "AI assessment submitted", `${ai.skills.length} skills, with ${AI_NAME}`);
-  ai.skills.forEach((skill) => {
-    skill.recommendation = recommendScore(itemOf(a, skill.skillId), skill.answers, at);
-  });
-  ai.status = "scored";
-  log(a, "System", "AI scores recommended", "Waiting for the HRBP to confirm");
+/** Technical and session events: voice unavailable, time up. */
+export function recordInterviewEvent(user: Person, id: string, kind: "voice_unavailable" | "time_up", detail: string, elapsedSeconds?: number) {
+  const { talk } = ownInterview(user, id);
+  if (elapsedSeconds !== undefined) talk.elapsedSeconds = Math.max(talk.elapsedSeconds, Math.round(elapsedSeconds));
+  if (kind === "time_up" && talk.events.some((e) => e.kind === "time_up")) return;
+  talkEvent(talk, kind, detail.slice(0, 200));
   save();
 }
 
-/** Only the HRBP confirms the AI's recommended scores. */
-export function canConfirmAiScores(user: Pick<Person, "portal">) {
-  return user.portal === "hr_ld_admin";
+export function saveClosingNote(user: Person, id: string, note: string) {
+  const { talk } = ownInterview(user, id);
+  talk.closingNote = note.slice(0, MAX_ANSWER);
+  save();
 }
 
-/** AI assessments in open cycles that HR can see: waiting for the HRBP first. */
-export function aiReviewQueue(user: Person): CapabilityAssessment[] {
-  if (!isOrgViewer(user)) return [];
-  const active = db().cycles.filter((c) => c.status === "active" && c.organisationId === user.organisationId).map((c) => c.id);
-  const order = { scored: 0, reviewed: 1 } as Record<string, number>;
-  return structuredClone(
-    db()
-      .assessments.filter((a) => active.includes(a.cycleId) && a.organisationId === user.organisationId && (a.ai?.status === "scored" || a.ai?.status === "reviewed"))
-      .sort((x, y) => (order[x.ai!.status] ?? 2) - (order[y.ai!.status] ?? 2) || x.employeeName.localeCompare(y.employeeName)),
-  );
+function recommendationFor(a: CapabilityAssessment, item: AssessmentItem) {
+  return recommendSkill(item, { turns: a.interview?.turns ?? [], profileVersion: a.profileVersion, plannedMinutes: a.interview?.plannedMinutes ?? null });
 }
 
-export type AiScoreReviewInput = { decision: "confirmed" | "overridden"; level?: number | null; reason?: string };
+/** New evidence after the interview updates the recommendation for skills not yet decided. */
+function refreshRecommendations(a: CapabilityAssessment, items: AssessmentItem[]) {
+  if (a.interview?.status !== "submitted") return;
+  for (const item of items) {
+    if (item.verification) continue;
+    const before = item.recommendation?.level ?? null;
+    item.recommendation = recommendationFor(a, item);
+    if (item.recommendation.level !== before) log(a, "System", "Recommendation updated", `${item.name}: ${levelLabel(before)} → ${levelLabel(item.recommendation.level)}`);
+  }
+}
 
-export function reviewAiScore(user: Person, id: string, skillId: string, input: AiScoreReviewInput) {
-  if (!canConfirmAiScores(user)) throw new CapabilityError("Only the HRBP confirms AI scores.");
-  const a = db().assessments.find((x) => x.id === id && x.organisationId === user.organisationId);
-  if (!a?.ai) throw new CapabilityError("AI assessment not found.");
-  if (isOwner(a, user)) throw new CapabilityError("You cannot confirm your own AI scores.");
-  requireOpen(a);
-  if (a.ai.status !== "scored") throw new CapabilityError("These AI scores are not waiting for confirmation.");
-  const skill = a.ai.skills.find((s) => s.skillId === skillId);
-  if (!skill?.recommendation) throw new CapabilityError("That skill has no recommended score.");
-  const reason = (input.reason ?? "").trim();
-  let level = skill.recommendation.level;
-  if (input.decision === "overridden") {
-    const top = Math.max(...frameworkLevels().map((l) => l.rank));
-    if (input.level === null || input.level === undefined || !Number.isInteger(input.level) || input.level < 0 || input.level > top) {
-      throw new CapabilityError("Choose the level the answers support.");
-    }
-    if (input.level === skill.recommendation.level) throw new CapabilityError("That is the recommended level. Confirm it instead.");
-    if (reason.length < MIN_OVERRIDE_REASON) throw new CapabilityError(`Give a reason for the override (at least ${MIN_OVERRIDE_REASON} characters).`);
-    level = input.level;
-  }
-  skill.review = { decision: input.decision, level, reason, by: user.name, byUserId: user.id, at: iso() };
-  const recommended = skill.recommendation.level === null ? "no score" : levelLabel(skill.recommendation.level);
-  log(
-    a,
-    user.name,
-    input.decision === "confirmed" ? "AI score confirmed" : "AI score overridden",
-    `${skill.name}: ${level === null ? "no score" : levelLabel(level)}${input.decision === "overridden" ? ` (AI recommended ${recommended}): ${reason}` : ""}`,
-  );
-  if (a.ai.skills.every((s) => s.review)) {
-    a.ai.status = "reviewed";
-    a.ai.reviewedAt = iso();
-    log(a, user.name, "AI assessment confirmed", `All ${a.ai.skills.length} scores; ready for ${a.reviewer.name} to verify`);
-  }
+/** Every skill needs an answer to its core question. BCMS then recommends a level per skill. */
+export function submitInterview(user: Person, id: string, elapsedSeconds?: number) {
+  const { a, talk } = ownInterview(user, id);
+  if (talk.status !== "started") throw new CapabilityError("Start the AI interview first.");
+  const missing = a.items.filter((i) => !talk.turns.some((t) => t.skillId === i.skillId && t.kind === "core" && t.answer.trim()));
+  if (missing.length) throw new CapabilityError(`Answer the main question for every skill. ${missing.length} left: ${missing.map((i) => i.name).join(", ")}.`);
+  if (elapsedSeconds !== undefined) talk.elapsedSeconds = Math.max(talk.elapsedSeconds, Math.round(elapsedSeconds));
+  talk.status = "submitted";
+  talk.submittedAt = iso();
+  talkEvent(talk, "submitted", duration(talk.elapsedSeconds));
+  log(a, a.employeeName, "AI interview submitted", `With ${AI_AVATAR.name}, ${duration(talk.elapsedSeconds)}`);
+  for (const item of a.items) item.recommendation = recommendationFor(a, item);
+  const engine = a.items[0]?.recommendation?.engine;
+  log(a, "System", "BCMS recommendations generated", `${a.items.length} skills, ${engine?.model} ${engine?.version}; for ${a.reviewer.name} to verify`);
   save();
 }
 
@@ -1012,48 +1086,80 @@ export function disagree(user: Person, id: string, skillId: string, reason: stri
 
 export type DecisionInput = {
   decision: VerificationDecision;
+  /** Defaults to the BCMS recommendation when it fits the decision. */
   level?: number | null;
   feedback: string;
-  /** The AI suggestion the reviewer started from, if any. */
-  aiSuggestion?: { decision: VerificationDecision; level: number | null } | null;
+  /** Required when the level differs from the BCMS recommendation. */
+  adjustmentReason?: string;
+  /** Required for Not verified. */
+  nextAction?: string;
 };
+
+/** The level a decision records when the manager does not choose one. */
+export function defaultLevel(item: AssessmentItem, decision: VerificationDecision): number | null {
+  const rec = item.recommendation?.level ?? null;
+  if (decision === "verified") return rec !== null && rec >= item.required ? rec : item.required;
+  if (decision === "not_verified") return rec !== null && rec < item.required ? rec : null;
+  return null;
+}
+
+/** True when the manager's level needs a reason: it differs from the BCMS recommendation. */
+export function differsFromRecommendation(item: AssessmentItem, level: number | null) {
+  return !!item.recommendation && level !== null && level !== item.recommendation.level;
+}
 
 function buildVerification(user: Person, a: CapabilityAssessment, item: AssessmentItem, input: DecisionInput, second = false): Verification {
   if (!input.feedback.trim()) throw new CapabilityError("Feedback is required with every decision.");
+  const top = Math.max(...frameworkLevels().map((l) => l.rank));
   let level: number | null = null;
   if (input.decision === "verified") {
-    if (!hasRecentWorkEvidence(item)) {
-      throw new CapabilityError("Verified needs at least one piece of evidence from the last 12 months.");
-    }
-    level = input.level ?? item.required;
-    const top = Math.max(...frameworkLevels().map((l) => l.rank));
-    if (!Number.isInteger(level) || level < item.required || level > top) {
+    level = input.level ?? defaultLevel(item, "verified");
+    if (level === null || !Number.isInteger(level) || level < item.required || level > top) {
       throw new CapabilityError(`Verified means Level ${item.required} or above.`);
     }
   } else if (input.decision === "not_verified") {
-    if (input.level === null || input.level === undefined) throw new CapabilityError("Choose the level the evidence supports.");
-    if (!Number.isInteger(input.level) || input.level < 0 || input.level >= item.required) {
+    level = input.level ?? defaultLevel(item, "not_verified");
+    if (level === null) throw new CapabilityError("Choose the level the information supports.");
+    if (!Number.isInteger(level) || level < 0 || level >= item.required) {
       throw new CapabilityError(`Not verified means a level below the required Level ${item.required}.`);
     }
-    level = input.level;
   }
+  const adjustmentReason = (input.adjustmentReason ?? "").trim();
+  if (differsFromRecommendation(item, level) && adjustmentReason.length < MIN_ADJUSTMENT_REASON) {
+    throw new CapabilityError(
+      `Give a reason for recording ${levelLabel(level)} instead of the BCMS recommendation (${item.recommendation!.level === null ? "no level" : levelLabel(item.recommendation!.level)}), at least ${MIN_ADJUSTMENT_REASON} characters.`,
+    );
+  }
+  const nextAction = (input.nextAction ?? "").trim();
+  if (input.decision === "not_verified" && nextAction.length < 5) throw new CapabilityError("Record the next action.");
   const verifyBy = db().cycles.find((c) => c.id === a.cycleId)?.verifyBy;
   const late = !second && !!verifyBy && today() > verifyBy;
-  const aiSuggestion = input.aiSuggestion ? { decision: input.aiSuggestion.decision, level: input.aiSuggestion.level } : null;
-  return { decision: input.decision, level, late, feedback: input.feedback.trim(), by: user.name, byUserId: user.id, at: iso(), aiSuggestion };
+  return {
+    decision: input.decision,
+    level,
+    late,
+    feedback: input.feedback.trim(),
+    by: user.name,
+    byUserId: user.id,
+    at: iso(),
+    recommendation: item.recommendation ? { level: item.recommendation.level, generatedAt: item.recommendation.generatedAt } : null,
+    adjustmentReason: differsFromRecommendation(item, level) ? adjustmentReason : null,
+    nextAction: input.decision === "not_verified" ? nextAction : null,
+  };
 }
 
-const describeDecision = (d: { decision: VerificationDecision; level: number | null }) =>
-  d.decision === "more_evidence" ? "More evidence requested" : `${d.decision === "verified" ? "Verified" : "Not verified"}: ${levelLabel(d.level)}`;
-const describe = (v: Verification) =>
-  `${describeDecision(v)}${v.aiSuggestion ? ` (started from AI suggestion: ${describeDecision(v.aiSuggestion)})` : ""}`;
+const describe = (v: Verification) => {
+  const main = v.decision === "more_evidence" ? "More evidence requested" : `${v.decision === "verified" ? "Verified" : "Not verified"}: ${levelLabel(v.level)}`;
+  const rec = v.recommendation ? ` (BCMS recommended ${v.recommendation.level === null ? "no level" : levelLabel(v.recommendation.level)})` : "";
+  return `${main}${v.decision === "more_evidence" ? "" : rec}${v.adjustmentReason ? `; reason for the difference: ${v.adjustmentReason}` : ""}${v.nextAction ? `; next action: ${v.nextAction}` : ""}`;
+};
 
 export function decide(user: Person, id: string, skillId: string, input: DecisionInput) {
   const a = db().assessments.find((x) => x.id === id && x.organisationId === user.organisationId);
   if (!a || a.reviewer.userId !== user.id) throw new CapabilityError("Only the assigned reviewer can decide.");
   if (isOwner(a, user)) throw new CapabilityError("You cannot review your own assessment.");
   if (!a.submittedAt) throw new CapabilityError("The employee has not submitted this self-assessment yet.");
-  if (a.ai && a.ai.status !== "reviewed") throw new CapabilityError("Wait for the HRBP to confirm the AI assessment scores.");
+  if (!interviewReady(a)) throw new CapabilityError("Wait for the employee to finish the AI interview and for the BCMS recommendation.");
   const item = itemOf(a, skillId);
   // After release, only a skill whose requested evidence has arrived can still be decided.
   if (a.releasedAt && item.verification) throw new CapabilityError("Results have been released. Changes go through a second review.");

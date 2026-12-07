@@ -11,15 +11,24 @@ import { useCoachSpeech, useSpeechInput } from "@/features/ai/components/coachin
 import { cn } from "@/lib/utils";
 import type { MockUser } from "@/types/user";
 
-import { AI_ASSESSOR, MAX_AI_ANSWER } from "../services/ai-assessor";
-import { aiAssessmentClosed, myAssessment, saveAiAnswer, selfAssessmentEnds, startAiAssessment, submitAiAssessment } from "../services/capability";
+import { AI_AVATAR, MAX_ANSWER } from "../services/ai-assessor";
+import {
+  interviewClosed,
+  myAssessment,
+  recordInterviewEvent,
+  saveClosingNote,
+  saveInterviewAnswer,
+  selfAssessmentEnds,
+  startInterview,
+  submitInterview,
+} from "../services/capability";
 import type { CapabilityAssessment } from "../types";
 import { formatDay, runCapability, WithCapabilityUser } from "../use-capability";
 import { NoAssessment } from "./self-assessment";
 
-/** Part 2 of the capability assessment: the avatar assessor asks about every skill. */
-export function AiAssessmentView({ assessmentId }: { assessmentId: string }) {
-  return <WithCapabilityUser>{(user) => <AiAssessment user={user} routeId={assessmentId} />}</WithCapabilityUser>;
+/** Step 2 of the employee's assessment: the structured interview with the AI Avatar. */
+export function AvatarInterviewView({ assessmentId }: { assessmentId: string }) {
+  return <WithCapabilityUser>{(user) => <Interview user={user} routeId={assessmentId} />}</WithCapabilityUser>;
 }
 
 function Card({ title, children }: { title: string; children?: React.ReactNode }) {
@@ -31,162 +40,233 @@ function Card({ title, children }: { title: string; children?: React.ReactNode }
   );
 }
 
-function AiAssessment({ user, routeId }: { user: MockUser; routeId: string }) {
+const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+
+function Interview({ user, routeId }: { user: MockUser; routeId: string }) {
   const a = myAssessment(user);
   if (!a) return <NoAssessment />;
-  const ai = a.ai;
-  const back = (
+  const talk = a.interview;
+  const progress = (
     <Link href={`/me/assessments/${routeId}/results`} className={cn(buttonVariants({ variant: "secondary" }))}>
       View progress
     </Link>
   );
-  if (!ai) return <Card title="There is no AI assessment in this cycle">{back}</Card>;
+  if (!talk) return <Card title="There is no AI interview in this cycle">{progress}</Card>;
   if (!a.submittedAt) {
     return (
       <Card title="Submit your self-assessment first">
-        <p className="text-sm text-slate-500">The AI capability assessment is part 2. It opens once your self-assessment is submitted.</p>
+        <p className="text-sm text-slate-500">The AI interview is step 2. It opens once your self-assessment is submitted.</p>
         <Link href={`/me/assessments/${routeId}/start`} className={cn(buttonVariants())}>
           Continue self-assessment
         </Link>
       </Card>
     );
   }
-  if (ai.submittedAt) {
+  if (talk.status === "submitted") {
     return (
-      <Card title="You have submitted the AI assessment">
+      <Card title="You have finished the AI interview">
         <p className="text-sm text-slate-500">
-          {ai.status === "reviewed"
-            ? `The HRBP has checked the AI's scores. ${a.reviewer.name} now verifies your assessment.`
-            : "The HRBP is checking the AI's recommended scores. Then your reviewer verifies your assessment."}{" "}
-          You will see your results when they are released.
+          Next, you can add supporting evidence (step 3) until {a.reviewer.name} reviews your assessment. BCMS recommends a level for each skill from your
+          answers and evidence; {a.reviewer.name} verifies it. You will see your results when they are released.
         </p>
-        {back}
+        <Link href={`/me/assessments/${routeId}/results`} className={cn(buttonVariants())}>
+          Add supporting evidence
+        </Link>
       </Card>
     );
   }
-  if (aiAssessmentClosed(a)) {
+  if (interviewClosed(a)) {
     return (
-      <Card title="The AI assessment has closed">
-        <p className="text-sm text-slate-500">Ask {a.reviewer.name} or your HR Admin for an extension.</p>
-        {back}
+      <Card title="The AI interview has closed">
+        <p className="text-sm text-slate-500">Ask {a.reviewer.name} or your HR Admin to reschedule or extend it.</p>
+        {progress}
       </Card>
     );
   }
-  return ai.status === "assigned" ? <Intro user={user} assessment={a} /> : <Session user={user} assessment={a} routeId={routeId} />;
+  return talk.status === "assigned" ? <Intro user={user} assessment={a} /> : <Session user={user} assessment={a} routeId={routeId} />;
 }
 
 function Intro({ user, assessment: a }: { user: MockUser; assessment: CapabilityAssessment }) {
+  const talk = a.interview!;
+  const [consent, setConsent] = useState(false);
+  const mic = useSpeechInput(() => undefined);
   const ends = selfAssessmentEnds(a);
-  const start = (mode: "voice" | "text") => runCapability(() => startAiAssessment(user, a.id, mode));
+  const start = (mode: "voice" | "text") => runCapability(() => startInterview(user, a.id, { mode, consent }));
   return (
     <div className="mx-auto max-w-3xl space-y-6">
       <div>
-        <p className="text-[10px] font-bold tracking-widest text-slate-400 uppercase">Part 2 of 2</p>
-        <h1 className="mt-2 text-3xl font-bold text-navy">AI Capability Assessment</h1>
+        <p className="text-[10px] font-bold tracking-widest text-slate-400 uppercase">Step 2 of 3</p>
+        <h1 className="mt-2 text-3xl font-bold text-navy">AI Avatar interview</h1>
       </div>
-      <CoachStage name={AI_ASSESSOR.name} role={AI_ASSESSOR.role} presence="ready" />
-      <section className="space-y-3 rounded-2xl border border-border-slate bg-white p-6 text-sm text-slate-600">
+      <CoachStage name={AI_AVATAR.name} role={AI_AVATAR.role} presence="ready" />
+      <section className="space-y-3 rounded-2xl border border-border-slate bg-white p-6 text-sm text-slate-600" aria-label="How the interview works">
         <p>
-          {AI_ASSESSOR.name} will ask you three questions about each of your {a.ai!.skills.length} skills: a scenario, a real example from your work and a
-          stretch question. It takes about {a.ai!.skills.length * 3} minutes
-          {ends ? `, and closes at the end of ${formatDay(ends)}` : ""}. Your answers save as you go.
+          A structured conversation of about <strong>{talk.plannedMinutes} minutes</strong> about the {a.items.length} skills in your {a.roleTitle} profile
+          {ends ? `. It closes at the end of ${formatDay(ends)}` : ""}. You do not have to use all the time, and your answers save as you go, so you can stop and
+          resume.
         </p>
+        <ol className="list-decimal space-y-1 pl-5">
+          <li>Welcome: what the interview is for and how to answer.</li>
+          <li>Main questions: one about real work for each skill.</li>
+          <li>Follow-ups: {AI_AVATAR.name} may ask more about your actions, decisions and results.</li>
+          <li>Wrap-up: add anything you want to clarify.</li>
+        </ol>
         <ul className="list-disc space-y-1 pl-5">
-          <li>Answer by speaking or typing. You can switch at any time, and typing is always available.</li>
-          <li>Only what you say about your work is scored, against your role&apos;s level descriptions. Your accent, voice and way of speaking are not.</li>
+          <li>Answer by speaking or typing. Typing is always available.</li>
+          <li>Only what you say about your work is assessed. Your accent, appearance, voice and expressions are not.</li>
           <li>
-            The AI recommends a level for each skill. The HRBP checks every recommendation, and {a.reviewer.name} makes the final decision with your
-            self-assessment and evidence.
+            BCMS uses your answers, your self-assessment and your evidence to recommend a level for each skill. {a.reviewer.name} reviews it and verifies your
+            level. The AI never verifies capability.
           </li>
+          <li>Your answers are stored with your assessment and seen only by {a.reviewer.name}, HR and your HR Admin.</li>
           <li>The purpose is development. Results are not used alone to decide pay, promotion, discipline or dismissal.</li>
         </ul>
+        <label className="flex items-start gap-2 font-semibold text-navy">
+          <input type="checkbox" className="mt-1" checked={consent} onChange={(e) => setConsent(e.target.checked)} />I understand how the AI interview works and
+          how my answers are used, and I agree to take part.
+        </label>
       </section>
-      <div className="flex flex-wrap gap-3">
-        <Button type="button" onClick={() => start("voice")}>
-          <MicIcon aria-hidden />
-          Start with voice
-        </Button>
-        <Button type="button" variant="secondary" onClick={() => start("text")}>
+      <div className="flex flex-wrap items-center gap-3">
+        {mic.supported ? (
+          <Button type="button" disabled={!consent} onClick={() => start("voice")}>
+            <MicIcon aria-hidden />
+            Start with voice
+          </Button>
+        ) : null}
+        <Button type="button" variant={mic.supported ? "secondary" : "default"} disabled={!consent} onClick={() => start("text")}>
           <KeyboardIcon aria-hidden />
           Start by typing
         </Button>
+        {mic.supported ? null : <span className="text-xs text-slate-500">Voice is not available in this browser, so you can type your answers.</span>}
       </div>
     </div>
   );
 }
 
 function Session({ user, assessment: a, routeId }: { user: MockUser; assessment: CapabilityAssessment; routeId: string }) {
-  const ai = a.ai!;
-  const steps = ai.skills.flatMap((skill, s) => skill.questions.map((question, q) => ({ s, q, skill, question })));
+  const talk = a.interview!;
+  const turns = talk.turns;
+  const names = new Map(a.items.map((i, n) => [i.skillId, { name: i.name, n }]));
   const [index, setIndex] = useState(() => {
-    const firstBlank = steps.findIndex((st) => !st.skill.answers[st.q]?.trim());
-    return firstBlank === -1 ? steps.length : firstBlank;
+    const first = turns.findIndex((t) => !t.answer.trim());
+    return first === -1 ? turns.length : first;
   });
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [note, setNote] = useState(talk.closingNote);
+  const [elapsed, setElapsed] = useState(talk.elapsedSeconds);
+  const elapsedRef = useRef(elapsed);
   const speech = useCoachSpeech();
   const spokenFor = useRef<string | null>(null);
-  const reviewing = index >= steps.length;
-  const step = steps[Math.min(index, steps.length - 1)]!;
-  const key = (s: number, q: number) => `${s}-${q}`;
-  const answerOf = (s: number, q: number) => drafts[key(s, q)] ?? ai.skills[s]!.answers[q] ?? "";
-  const answer = answerOf(step.s, step.q);
+  const planned = talk.plannedMinutes * 60;
+  const timeUp = elapsed >= planned;
+  const wrapUp = index >= turns.length;
+  const turn = turns[Math.min(index, turns.length - 1)]!;
+  const key = (t: (typeof turns)[number]) => `${t.skillId}-${t.kind}`;
+  const answerOf = (t: (typeof turns)[number]) => drafts[key(t)] ?? t.answer;
+  const answer = answerOf(turn);
 
-  const save = (s: number, q: number) => {
-    const value = drafts[key(s, q)];
-    if (value === undefined || value === ai.skills[s]!.answers[q]) return true;
-    return runCapability(() => saveAiAnswer(user, a.id, ai.skills[s]!.skillId, q, value));
+  // Session clock: counts time in the session, resumes where it stopped.
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      elapsedRef.current += 1;
+      setElapsed(elapsedRef.current);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  useEffect(() => {
+    if (timeUp) runCapability(() => recordInterviewEvent(user, a.id, "time_up", `Planned ${talk.plannedMinutes} minutes used`, elapsedRef.current));
+  }, [timeUp, user, a.id, talk.plannedMinutes]);
+
+  const save = (i: number) => {
+    const t = turns[i];
+    if (!t) return true;
+    const value = drafts[key(t)];
+    if (value === undefined || value === t.answer) return true;
+    return runCapability(() => saveInterviewAnswer(user, a.id, i, value, elapsedRef.current));
   };
-  const setAnswer = (value: string) =>
-    setDrafts((d) => ({
-      ...d,
-      [key(step.s, step.q)]: value.slice(0, MAX_AI_ANSWER),
-    }));
+  const setAnswer = (value: string) => setDrafts((d) => ({ ...d, [key(turn)]: value.slice(0, MAX_ANSWER) }));
   const mic = useSpeechInput((spoken) => setAnswer(`${answer} ${spoken}`.trim()));
+
+  // A voice session in a browser without speech recognition falls back to typing; record it once.
+  const reported = useRef(false);
+  useEffect(() => {
+    if (talk.mode === "voice" && !mic.supported && !reported.current) {
+      reported.current = true;
+      runCapability(() => recordInterviewEvent(user, a.id, "voice_unavailable", "Speech recognition not supported; answering by typing"));
+    }
+  }, [talk.mode, mic.supported, user, a.id]);
 
   // Each question is read aloud once when voice is on.
   useEffect(() => {
-    if (reviewing || !speech.enabled || spokenFor.current === step.question) return;
-    spokenFor.current = step.question;
-    speech.speak(step.question);
-  }, [reviewing, speech, step.question]);
+    if (wrapUp || !speech.enabled || spokenFor.current === turn.question) return;
+    spokenFor.current = turn.question;
+    speech.speak(turn.question);
+  }, [wrapUp, speech, turn.question]);
 
   const go = (to: number) => {
     speech.stop();
     if (mic.listening) mic.stop();
-    if (!reviewing && !save(step.s, step.q)) return;
+    if (!wrapUp && !save(index)) return;
     setIndex(to);
   };
 
   const presence: CoachPresence = mic.listening ? "listening" : speech.speaking ? "speaking" : "ready";
-  const unanswered = ai.skills.filter((skill, s) => !skill.questions.some((_, q) => answerOf(s, q).trim()));
+  const unanswered = a.items.filter((i) => !turns.some((t) => t.skillId === i.skillId && t.kind === "core" && answerOf(t).trim()));
+  const timer = (
+    <p className={cn("text-xs font-semibold", timeUp ? "text-warning-soft-foreground" : "text-slate-500")} aria-live="polite">
+      {clock(elapsed)} of {talk.plannedMinutes}:00{timeUp ? " · time is up: finish the main questions you have left, then wrap up" : ""}
+    </p>
+  );
 
-  if (reviewing) {
+  if (wrapUp) {
     return (
       <div className="mx-auto max-w-3xl space-y-6">
-        <h1 className="text-3xl font-bold text-navy">Check your answers</h1>
+        <CoachStage name={AI_AVATAR.name} role={`${AI_AVATAR.role} · wrap-up`} presence="ready" />
+        {timer}
+        <h1 className="text-3xl font-bold text-navy">Wrap-up</h1>
         <ul className="space-y-3">
-          {ai.skills.map((skill, s) => {
-            const answered = skill.questions.filter((_, q) => answerOf(s, q).trim()).length;
-            const first = steps.findIndex((st) => st.s === s);
+          {a.items.map((item) => {
+            const mine = turns.map((t, i) => ({ t, i })).filter(({ t }) => t.skillId === item.skillId);
+            const answered = mine.filter(({ t }) => answerOf(t).trim()).length;
+            const core = mine.find(({ t }) => t.kind === "core")!;
             return (
-              <li key={skill.skillId} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border-slate bg-white p-4">
+              <li key={item.skillId} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border-slate bg-white p-4">
                 <span>
-                  <span className="block font-bold text-navy">{skill.name}</span>
-                  <span className={cn("text-xs", answered ? "text-slate-500" : "text-red-600")}>
-                    {answered} of {skill.questions.length} questions answered
+                  <span className="block font-bold text-navy">{item.name}</span>
+                  <span className={cn("text-xs", answerOf(core.t).trim() ? "text-slate-500" : "text-red-600")}>
+                    {answered} of {mine.length} questions answered
                   </span>
                 </span>
-                <Button type="button" size="sm" variant="secondary" onClick={() => setIndex(first)} aria-label={`Change answers for ${skill.name}`}>
+                <Button type="button" size="sm" variant="secondary" onClick={() => setIndex(core.i)} aria-label={`Change answers for ${item.name}`}>
                   Change
                 </Button>
               </li>
             );
           })}
         </ul>
-        <p className="text-sm text-slate-500">Answer at least one question for every skill. You can submit once; your answers cannot be changed afterwards.</p>
+        <label className="block text-xs font-bold text-navy">
+          Anything you want to add or clarify? (optional)
+          <Textarea
+            className="mt-1 font-normal"
+            rows={3}
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            onBlur={() => note !== talk.closingNote && runCapability(() => saveClosingNote(user, a.id, note))}
+          />
+        </label>
+        <p className="text-sm text-slate-500">
+          Answer the main question for every skill. You can submit once. Then you can add supporting evidence until {a.reviewer.name} reviews your assessment.
+        </p>
         <div className="flex flex-wrap gap-3">
-          <Button type="button" disabled={unanswered.length > 0} onClick={() => runCapability(() => submitAiAssessment(user, a.id), "AI assessment submitted")}>
-            Submit AI assessment
+          <Button
+            type="button"
+            disabled={unanswered.length > 0}
+            onClick={() => {
+              if (note !== talk.closingNote && !runCapability(() => saveClosingNote(user, a.id, note))) return;
+              runCapability(() => submitInterview(user, a.id, elapsedRef.current), "AI interview submitted");
+            }}
+          >
+            Submit interview
           </Button>
           <Link href={`/me/assessments/${routeId}/results`} className={cn(buttonVariants({ variant: "ghost" }))}>
             Save and finish later
@@ -196,28 +276,32 @@ function Session({ user, assessment: a, routeId }: { user: MockUser; assessment:
     );
   }
 
+  const skill = names.get(turn.skillId)!;
   return (
     <div className="mx-auto max-w-3xl space-y-5">
-      <CoachStage name={AI_ASSESSOR.name} role={`${AI_ASSESSOR.role} · ${step.skill.name}`} presence={presence} voice={speech} />
+      <CoachStage name={AI_AVATAR.name} role={`${AI_AVATAR.role} · ${skill.name}`} presence={presence} voice={speech} />
       <div>
-        <p className="text-xs font-semibold text-slate-500">
-          Skill {step.s + 1} of {ai.skills.length} · Question {step.q + 1} of {step.skill.questions.length}
-        </p>
+        <div className="flex flex-wrap justify-between gap-2">
+          <p className="text-xs font-semibold text-slate-500">
+            Skill {skill.n + 1} of {a.items.length} · {turn.kind === "core" ? "Main question" : "Follow-up"}
+          </p>
+          {timer}
+        </div>
         <div className="mt-1 h-2 overflow-hidden rounded-full bg-slate-100" aria-hidden>
-          <div className="h-full bg-green-lime" style={{ width: `${((index + 1) / steps.length) * 100}%` }} />
+          <div className="h-full bg-green-lime" style={{ width: `${Math.min(100, (elapsed / planned) * 100)}%` }} />
         </div>
       </div>
-      <section aria-label={`${step.skill.name}, question ${step.q + 1}`} className="space-y-3 rounded-2xl border border-border-slate bg-white p-6">
-        <p className="text-base font-semibold text-navy">{step.question}</p>
+      <section aria-label={`${skill.name}, ${turn.kind === "core" ? "main question" : "follow-up"}`} className="space-y-3 rounded-2xl border border-border-slate bg-white p-6">
+        <p className="text-base font-semibold text-navy">{turn.question}</p>
         {speech.enabled ? (
-          <Button type="button" variant="ghost" size="sm" onClick={() => speech.speak(step.question)}>
+          <Button type="button" variant="ghost" size="sm" onClick={() => speech.speak(turn.question)}>
             <RotateCcwIcon aria-hidden />
             Repeat question
           </Button>
         ) : null}
         <label className="block text-xs font-bold text-navy">
           Your answer
-          <Textarea className="mt-1 font-normal" rows={6} value={answer} onChange={(e) => setAnswer(e.target.value)} onBlur={() => save(step.s, step.q)} />
+          <Textarea className="mt-1 font-normal" rows={6} value={answer} onChange={(e) => setAnswer(e.target.value)} onBlur={() => save(index)} />
         </label>
         <div className="flex flex-wrap items-center justify-between gap-2">
           {mic.supported ? (
@@ -245,7 +329,7 @@ function Session({ user, assessment: a, routeId }: { user: MockUser; assessment:
               </Button>
             ) : null}
             <Button type="button" onClick={() => go(index + 1)}>
-              {index === steps.length - 1 ? "Review answers" : answer.trim() ? "Next" : "Skip"}
+              {index === turns.length - 1 ? "Wrap up" : answer.trim() ? "Next" : "Skip"}
             </Button>
           </div>
         </div>

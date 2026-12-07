@@ -10,7 +10,17 @@ import { createGoal } from "@/features/me/services/portal-state";
 import { cn } from "@/lib/utils";
 import type { MockUser } from "@/types/user";
 
-import { aiAssessmentClosed, canDisagree, cycleOf, disagree, levelLabel, myAssessment, myLatestResults, stageOf } from "../services/capability";
+import {
+  canDisagree,
+  cycleOf,
+  disagree,
+  evidenceTargets,
+  interviewClosed,
+  levelLabel,
+  myAssessment,
+  myLatestResults,
+  stageOf,
+} from "../services/capability";
 import { capabilityMatch, disagreeBy, gapOf, priorityOf, verifiedLevel } from "../services/scoring";
 import { DECISION_LABEL, type AssessmentItem, type CapabilityAssessment } from "../types";
 import { formatDay, runCapability, WithCapabilityUser } from "../use-capability";
@@ -34,7 +44,19 @@ export function AssessmentResultsView({ assessmentId = "current" }: { assessment
 
 function Progress({ user, assessment }: { user: MockUser; assessment: CapabilityAssessment }) {
   const requested = assessment.items.filter((i) => i.verification?.decision === "more_evidence");
-  const aiToDo = !!assessment.submittedAt && !!assessment.ai && !assessment.ai.submittedAt;
+  const talk = assessment.interview;
+  const interviewToDo = !!assessment.submittedAt && !!talk && talk.status !== "submitted" && !interviewClosed(assessment);
+  const interviewDone = !talk || talk.status === "submitted";
+  // Step 3: evidence can be added to skills the manager has not decided yet.
+  const open = new Set(evidenceTargets(user).filter((t) => t.assessmentId === assessment.id).map((t) => t.skillId));
+  const evidenceStep = !!assessment.submittedAt && interviewDone ? assessment.items.filter((i) => open.has(i.skillId) && !i.verification) : [];
+  const skills = assessment.items.map((i) => ({ skillId: i.skillId, name: i.name }));
+  const steps = [
+    { label: "Self-assessment", done: !!assessment.submittedAt },
+    ...(talk ? [{ label: `AI Avatar interview (about ${talk.plannedMinutes} minutes)`, done: talk.status === "submitted" }] : []),
+    { label: "Supporting evidence (optional until your manager reviews)", done: interviewDone && !!assessment.submittedAt && !evidenceStep.length },
+    { label: `Verification by ${assessment.reviewer.name}`, done: false },
+  ];
   return (
     <div className="mx-auto max-w-3xl space-y-6">
       <div className="space-y-2">
@@ -43,21 +65,28 @@ function Progress({ user, assessment }: { user: MockUser; assessment: Capability
         <StageBadge stage={stageOf(assessment)} />
         <p className="text-sm text-slate-500">
           {!assessment.submittedAt
-            ? "You have not submitted your self-assessment yet (part 1 of 2)."
-            : aiToDo
-              ? "Your self-assessment is submitted. Next, complete the AI capability assessment (part 2 of 2)."
-              : assessment.ai && assessment.ai.status !== "reviewed"
-                ? "The HRBP is checking your AI assessment scores. Then your reviewer verifies your assessment."
-                : `${assessment.reviewer.name} is reviewing your evidence. You will see your results when they are released.`}
+            ? "You have not submitted your self-assessment yet."
+            : interviewToDo
+              ? "Your self-assessment is submitted. Next, complete the AI Avatar interview."
+              : `BCMS recommends a level for each skill from your answers and evidence, and ${assessment.reviewer.name} verifies it. You will see your results when they are released.`}
         </p>
       </div>
+      <ol className="space-y-1 rounded-2xl border border-border-slate bg-white p-6 text-sm" aria-label="Your steps">
+        {steps.map((step, n) => (
+          <li key={step.label} className={cn("flex gap-2", step.done ? "text-slate-500" : "font-semibold text-navy")}>
+            <span aria-hidden>{step.done ? "✓" : `${n + 1}.`}</span>
+            {step.label}
+            {step.done ? <span className="sr-only">(done)</span> : null}
+          </li>
+        ))}
+      </ol>
       {!assessment.submittedAt ? (
         <Link href={`/me/assessments/${assessment.cycleId}/start`} className={cn(buttonVariants())}>
           Continue self-assessment
         </Link>
-      ) : aiToDo && !aiAssessmentClosed(assessment) ? (
+      ) : interviewToDo ? (
         <Link href={`/me/assessments/${assessment.cycleId}/ai`} className={cn(buttonVariants())}>
-          {assessment.ai!.status === "started" ? "Continue AI capability assessment" : "Start AI capability assessment"}
+          {talk!.status === "started" ? "Resume AI interview" : "Start AI interview"}
         </Link>
       ) : null}
       {requested.map((item) => (
@@ -66,9 +95,24 @@ function Progress({ user, assessment }: { user: MockUser; assessment: Capability
           <p className="text-sm text-slate-600">
             {item.verification!.by}: {item.verification!.feedback}
           </p>
-          <EvidenceSection user={user} assessmentId={assessment.id} item={item} canAdd />
+          <EvidenceSection user={user} assessmentId={assessment.id} item={item} canAdd skills={skills} />
         </section>
       ))}
+      {evidenceStep.length ? (
+        <section className="space-y-4 rounded-2xl border border-border-slate bg-white p-6" aria-label="Supporting evidence">
+          <h2 className="font-bold text-navy">Supporting evidence</h2>
+          <p className="text-sm text-slate-500">
+            Add work examples that show your skills, each with a title and a short description. One item can support several skills. If you have no document,
+            explain the work instead.
+          </p>
+          {evidenceStep.map((item) => (
+            <div key={item.skillId} className="space-y-2 border-t border-border-slate pt-3">
+              <h3 className="text-sm font-bold text-navy">{item.name}</h3>
+              <EvidenceSection user={user} assessmentId={assessment.id} item={item} canAdd skills={skills} />
+            </div>
+          ))}
+        </section>
+      ) : null}
       <section className="rounded-2xl border border-border-slate bg-white p-6">
         <h2 className="font-bold text-navy">Your self-ratings</h2>
         <ul className="mt-3 divide-y divide-border-slate text-sm">
@@ -144,10 +188,11 @@ function SkillResult({ user, assessment, item }: { user: MockUser; assessment: C
         </div>
         <PriorityBadge item={item} />
       </div>
-      <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
+      <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-5">
         {[
-          ["Verified", levelLabel(verifiedLevel(item))],
           ["Required", levelLabel(item.required)],
+          ["BCMS recommended", item.recommendation ? (item.recommendation.level === null ? "No level" : levelLabel(item.recommendation.level)) : "—"],
+          ["Manager verified", levelLabel(verifiedLevel(item))],
           ["Self-rated", item.self === null ? "Not rated" : levelLabel(item.self)],
           ["Gap", priorityOf(item) === "not_verified" ? "—" : `${gap} level${gap === 1 ? "" : "s"}`],
         ].map(([label, value]) => (

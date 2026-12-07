@@ -45,7 +45,9 @@ function releaseCurrentCycle() {
     getAssessment(MICHAEL, id)!.items.forEach((i, n) => {
       // Skills without recent work evidence cannot be verified, so they are recorded one level below.
       const below = n === 0 || !hasRecentWorkEvidence(i);
-      decide(MICHAEL, id, i.skillId, below ? { decision: "not_verified", level: i.required - 1, feedback: "Close." } : { decision: "verified", feedback: "Good." });
+      decide(MICHAEL, id, i.skillId, below
+          ? { decision: "not_verified", level: i.required - 1, feedback: "Close.", adjustmentReason: "Calibrated with the team.", nextAction: "Coaching" }
+          : { decision: "verified", feedback: "Good.", adjustmentReason: "Calibrated with the team." });
     });
   }
   recordCalibration(SARAH, "cycle-h2", "Compared decisions.");

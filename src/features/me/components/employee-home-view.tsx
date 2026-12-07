@@ -11,9 +11,9 @@ import {
 } from "lucide-react";
 
 import { buttonVariants } from "@/components/ui/button";
-import { aiAssessmentClosed, levelLabel, myAssessment, myLatestResults, stageOf } from "@/features/capability/services/capability";
+import { interviewClosed, levelLabel, myAssessment, myLatestResults, selfAssessmentEnds, stageOf } from "@/features/capability/services/capability";
 import { capabilityMatch, gapOf, verifiedLevel } from "@/features/capability/services/scoring";
-import { useCapabilityUser } from "@/features/capability/use-capability";
+import { formatDay, useCapabilityUser } from "@/features/capability/use-capability";
 import { useSessionStore } from "@/stores/session-store";
 import { cn } from "@/lib/utils";
 
@@ -50,9 +50,11 @@ export function EmployeeHomeView() {
   const results = user ? myLatestResults(user) : null;
   const stage = current ? stageOf(current) : null;
   const due = stage === "not_started" || stage === "in_progress";
-  // Part 2: the AI capability assessment, once the self-assessment is submitted.
+  // Step 2: the AI Avatar interview, once the self-assessment is submitted.
   const aiDue =
-    stage === "ai_assessment" && !!current && !aiAssessmentClosed(current);
+    stage === "interview" && !!current && !interviewClosed(current);
+  const ends = current ? selfAssessmentEnds(current) : null;
+  const minutes = current?.interview?.plannedMinutes ?? 15;
   const reviewing = !!current?.submittedAt && !current.releasedAt && !aiDue;
   const match = capabilityMatch(results?.items ?? []);
   const percent = match.percent ?? 0;
@@ -91,20 +93,23 @@ export function EmployeeHomeView() {
                 {due
                   ? "Your Capability Assessment Is Due"
                   : aiDue
-                    ? "Your AI Capability Assessment Is Due"
+                    ? "Your AI Interview Is Due"
                     : reviewing
                     ? "Your Capability Assessment Is Being Reviewed"
                     : "Your Capability Results"}
               </h2>
               <p className="mb-6 text-sm leading-relaxed text-white/70">
                 {due
-                  ? "Evaluate your current proficiency against the skills required for your role. Complete your self-assessment and provide supporting evidence where required."
+                  ? `Evaluate your current proficiency against the skills required for your role. Complete your self-assessment and provide supporting evidence where required. Then talk to the AI Avatar: about 10 minutes for the self-assessment and ${minutes} for the interview.`
                   : aiDue
-                    ? "Part 2 of 2: an AI assessor asks you three questions about each of your skills, by voice or typing. The HRBP checks the scores it recommends."
+                    ? `Step 2 of 3: a structured conversation of about ${minutes} minutes with the AI Avatar about your work, by voice or typing.`
                     : reviewing
-                    ? "Your reviewer is checking your evidence. Results appear when they are released."
+                    ? "Your manager is verifying your assessment. Results appear when they are released."
                     : "See your verified levels, your gaps and your development plan."}
               </p>
+              {(due || aiDue) && ends ? (
+                <p className="-mt-4 mb-6 text-xs font-semibold text-green-lime">Due by the end of {formatDay(ends)}</p>
+              ) : null}
               <Link
                 href={
                   due
@@ -123,9 +128,9 @@ export function EmployeeHomeView() {
                   : due
                     ? "Continue Assessment"
                     : aiDue
-                      ? current!.ai?.status === "started"
-                        ? "Continue AI Assessment"
-                        : "Start AI Assessment"
+                      ? current!.interview?.status === "started"
+                        ? "Resume AI Interview"
+                        : "Start AI Interview"
                       : "View progress and results"}
                 <ArrowRightIcon className="size-3.5" aria-hidden />
               </Link>

@@ -155,7 +155,7 @@ describe("Development plan", () => {
 describe("Verification decision", () => {
   it("uses the reviewed options and requires feedback from the reviewer", async () => {
     const user = userEvent.setup();
-    readyForVerification("cycle-h2-emp-7710"); // the HRBP has confirmed the AI scores
+    readyForVerification("cycle-h2-emp-7710"); // the AI interview is finished
     render(<EvidenceReviewView evidenceId="cycle-h2-emp-7710" />);
     const skill = within(screen.getByRole("region", { name: "Cloud Infrastructure Design" }));
     for (const label of ["Verified – Requirements Met", "Additional Evidence Required", "Not Verified – Requirements Not Met"]) {

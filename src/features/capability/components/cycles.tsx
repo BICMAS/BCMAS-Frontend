@@ -13,6 +13,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { ASSESSMENT_SCOPES, buildSchedule, CYCLE_OPTIONS, ORGANISATION_SCOPE, type CyclesPerYear } from "@/features/ld/assessment-schedule";
 import { AssessmentFrequencyPanel } from "@/features/ld/components/assessment-frequency-panel";
 import { DepartmentPerformanceChart } from "@/features/ld/components/department-performance-chart";
+import { frameworkLevels } from "@/features/skills/services/mock-skills";
 import { cn } from "@/lib/utils";
 import type { MockUser } from "@/types/user";
 
@@ -29,6 +30,7 @@ import {
   stageOf,
   type CycleStats,
 } from "../services/capability";
+import { INTERVIEW_MINUTES } from "../services/ai-assessor";
 import type { CapabilityCycle } from "../types";
 import { formatDay, runCapability, WithCapabilityUser } from "../use-capability";
 import { StageBadge } from "./shared";
@@ -381,13 +383,15 @@ function StatsTable({ title, rows }: { title: string; rows: Array<CycleStats & {
 
 function Activate({ user, cycle }: { user: MockUser; cycle: CapabilityCycle }) {
   const [dates, setDates] = useState({ startsOn: "", endsOn: "", verifyBy: "" });
+  const [interviewMinutes, setInterviewMinutes] = useState<number>(INTERVIEW_MINUTES.default);
+  const [evidenceRequiredFrom, setEvidenceRequiredFrom] = useState<number | null>(4);
   return (
     <form
       className="space-y-4 rounded-2xl border border-border-slate bg-white p-6"
       aria-label="Activate cycle"
       onSubmit={(e) => {
         e.preventDefault();
-        runCapability(() => void activateCycle(user, cycle.id, dates), "Cycle activated");
+        runCapability(() => void activateCycle(user, cycle.id, { ...dates, interviewMinutes, evidenceRequiredFrom }), "Cycle activated");
       }}
     >
       <h2 className="font-bold text-navy">Activate this cycle</h2>
@@ -407,6 +411,33 @@ function Activate({ user, cycle }: { user: MockUser; cycle: CapabilityCycle }) {
             <Input type="date" className="mt-1 font-normal" value={dates[key]} onChange={(e) => setDates((d) => ({ ...d, [key]: e.target.value }))} />
           </label>
         ))}
+      </div>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <label className={labelClass}>
+          AI Avatar interview length
+          <select className={fieldClass} value={interviewMinutes} onChange={(e) => setInterviewMinutes(Number(e.target.value))}>
+            {[10, 12, 15, 18, 20].map((m) => (
+              <option key={m} value={m}>
+                {m} minutes{m === INTERVIEW_MINUTES.default ? " (recommended)" : ""}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className={labelClass}>
+          Evidence required for self-ratings of
+          <select
+            className={fieldClass}
+            value={evidenceRequiredFrom ?? ""}
+            onChange={(e) => setEvidenceRequiredFrom(e.target.value === "" ? null : Number(e.target.value))}
+          >
+            <option value="">Never required</option>
+            {frameworkLevels().map((l) => (
+              <option key={l.rank} value={l.rank}>
+                Level {l.rank} – {l.label} and above
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
       <Button type="submit">Activate cycle</Button>
     </form>

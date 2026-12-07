@@ -57,6 +57,11 @@ export function frameworkLevels(): FrameworkLevel[] {
   return [...frameworkState].sort((a, b) => a.rank - b.rank);
 }
 
+/** The skill's definition, when the library has the skill. */
+export function skillDefinition(skillId: string): string | null {
+  return skillsState.find((s) => s.id === skillId)?.description ?? null;
+}
+
 /** What a level looks like for one skill, when the skill describes it. */
 export function skillLevelDescription(skillId: string, level: number): string | null {
   return skillsState.find((s) => s.id === skillId)?.levels.find((l) => l.level === level)?.description ?? null;

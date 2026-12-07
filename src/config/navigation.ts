@@ -350,22 +350,6 @@ export const navigationByPortal: Record<UserPortal, NavigationConfig> = {
             href: "/assessments/cycles",
             icon: ChartPieIcon,
             matchPrefix: "/assessments",
-            children: [
-              {
-                id: "assessment-cycles",
-                label: "Assessment Cycles",
-                href: "/assessments/cycles",
-                icon: ChartPieIcon,
-                matchPrefix: "/assessments/cycles",
-              },
-              {
-                id: "ai-score-review",
-                label: "AI Score Review",
-                href: "/assessments/ai-review",
-                icon: BotIcon,
-                matchPrefix: "/assessments/ai-review",
-              },
-            ],
           },
           {
             id: "learning",

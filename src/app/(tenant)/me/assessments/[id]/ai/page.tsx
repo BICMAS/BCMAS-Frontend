@@ -1,16 +1,16 @@
 import type { Metadata } from "next";
 
-import { AiAssessmentView } from "@/features/capability/components/ai-assessment";
+import { AvatarInterviewView } from "@/features/capability/components/ai-assessment";
 
 export const metadata: Metadata = {
-  title: "AI Capability Assessment",
+  title: "AI Avatar Interview",
 };
 
 type PageProps = {
   params: Promise<{ id: string }>;
 };
 
-export default async function AiAssessmentPage({ params }: PageProps) {
+export default async function AvatarInterviewPage({ params }: PageProps) {
   const { id } = await params;
-  return <AiAssessmentView assessmentId={id} />;
+  return <AvatarInterviewView assessmentId={id} />;
 }

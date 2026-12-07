@@ -1,26 +1,26 @@
 import { allUsers, getMockUser } from "@/config/mock-users";
 
-import { getAssessment, levelDescription, reviewAiScore, saveAiAnswer, startAiAssessment, submitAiAssessment } from "../services/capability";
+import { getAssessment, levelDescription, saveInterviewAnswer, startInterview, submitInterview } from "../services/capability";
 
 /**
- * Takes a submitted self-assessment through part 2: the employee answers the AI assessment (if they
- * have not yet) and the HRBP confirms every recommended score, so the reviewer can decide.
+ * Takes a submitted self-assessment through the AI Avatar interview (if the employee has not finished
+ * it): each main question is answered with the required level's description, so BCMS recommends the
+ * required level or higher. The manager can then verify.
  */
 export function readyForVerification(id: string) {
-  const hrbp = getMockUser("user-priya");
-  let a = getAssessment(hrbp, id)!;
-  if (a.ai && (a.ai.status === "assigned" || a.ai.status === "started")) {
-    const owner = allUsers().find((u) => u.email.toLowerCase() === a.employeeEmail.toLowerCase())!;
-    startAiAssessment(owner, id, "text");
-    const items = new Map(a.items.map((i) => [i.skillId, i]));
-    for (const s of a.ai.skills) {
-      const item = items.get(s.skillId)!;
-      saveAiAnswer(owner, id, s.skillId, 0, `In my last project I did this. ${levelDescription(item.skillId, item.required)}`);
-    }
-    submitAiAssessment(owner, id);
-    a = getAssessment(hrbp, id)!;
+  const a = getAssessment(getMockUser("user-sarah"), id)!;
+  const talk = a.interview;
+  if (!talk || talk.status === "submitted") return;
+  const owner = allUsers().find((u) => u.email.toLowerCase() === a.employeeEmail.toLowerCase())!;
+  startInterview(owner, id, { mode: "text", consent: true });
+  for (const item of a.items) {
+    const index = getAssessment(owner, id)!.interview!.turns.findIndex((t) => t.skillId === item.skillId && t.kind === "core");
+    saveInterviewAnswer(owner, id, index, `In my last project I did this. ${levelDescription(item.skillId, item.required)}`);
   }
-  if (a.ai?.status === "scored") {
-    for (const s of a.ai.skills) reviewAiScore(hrbp, id, s.skillId, { decision: "confirmed" });
-  }
+  submitInterview(owner, id);
+}
+
+/** The BCMS-recommended level for a skill, as the manager sees it. */
+export function recommendedLevel(id: string, skillId: string) {
+  return getAssessment(getMockUser("user-michael"), id)!.items.find((i) => i.skillId === skillId)!.recommendation?.level ?? null;
 }

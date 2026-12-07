@@ -7,21 +7,24 @@ import { toast } from "sonner";
 
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { frameworkLevels } from "@/features/skills/services/mock-skills";
+import { frameworkLevels, skillDefinition } from "@/features/skills/services/mock-skills";
 import { cn } from "@/lib/utils";
 import type { MockUser } from "@/types/user";
 
 import {
+  cycleOf,
   levelDescription,
   levelLabel,
   myAssessment,
   requestAdjustment,
   saveSelfRating,
+  saveWrittenAnswer,
   selfAssessmentClosed,
   selfAssessmentEnds,
   submitSelfAssessment,
 } from "../services/capability";
-import type { CapabilityAssessment } from "../types";
+import { MAX_WRITTEN } from "../services/ai-assessor";
+import type { AssessmentItem, CapabilityAssessment } from "../types";
 import { formatDay, runCapability, WithCapabilityUser } from "../use-capability";
 import { EvidenceSection } from "./evidence";
 
@@ -61,6 +64,8 @@ function SelfAssessment({ user, routeId }: { user: MockUser; routeId: string }) 
   const item = assessment.items[index]!;
   const ends = selfAssessmentEnds(assessment);
   const last = index === assessment.items.length - 1;
+  const evidenceFrom = cycleOf(assessment)?.evidenceRequiredFrom ?? null;
+  const skills = assessment.items.map((i) => ({ skillId: i.skillId, name: i.name }));
 
   return (
     <div className="mx-auto max-w-3xl space-y-8">
@@ -77,7 +82,11 @@ function SelfAssessment({ user, routeId }: { user: MockUser; routeId: string }) 
       <details className="rounded-2xl bg-slate-50 p-5 text-sm text-slate-600" open={index === 0}>
         <summary className="cursor-pointer font-bold text-navy">How it works</summary>
         <ul className="mt-2 list-disc space-y-1 pl-5">
-          <li>Your self-rating is a starting point. Your result comes from your reviewer&apos;s check of your evidence.</li>
+          <li>
+            Step 1 of 3. Then you talk to the AI Avatar (step 2) and can add supporting evidence (step 3). Your progress saves automatically, so you can
+            stop and resume.
+          </li>
+          <li>Your self-rating is an input, not your result. {assessment.reviewer.name} verifies your level from all the information.</li>
           <li>{assessment.reviewer.name} reviews your ratings and evidence. HR and your HR Admin can see your results. Colleagues cannot.</li>
           <li>You see your results once every skill has been reviewed and results are released.</li>
           <li>The purpose is development. Results are not used alone to decide pay, promotion, discipline or dismissal.</li>
@@ -87,7 +96,10 @@ function SelfAssessment({ user, routeId }: { user: MockUser; routeId: string }) 
       <section className="rounded-3xl border border-border-slate bg-white p-8 shadow-sm">
         <p className="text-xs font-bold tracking-widest text-green-deep uppercase">{item.category === "technical" ? "Technical" : "Behavioural"}</p>
         <h2 className="mt-3 text-xl font-bold text-navy">{item.name}</h2>
-        <p className="mt-1 text-sm text-slate-500">Your role requires {levelLabel(item.required)}.</p>
+        {skillDefinition(item.skillId) ? <p className="mt-1 text-sm text-slate-600">{skillDefinition(item.skillId)}</p> : null}
+        <p className="mt-1 text-sm text-slate-500">
+          Your {assessment.roleTitle} role requires {levelLabel(item.required)}.
+        </p>
         <fieldset className="mt-6 space-y-3">
           <legend className="sr-only">Your level in {item.name}</legend>
           {frameworkLevels().map((level) => (
@@ -114,9 +126,15 @@ function SelfAssessment({ user, routeId }: { user: MockUser; routeId: string }) 
             </label>
           ))}
         </fieldset>
+        <WrittenAnswer key={`written-${item.skillId}`} user={user} assessment={assessment} item={item} />
         <div className="mt-6">
           <h3 className="mb-2 text-sm font-bold text-navy">Evidence</h3>
-          <EvidenceSection key={item.skillId} user={user} assessmentId={assessment.id} item={item} canAdd />
+          {evidenceFrom !== null && item.self !== null && item.self >= evidenceFrom && !item.evidence.length ? (
+            <p className="mb-2 rounded-lg bg-warning-soft px-3 py-2 text-xs text-warning-soft-foreground">
+              Ratings of {levelLabel(evidenceFrom)} or above need evidence, or an explanation if you have no document, before you submit.
+            </p>
+          ) : null}
+          <EvidenceSection key={item.skillId} user={user} assessmentId={assessment.id} item={item} canAdd skills={skills} />
         </div>
         <div className="mt-6 flex gap-3">
           {index > 0 ? (
@@ -169,7 +187,14 @@ function Review({ user, routeId }: { user: MockUser; routeId: string }) {
                 <span className="font-bold text-navy">{item.name}</span>
                 <span className="text-sm text-slate-600">{item.self === null ? "Not rated" : levelLabel(item.self)}</span>
               </p>
-              <EvidenceSection user={user} assessmentId={assessment.id} item={item} canAdd={!submitted} />
+              {item.written?.trim() ? <p className="text-sm text-slate-600">{item.written}</p> : null}
+              <EvidenceSection
+                user={user}
+                assessmentId={assessment.id}
+                item={item}
+                canAdd={!submitted}
+                skills={assessment.items.map((i) => ({ skillId: i.skillId, name: i.name }))}
+              />
             </li>
           ))}
         </ul>
@@ -205,6 +230,24 @@ function Review({ user, routeId }: { user: MockUser; routeId: string }) {
       )}
       <Adjustments user={user} assessment={assessment} />
     </div>
+  );
+}
+
+/** Short written answer: knowledge, practical application and experience. Saves when you leave the box. */
+function WrittenAnswer({ user, assessment, item }: { user: MockUser; assessment: CapabilityAssessment; item: AssessmentItem }) {
+  const [text, setText] = useState(item.written ?? "");
+  return (
+    <label className="mt-6 block text-sm font-bold text-navy">
+      In a few sentences: what do you know about {item.name}, how do you apply it in your work, and what experience do you have? (optional)
+      <Textarea
+        className="mt-2 font-normal"
+        rows={3}
+        maxLength={MAX_WRITTEN}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={() => text !== (item.written ?? "") && runCapability(() => saveWrittenAnswer(user, assessment.id, item.skillId, text))}
+      />
+    </label>
   );
 }
 
