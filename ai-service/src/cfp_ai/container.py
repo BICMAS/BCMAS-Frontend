@@ -19,7 +19,12 @@ from cfp_ai.agents.coaching.service import CoachingService
 from cfp_ai.agents.coaching.store import CoachingStore
 from cfp_ai.agents.registry import CapabilityRegistry, default_entitlements
 from cfp_ai.agents.talent.store import TalentResultStore
-from cfp_ai.auth.verifier import DevTokenVerifier, JwksTokenVerifier, TokenVerifier
+from cfp_ai.auth.verifier import (
+    DevTokenVerifier,
+    IntrospectionTokenVerifier,
+    JwksTokenVerifier,
+    TokenVerifier,
+)
 from cfp_ai.context.builder import ContextBuilder
 from cfp_ai.context.cache import TtlCache
 from cfp_ai.drafts.service import DraftService
@@ -82,6 +87,8 @@ class Container:
     async def aclose(self) -> None:
         await self.backend.aclose()
         await self.gateway.aclose()
+        if isinstance(self.verifier, IntrospectionTokenVerifier):
+            await self.verifier.aclose()
         if isinstance(self.workflow_store, SqliteWorkflowStore):
             self.workflow_store.close()
 
@@ -90,6 +97,13 @@ def _build_verifier(settings: Settings) -> TokenVerifier:
     if settings.auth_mode is AuthMode.DEV:
         assert settings.dev_jwt_secret is not None  # enforced by Settings
         return DevTokenVerifier(secret=settings.dev_jwt_secret.get_secret_value(), environment=settings.env)
+    if settings.auth_mode is AuthMode.INTROSPECT:
+        assert settings.introspect_url is not None  # enforced by Settings
+        return IntrospectionTokenVerifier(
+            introspect_url=settings.introspect_url,
+            cache_s=settings.introspect_cache_s,
+            timeout_s=settings.introspect_timeout_s,
+        )
     assert settings.jwks_url is not None  # enforced by Settings
     return JwksTokenVerifier(
         jwks_url=settings.jwks_url,
