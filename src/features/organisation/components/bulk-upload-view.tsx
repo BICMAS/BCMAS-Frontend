@@ -26,7 +26,15 @@ import {
   uploadOrgStructure,
 } from "@/features/organisation/services/mock-organisation";
 import type { OrgUploadRecord } from "@/features/organisation/types";
+import { downloadWorkbook } from "@/lib/spreadsheet";
 import { cn } from "@/lib/utils";
+
+/** Columns of the org structure upload, shared by the .xlsx template and the sample CSV. */
+const TEMPLATE_COLUMNS = ["department_id", "department_name", "parent_id", "role_title"] as const;
+type TemplateRow = Record<(typeof TEMPLATE_COLUMNS)[number], string>;
+const TEMPLATE_ROWS: TemplateRow[] = [
+  { department_id: "it", department_name: "Information Technology", parent_id: "", role_title: "Senior Solutions Architect" },
+];
 
 type BulkUploadViewProps = {
   initialUploads: OrgUploadRecord[];
@@ -78,27 +86,37 @@ export function BulkUploadView({ initialUploads }: BulkUploadViewProps) {
     if (file) void processFile(file);
   };
 
-  const downloadTemplate = (kind: "xlsx" | "csv") => {
-    const content =
-      kind === "csv"
-        ? "department_id,department_name,parent_id,role_title\nit,Information Technology,,Senior Solutions Architect\n"
-        : "BCMS Structure Template (mock .xlsx placeholder)";
-    const blob = new Blob([content], {
-      type:
-        kind === "csv"
-          ? "text/csv;charset=utf-8"
-          : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    });
+  const downloadTemplate = async (kind: "xlsx" | "csv") => {
+    if (kind === "xlsx") {
+      try {
+        await downloadWorkbook({
+          filename: "bcms-org-structure-template.xlsx",
+          sheetName: "Org structure",
+          columns: TEMPLATE_COLUMNS.map((key) => ({
+            header: key,
+            width: key === "role_title" || key === "department_name" ? 30 : 16,
+            value: (row: TemplateRow) => row[key],
+          })),
+          rows: TEMPLATE_ROWS,
+        });
+        toast.success("Structure template downloaded");
+      } catch {
+        toast.error("Could not create the template. Please try again.");
+      }
+      return;
+    }
+    const csv = [
+      TEMPLATE_COLUMNS.join(","),
+      ...TEMPLATE_ROWS.map((row) => TEMPLATE_COLUMNS.map((key) => row[key]).join(",")),
+    ].join("\n");
+    const blob = new Blob([`${csv}\n`], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download =
-      kind === "csv" ? "bcms-org-sample.csv" : "bcms-org-structure-template.xlsx";
+    anchor.download = "bcms-org-sample.csv";
     anchor.click();
     URL.revokeObjectURL(url);
-    toast.success(
-      kind === "csv" ? "Sample CSV downloaded" : "Structure template downloaded",
-    );
+    toast.success("Sample CSV downloaded");
   };
 
   return (
@@ -223,7 +241,7 @@ export function BulkUploadView({ initialUploads }: BulkUploadViewProps) {
             <h4 className="mb-4 font-bold text-navy">Resources</h4>
             <button
               type="button"
-              onClick={() => downloadTemplate("xlsx")}
+              onClick={() => void downloadTemplate("xlsx")}
               className="mb-3 flex w-full items-center gap-3 rounded-lg border border-border-slate p-3 text-left transition-all hover:bg-slate-50"
             >
               <FileSpreadsheetIcon className="size-4 text-green-deep" aria-hidden />
@@ -238,7 +256,7 @@ export function BulkUploadView({ initialUploads }: BulkUploadViewProps) {
             </button>
             <button
               type="button"
-              onClick={() => downloadTemplate("csv")}
+              onClick={() => void downloadTemplate("csv")}
               className="flex w-full items-center gap-3 rounded-lg border border-border-slate p-3 text-left transition-all hover:bg-slate-50"
             >
               <FileSpreadsheetIcon className="size-4 text-navy" aria-hidden />

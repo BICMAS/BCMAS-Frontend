@@ -52,11 +52,16 @@ export function isRecent(evidence: CapabilityEvidence, now = new Date()) {
   return new Date(`${evidence.workDate}T00:00:00`) >= new Date(limit.getFullYear(), limit.getMonth(), limit.getDate());
 }
 
+/** Verified needs at least one piece of evidence from the last 12 months. */
+export function hasRecentWorkEvidence(item: AssessmentItem, now = new Date()) {
+  return item.evidence.some((e) => isRecent(e, now));
+}
+
 /** Advice for the reviewer; it does not block a decision. */
 export function evidenceWarnings(item: AssessmentItem): string[] {
   const warnings: string[] = [];
   if (!item.evidence.length) warnings.push("No evidence has been added for this skill.");
-  else if (!item.evidence.some((e) => isRecent(e))) warnings.push(`All evidence is more than ${EVIDENCE_MONTHS} months old.`);
+  else if (!hasRecentWorkEvidence(item)) warnings.push(`All evidence is more than ${EVIDENCE_MONTHS} months old.`);
   if (item.evidence.length === 1 && item.required >= 4) {
     warnings.push("Only one piece of evidence for a high level. Look for repeated performance.");
   }

@@ -8,6 +8,7 @@ import { GapAnalysisView } from "@/features/insights/components/gap-analysis-vie
 import { GrowthPathwayView } from "@/features/ld/components/growth-pathway-view";
 import { TeamDashboardView } from "@/features/manager/components/team-dashboard-view";
 import { TeamDirectoryView } from "@/features/manager/components/team-directory-view";
+import { readyForVerification } from "@/features/capability/__tests__/ai-helpers";
 import { EvidenceReviewView } from "@/features/capability/components/review";
 import { searchGlobalIndex } from "@/lib/mock/global-search";
 import type { MockUser } from "@/types/user";
@@ -154,6 +155,7 @@ describe("Development plan", () => {
 describe("Verification decision", () => {
   it("uses the reviewed options and requires feedback from the reviewer", async () => {
     const user = userEvent.setup();
+    readyForVerification("cycle-h2-emp-7710"); // the AI interview is finished
     render(<EvidenceReviewView evidenceId="cycle-h2-emp-7710" />);
     const skill = within(screen.getByRole("region", { name: "Cloud Infrastructure Design" }));
     for (const label of ["Verified – Requirements Met", "Additional Evidence Required", "Not Verified – Requirements Not Met"]) {

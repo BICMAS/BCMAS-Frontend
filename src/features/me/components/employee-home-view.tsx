@@ -11,9 +11,9 @@ import {
 } from "lucide-react";
 
 import { buttonVariants } from "@/components/ui/button";
-import { levelLabel, myAssessment, myLatestResults, stageOf } from "@/features/capability/services/capability";
+import { interviewClosed, levelLabel, myAssessment, myLatestResults, selfAssessmentEnds, stageOf } from "@/features/capability/services/capability";
 import { capabilityMatch, gapOf, verifiedLevel } from "@/features/capability/services/scoring";
-import { useCapabilityUser } from "@/features/capability/use-capability";
+import { formatDay, useCapabilityUser } from "@/features/capability/use-capability";
 import { useSessionStore } from "@/stores/session-store";
 import { cn } from "@/lib/utils";
 
@@ -50,7 +50,12 @@ export function EmployeeHomeView() {
   const results = user ? myLatestResults(user) : null;
   const stage = current ? stageOf(current) : null;
   const due = stage === "not_started" || stage === "in_progress";
-  const reviewing = !!current?.submittedAt && !current.releasedAt;
+  // Step 2: the AI Avatar interview, once the self-assessment is submitted.
+  const aiDue =
+    stage === "interview" && !!current && !interviewClosed(current);
+  const ends = current ? selfAssessmentEnds(current) : null;
+  const minutes = current?.interview?.plannedMinutes ?? 15;
+  const reviewing = !!current?.submittedAt && !current.releasedAt && !aiDue;
   const match = capabilityMatch(results?.items ?? []);
   const percent = match.percent ?? 0;
   const skills = (results?.items ?? []).slice(0, 4);
@@ -87,25 +92,46 @@ export function EmployeeHomeView() {
               <h2 className="mb-2 text-xl font-bold">
                 {due
                   ? "Your Capability Assessment Is Due"
-                  : reviewing
+                  : aiDue
+                    ? "Your AI Interview Is Due"
+                    : reviewing
                     ? "Your Capability Assessment Is Being Reviewed"
                     : "Your Capability Results"}
               </h2>
               <p className="mb-6 text-sm leading-relaxed text-white/70">
                 {due
-                  ? "Evaluate your current proficiency against the skills required for your role. Complete your self-assessment and provide supporting evidence where required."
-                  : reviewing
-                    ? "Your reviewer is checking your evidence. Results appear when they are released."
+                  ? `Evaluate your current proficiency against the skills required for your role. Complete your self-assessment and provide supporting evidence where required. Then talk to the AI Avatar: about 10 minutes for the self-assessment and ${minutes} for the interview.`
+                  : aiDue
+                    ? `Step 2 of 3: a structured conversation of about ${minutes} minutes with the AI Avatar about your work, by voice or typing.`
+                    : reviewing
+                    ? "Your manager is verifying your assessment. Results appear when they are released."
                     : "See your verified levels, your gaps and your development plan."}
               </p>
+              {(due || aiDue) && ends ? (
+                <p className="-mt-4 mb-6 text-xs font-semibold text-green-lime">Due by the end of {formatDay(ends)}</p>
+              ) : null}
               <Link
-                href={due ? `/me/assessments/${current!.cycleId}/start` : "/me/assessments/current/results"}
+                href={
+                  due
+                    ? `/me/assessments/${current!.cycleId}/start`
+                    : aiDue
+                      ? `/me/assessments/${current!.cycleId}/ai`
+                      : "/me/assessments/current/results"
+                }
                 className={cn(
                   buttonVariants({ variant: "accent" }),
                   "rounded-xl",
                 )}
               >
-                {stage === "not_started" ? "Start Assessment" : due ? "Continue Assessment" : "View progress and results"}
+                {stage === "not_started"
+                  ? "Start Assessment"
+                  : due
+                    ? "Continue Assessment"
+                    : aiDue
+                      ? current!.interview?.status === "started"
+                        ? "Resume AI Interview"
+                        : "Start AI Interview"
+                      : "View progress and results"}
                 <ArrowRightIcon className="size-3.5" aria-hidden />
               </Link>
             </div>

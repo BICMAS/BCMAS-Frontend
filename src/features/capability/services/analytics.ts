@@ -2,10 +2,11 @@
  * Report figures from released capability results. Nothing here uses self-ratings or unreleased
  * decisions, and every figure carries the number of people behind it.
  */
+import { frameworkLevels } from "@/features/skills/services/mock-skills";
 import type { MockUser } from "@/types/user";
 
 import type { AssessmentItem, CapabilityAssessment, GapPriority } from "../types";
-import { assessmentsInCycle, latestResults, listCapabilityCycles } from "./capability";
+import { assessmentsInCycle, latestResults, listCapabilityCycles, sampleWorkforceSize } from "./capability";
 import { capabilityMatch, gapOf, priorityOf, verifiedLevel } from "./scoring";
 
 const average = (list: number[]) => (list.length ? list.reduce((a, b) => a + b, 0) / list.length : null);
@@ -126,4 +127,73 @@ export function improvements(user: MockUser): { list: Improvement[]; gapsClosed:
     }
   }
   return { list, gapsClosed, compared };
+}
+
+/* ── executive summary ─────────────────────────────────────────────────── */
+
+export type ExecutiveSummary = {
+  /** Cycles with released results, newest first. */
+  periods: Array<{ id: string; name: string }>;
+  period: { id: string; name: string } | null;
+  /** People with released results in the period. */
+  people: number;
+  /** People in the organisation (sample data). */
+  workforce: number;
+  averageMatch: number | null;
+  /** Points against the previous cycle with released results; null without one. */
+  change: number | null;
+  /** Self-assessments submitted of those assessed in the period. */
+  completion: { submitted: number; total: number; percent: number | null };
+  /** Share of verified skill results that are critical gaps. */
+  critical: { count: number; of: number; percent: number | null };
+  trend: Array<{ cycle: string; match: number | null; people: number }>;
+  departments: Array<{ department: string; match: number | null; people: number }>;
+  proficiency: Array<{ level: number; label: string; count: number; percent: number }>;
+  gaps: Array<SkillSummary & { category: AssessmentItem["category"] }>;
+};
+
+/** Organisation-wide figures for one cycle (default: the latest with released results). */
+export function executiveSummary(user: MockUser, cycleId?: string): ExecutiveSummary {
+  const released = listCapabilityCycles(user.organisationId)
+    .map((cycle) => ({ cycle, all: assessmentsInCycle(user, cycle.id) }))
+    .map((c) => ({ ...c, results: c.all.filter((a) => a.releasedAt) }))
+    .filter((c) => c.results.length)
+    .sort((a, b) => (b.cycle.startsOn ?? "").localeCompare(a.cycle.startsOn ?? ""));
+  const index = Math.max(0, released.findIndex((c) => c.cycle.id === cycleId));
+  const current = released[index];
+  const previous = released[index + 1];
+  const results = current?.results ?? [];
+  const report = reportFor(results);
+  const before = previous ? reportFor(previous.results).averageMatch : null;
+  const verified = results.flatMap((a) => a.items.filter((i) => verifiedLevel(i) !== null));
+  const critical = verified.filter((i) => priorityOf(i) === "critical").length;
+  const categories = new Map(results.flatMap((a) => a.items.map((i) => [i.name, i.category] as const)));
+  const percent = (n: number, of: number) => (of ? Math.round((100 * n) / of) : null);
+  const top = Math.max(0, ...frameworkLevels().map((l) => l.rank));
+
+  return {
+    periods: released.map((c) => ({ id: c.cycle.id, name: c.cycle.name })),
+    period: current ? { id: current.cycle.id, name: current.cycle.name } : null,
+    people: results.length,
+    workforce: sampleWorkforceSize(user.organisationId),
+    averageMatch: report.averageMatch,
+    change: report.averageMatch !== null && before !== null ? report.averageMatch - before : null,
+    completion: (() => {
+      const all = current?.all ?? [];
+      const submitted = all.filter((a) => a.submittedAt).length;
+      return { submitted, total: all.length, percent: percent(submitted, all.length) };
+    })(),
+    critical: { count: critical, of: verified.length, percent: percent(critical, verified.length) },
+    trend: [...released].reverse().map((c) => ({ cycle: c.cycle.name, match: reportFor(c.results).averageMatch, people: c.results.length })),
+    departments: [...new Set(results.map((a) => a.department))].sort().map((department) => {
+      const r = reportFor(results.filter((a) => a.department === department));
+      return { department, match: r.averageMatch, people: r.people };
+    }),
+    proficiency: Array.from({ length: top + 1 }, (_, level) => {
+      const count = verified.filter((i) => verifiedLevel(i) === level).length;
+      const label = level === 0 ? "Below Level 1" : (frameworkLevels().find((l) => l.rank === level)?.label ?? `Level ${level}`);
+      return { level, label, count, percent: percent(count, verified.length) ?? 0 };
+    }),
+    gaps: report.skills.filter((s) => s.averageGap > 0).map((s) => ({ ...s, category: categories.get(s.skill) ?? "technical" })),
+  };
 }

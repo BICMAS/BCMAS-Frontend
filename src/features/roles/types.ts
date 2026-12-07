@@ -38,4 +38,8 @@ export type RoleRecord = {
   mappedEmployees: RoleEmployeeSummary[];
   profileVersions: RoleProfileVersion[];
   lastVerified?: string;
+  /** User id of whoever submitted the profile for review. */
+  submittedBy?: string;
+  /** Approved by the person who submitted it, allowed only when they are the only HR Admin. */
+  selfApproved?: boolean;
 };

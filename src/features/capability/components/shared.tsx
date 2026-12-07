@@ -19,6 +19,7 @@ export function PriorityBadge({ item }: { item: AssessmentItem }) {
 const STAGE_VARIANT: Record<AssessmentStage, "success" | "warning" | "info" | "secondary"> = {
   not_started: "secondary",
   in_progress: "secondary",
+  interview: "secondary",
   awaiting_verification: "warning",
   more_evidence: "warning",
   reviewed: "info",

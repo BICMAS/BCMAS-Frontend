@@ -8,7 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { frameworkLevels } from "@/features/skills/services/mock-skills";
+import { frameworkLevels, skillDefinition } from "@/features/skills/services/mock-skills";
 import { cn } from "@/lib/utils";
 import type { MockUser } from "@/types/user";
 
@@ -20,8 +20,11 @@ import {
   cycleStats,
   decide,
   decideSecondReview,
+  defaultLevel,
+  differsFromRecommendation,
   getAssessment,
   grantExtension,
+  interviewReady,
   latestResults,
   levelDescription,
   levelLabel,
@@ -34,8 +37,17 @@ import {
   stageOf,
   type DecisionInput,
 } from "../services/capability";
-import { capabilityMatch, evidenceWarnings, gapOf, isRecent, verifiedLevel } from "../services/scoring";
-import { DECISION_LABEL, STAGE_LABEL, type AssessmentItem, type CapabilityAssessment, type VerificationDecision } from "../types";
+import { AI_AVATAR, MIN_ADJUSTMENT_REASON } from "../services/ai-assessor";
+import { capabilityMatch, evidenceWarnings, gapOf, verifiedLevel } from "../services/scoring";
+import {
+  DECISION_LABEL,
+  STAGE_LABEL,
+  type AssessmentItem,
+  type CapabilityAssessment,
+  type CriterionJudgement,
+  type Recommendation,
+  type VerificationDecision,
+} from "../types";
 import { downloadText, formatDay, runCapability, WithCapabilityUser } from "../use-capability";
 import { EvidenceList } from "./evidence";
 import { MatchCards } from "./results";
@@ -44,13 +56,22 @@ import { AuditTrail, PriorityBadge, StageBadge } from "./shared";
 const selectClass = "h-10 rounded-lg border border-border-slate bg-white px-3 text-sm text-navy";
 
 const DETAIL: Record<VerificationDecision, string> = {
-  verified: "The evidence meets the capability requirements. Records the required level, or a higher one it supports.",
-  more_evidence: "Ask the employee to provide further evidence. Nothing is scored yet.",
-  not_verified: "The evidence does not meet the requirements yet. Choose the level it supports.",
+  verified: "The information supports the required level. Confirm the recommended level, or record another with a reason.",
+  more_evidence: "Ask for clarification, further evidence or a workplace observation. Verification stays pending.",
+  not_verified: "The required level is not yet supported. Record the level shown, why, and the next action.",
 };
 
-const GUIDANCE =
-  "Provide feedback on the evidence submitted, observed strengths, areas requiring improvement and recommended next steps.";
+const JUDGEMENT: Record<CriterionJudgement, { label: string; variant: "success" | "warning" | "secondary" }> = {
+  met: { label: "Shown", variant: "success" },
+  partial: { label: "Partly", variant: "warning" },
+  not_evidenced: { label: "Not shown", variant: "secondary" },
+};
+
+const CONFIDENCE: Record<Recommendation["confidence"], "success" | "info" | "warning"> = { high: "success", medium: "info", low: "warning" };
+
+const recLabel = (level: number | null) => (level === null ? "No level (insufficient information)" : levelLabel(level));
+
+const GUIDANCE = "Provide feedback on the evidence submitted, observed strengths, areas requiring improvement and recommended next steps.";
 
 /* ── Review one employee's assessment ─────────────────────────────────── */
 
@@ -86,11 +107,17 @@ function ReviewAssessment({ user, id }: { user: MockUser; id: string }) {
             ? "Self-assessment closed before the employee submitted. Agree an extension if there is a good reason."
             : "The employee has not submitted this self-assessment yet, so nothing can be decided."}
         </p>
+      ) : !interviewReady(a) ? (
+        <p className="rounded-xl bg-info-soft p-4 text-sm text-info-soft-foreground" role="status">
+          The employee has not finished the AI interview yet. You can read the self-assessment and evidence; decisions open once the BCMS recommendation is
+          ready.
+        </p>
       ) : (
         <p className="text-sm text-slate-500" aria-live="polite">
           {decided} of {a.items.length} skills decided
         </p>
       )}
+      {a.interview ? <InterviewSummary assessment={a} /> : null}
       {!a.submittedAt && (isReviewer || user.portal === "organisation_admin") ? <Extension user={user} assessment={a} /> : null}
       <AdjustmentRequests user={user} assessment={a} />
       {a.items.map((item) => (
@@ -99,6 +126,114 @@ function ReviewAssessment({ user, id }: { user: MockUser; id: string }) {
       {!a.releasedAt && (isReviewer || user.portal === "organisation_admin") ? <HandOver user={user} assessment={a} /> : null}
       <AuditTrail events={a.events} />
     </div>
+  );
+}
+
+function InterviewSummary({ assessment: a }: { assessment: CapabilityAssessment }) {
+  const talk = a.interview!;
+  const minutes = Math.round(talk.elapsedSeconds / 60);
+  const technical = talk.events.filter((e) => e.kind === "voice_unavailable" || e.kind === "time_up");
+  return (
+    <section className="space-y-1 rounded-2xl border border-border-slate bg-white p-6 text-sm text-slate-600" aria-label="AI interview">
+      <h2 className="font-bold text-navy">AI Avatar interview</h2>
+      <p>
+        {talk.status === "submitted"
+          ? `Submitted ${formatDay(talk.submittedAt!)} · about ${minutes} of ${talk.plannedMinutes} minutes · by ${talk.mode === "voice" ? "voice" : "typing"} · ${talk.turns.filter((t) => t.answer.trim()).length} answers`
+          : talk.status === "started"
+            ? `In progress · about ${minutes} of ${talk.plannedMinutes} minutes so far`
+            : "Not started"}
+        {talk.consentAt ? ` · consent recorded ${formatDay(talk.consentAt)}` : ""}
+      </p>
+      {technical.map((e) => (
+        <p key={`${e.kind}-${e.at}`} className="text-xs text-slate-500">
+          {e.kind === "time_up" ? "Time up" : "Voice unavailable"}: {e.detail}
+        </p>
+      ))}
+      {talk.closingNote.trim() ? (
+        <p>
+          <span className="font-bold text-navy">Wrap-up:</span> {talk.closingNote}
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
+function RecommendationPanel({ item, rec }: { item: AssessmentItem; rec: Recommendation }) {
+  const levels = [...new Set([item.required, rec.level ?? item.required])];
+  return (
+    <section className="space-y-3 rounded-xl border border-info/30 bg-info-soft/40 p-4 text-sm" aria-label={`BCMS recommendation for ${item.name}`}>
+      <div className="flex flex-wrap items-center gap-2">
+        <p className="font-bold text-navy">BCMS recommends: {recLabel(rec.level)}</p>
+        <Badge variant={CONFIDENCE[rec.confidence]}>Confidence: {rec.confidence}</Badge>
+      </div>
+      <p className="text-slate-600">{rec.rationale}</p>
+      {rec.flags.map((f) => (
+        <p key={f} className="rounded-lg bg-warning-soft px-3 py-2 text-warning-soft-foreground">
+          {f}
+        </p>
+      ))}
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div>
+          <p className="text-xs font-bold text-navy">Strengths demonstrated</p>
+          {rec.strengths.length ? (
+            <ul className="mt-1 list-disc space-y-1 pl-5 text-slate-600">
+              {rec.strengths.map((t) => (
+                <li key={t}>{t}</li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-1 text-slate-500">None clearly shown yet.</p>
+          )}
+        </div>
+        <div>
+          <p className="text-xs font-bold text-navy">Not yet demonstrated</p>
+          {rec.notYetDemonstrated.length ? (
+            <ul className="mt-1 list-disc space-y-1 pl-5 text-slate-600">
+              {rec.notYetDemonstrated.map((t) => (
+                <li key={t}>{t}</li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-1 text-slate-500">Nothing missing for the next level.</p>
+          )}
+        </div>
+      </div>
+      {rec.furtherInformation.length ? (
+        <div>
+          <p className="text-xs font-bold text-navy">Further information to ask for</p>
+          <ul className="mt-1 list-disc space-y-1 pl-5 text-slate-600">
+            {rec.furtherInformation.map((t) => (
+              <li key={t}>{t}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      <details>
+        <summary className="cursor-pointer text-xs font-bold text-navy">Rubric criteria and evidence references</summary>
+        <ul className="mt-2 space-y-2">
+          {rec.criteria
+            .filter((c) => levels.includes(c.level))
+            .map((c) => (
+              <li key={c.id} className="rounded-lg bg-white p-3">
+                <p className="flex flex-wrap items-center gap-2 text-navy">
+                  <Badge variant={JUDGEMENT[c.judgement].variant}>{JUDGEMENT[c.judgement].label}</Badge>
+                  Level {c.level}: {c.text}
+                </p>
+                {c.reference ? (
+                  <blockquote className="mt-2 border-l-2 border-border-slate pl-3 text-slate-600">
+                    “{c.reference.quote}”<span className="block text-xs text-slate-400">{c.reference.label}</span>
+                  </blockquote>
+                ) : null}
+              </li>
+            ))}
+        </ul>
+        <p className="mt-2 text-xs text-slate-500">Coverage by level: {rec.coverage.map((c) => `L${c.level} ${c.percent}%`).join(" · ")}</p>
+      </details>
+      <p className="text-xs text-slate-500">
+        {rec.engine.model} {rec.engine.version} · {rec.engine.configVersion} · rubric {rec.engine.rubricVersion} · {formatDay(rec.generatedAt)}. Confidence
+        shows how sufficient and consistent the information is; it is not a psychometric score. You verify the level.
+      </p>
+    </section>
   );
 }
 
@@ -116,22 +251,66 @@ function SkillReview({
   const [editing, setEditing] = useState(false);
   const v = item.verification;
   const secondReviewer = !!item.disagreement && !item.disagreement.outcome && item.disagreement.reviewer?.userId === user.id;
-  const canDecide = isReviewer && !!a.submittedAt && (a.releasedAt ? !v : true);
+  const ready = interviewReady(a);
+  const canDecide = isReviewer && !!a.submittedAt && ready && (a.releasedAt ? !v : true);
   const showForm = secondReviewer || (canDecide && (!v || editing));
+  const turns = a.interview?.turns.filter((t) => t.skillId === item.skillId && t.answer.trim()) ?? [];
+  const rec = item.recommendation ?? null;
+  const definition = skillDefinition(item.skillId);
   return (
     <section className="space-y-4 rounded-2xl border border-border-slate bg-white p-6" aria-label={item.name}>
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <h2 className="font-bold text-navy">{item.name}</h2>
+        <div>
+          <h2 className="font-bold text-navy">{item.name}</h2>
+          {definition ? <p className="text-sm text-slate-500">{definition}</p> : null}
+        </div>
         {v ? <PriorityBadge item={item} /> : <Badge variant="secondary">Not decided</Badge>}
       </div>
-      <div className="grid gap-3 text-sm text-navy sm:grid-cols-2">
-        <p>Required: {levelLabel(item.required)}</p>
-        <p>Self-rated: {item.self === null ? "Not rated" : levelLabel(item.self)}</p>
-      </div>
+      <dl className="grid gap-3 text-sm sm:grid-cols-4">
+        {[
+          ["Required", levelLabel(item.required)],
+          ["Self-rated", item.self === null ? "Not rated" : levelLabel(item.self)],
+          ["BCMS recommended", rec ? recLabel(rec.level) : ready && a.submittedAt ? "None" : "Pending"],
+          ["Manager verified", v && v.decision !== "more_evidence" ? levelLabel(v.level) : "Pending"],
+        ].map(([label, value]) => (
+          <div key={label}>
+            <dt className="text-xs text-slate-500">{label}</dt>
+            <dd className="font-semibold text-navy">{value}</dd>
+          </div>
+        ))}
+      </dl>
       <p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-600">
         <span className="font-bold text-navy">What the required level looks like:</span> {levelDescription(item.skillId, item.required)}
       </p>
-      <EvidenceList item={item} />
+      <div className="text-sm">
+        <p className="text-xs font-bold text-navy">Written answer</p>
+        <p className="text-slate-600">{item.written?.trim() || "No written answer."}</p>
+      </div>
+      {a.interview ? (
+        <details className="text-sm" open={showForm && turns.length > 0}>
+          <summary className="cursor-pointer text-xs font-bold text-navy">
+            Interview with {AI_AVATAR.name} ({turns.length} answer{turns.length === 1 ? "" : "s"})
+          </summary>
+          {turns.length ? (
+            <dl className="mt-2 space-y-2">
+              {turns.map((t) => (
+                <div key={`${t.kind}-${t.question}`}>
+                  <dt className="text-xs font-bold text-slate-500">
+                    {t.kind === "core" ? "Main question" : "Follow-up"}: {t.question}
+                  </dt>
+                  <dd className="text-slate-600">{t.answer}</dd>
+                </div>
+              ))}
+            </dl>
+          ) : (
+            <p className="mt-2 text-slate-500">Not answered yet.</p>
+          )}
+        </details>
+      ) : null}
+      <div>
+        <p className="mb-1 text-xs font-bold text-navy">Evidence</p>
+        <EvidenceList item={item} skills={a.items.map((i) => ({ skillId: i.skillId, name: i.name }))} />
+      </div>
       {showForm
         ? evidenceWarnings(item).map((w) => (
             <p key={w} className="rounded-lg bg-warning-soft px-3 py-2 text-sm text-warning-soft-foreground">
@@ -139,12 +318,28 @@ function SkillReview({
             </p>
           ))
         : null}
-      {v ? (
-        <p className="text-sm text-slate-600">
-          <span className="font-bold text-navy">{DECISION_LABEL[v.decision]}</span>
-          {v.level === null ? "" : ` · ${levelLabel(v.level)}`}
-          {v.late ? " · after the deadline" : ""} · {v.by}, {formatDay(v.at)}. {v.feedback}
+      {rec ? (
+        <RecommendationPanel item={item} rec={rec} />
+      ) : a.submittedAt && ready && a.interview ? (
+        <p className="rounded-lg bg-warning-soft px-3 py-2 text-sm text-warning-soft-foreground">
+          No BCMS recommendation: the employee did not complete the AI interview. Decide from the self-assessment and evidence.
         </p>
+      ) : null}
+      {v ? (
+        <div className="space-y-1 text-sm text-slate-600">
+          <p>
+            <span className="font-bold text-navy">{DECISION_LABEL[v.decision]}</span>
+            {v.level === null ? "" : ` · ${levelLabel(v.level)}`}
+            {v.late ? " · after the deadline" : ""} · {v.by}, {formatDay(v.at)}. {v.feedback}
+          </p>
+          {v.recommendation && v.decision !== "more_evidence" ? (
+            <p className="text-xs text-slate-500">
+              BCMS recommended {recLabel(v.recommendation.level)}
+              {v.adjustmentReason ? `. Reason for the difference: ${v.adjustmentReason}` : "."}
+            </p>
+          ) : null}
+          {v.nextAction ? <p className="text-xs text-slate-500">Next action: {v.nextAction}</p> : null}
+        </div>
       ) : null}
       {item.disagreement ? <DisagreementNote user={user} assessment={a} item={item} /> : null}
       {canDecide && v && !editing && !secondReviewer ? (
@@ -158,8 +353,7 @@ function SkillReview({
           item={item}
           second={secondReviewer}
           onSubmit={(input) => {
-            const act = () =>
-              secondReviewer ? decideSecondReview(user, a.id, item.skillId, input) : decide(user, a.id, item.skillId, input);
+            const act = () => (secondReviewer ? decideSecondReview(user, a.id, item.skillId, input) : decide(user, a.id, item.skillId, input));
             if (runCapability(act, "Verification submitted")) setEditing(false);
           }}
         />
@@ -169,70 +363,97 @@ function SkillReview({
 }
 
 function DecisionForm({ item, second, onSubmit }: { item: AssessmentItem; second: boolean; onSubmit: (input: DecisionInput) => void }) {
+  const options: VerificationDecision[] = second ? ["verified", "not_verified"] : ["verified", "more_evidence", "not_verified"];
   const [decision, setDecision] = useState<VerificationDecision | "">("");
   const [level, setLevel] = useState<number | null>(null);
   const [feedback, setFeedback] = useState("");
-  const options: VerificationDecision[] = second ? ["verified", "not_verified"] : ["verified", "more_evidence", "not_verified"];
-  const canVerify = item.evidence.some((e) => isRecent(e));
-  const levels = Array.from({ length: item.required }, (_, i) => i);
-  const higher = frameworkLevels().map((l) => l.rank).filter((l) => l >= item.required);
+  const [reason, setReason] = useState("");
+  const [nextAction, setNextAction] = useState("");
+  const rec = item.recommendation ?? null;
+  const below = Array.from({ length: item.required }, (_, i) => i);
+  const atOrAbove = frameworkLevels()
+    .map((l) => l.rank)
+    .filter((l) => l >= item.required);
+  const needsReason = decision !== "more_evidence" && differsFromRecommendation(item, level);
   const id = `feedback-${item.skillId}`;
+  const ready =
+    !!decision &&
+    !!feedback.trim() &&
+    (decision === "more_evidence" || level !== null) &&
+    (!needsReason || reason.trim().length >= MIN_ADJUSTMENT_REASON) &&
+    (decision !== "not_verified" || nextAction.trim().length >= 5);
   return (
     <form
       className="space-y-3 border-t border-border-slate pt-4"
       aria-label={`Decision for ${item.name}`}
       onSubmit={(event) => {
         event.preventDefault();
-        if (decision) onSubmit({ decision, level, feedback });
+        if (decision) onSubmit({ decision, level, feedback, adjustmentReason: needsReason ? reason : undefined, nextAction });
       }}
     >
       <h3 className="text-sm font-bold text-navy">{second ? "Second review" : "Manager Validation"}</h3>
+      {rec ? <p className="text-xs text-slate-500">BCMS recommends {recLabel(rec.level)}. The level you record starts from it.</p> : null}
       {options.map((option) => (
         <label
           key={option}
-          className={cn(
-            "flex cursor-pointer gap-3 rounded-xl border p-3",
-            decision === option ? "border-navy bg-slate-50" : "border-border-slate",
-            option === "verified" && !canVerify && "opacity-60",
-          )}
+          className={cn("flex cursor-pointer gap-3 rounded-xl border p-3", decision === option ? "border-navy bg-slate-50" : "border-border-slate")}
         >
           <input
             type="radio"
             name={`decision-${item.skillId}`}
             className="mt-1"
-            disabled={option === "verified" && !canVerify}
             checked={decision === option}
             onChange={() => {
               setDecision(option);
-              setLevel(option === "verified" ? item.required : null);
+              setLevel(defaultLevel(item, option));
             }}
           />
           <span>
             <span className="block text-sm font-bold text-navy">{DECISION_LABEL[option]}</span>
-            <span className="text-xs text-slate-500">
-              {option === "verified" && !canVerify ? "Needs evidence from the last 12 months." : DETAIL[option]}
-            </span>
+            <span className="text-xs text-slate-500">{DETAIL[option]}</span>
           </span>
         </label>
       ))}
       {decision === "not_verified" || decision === "verified" ? (
         <label className="block text-xs font-bold text-navy">
-          Level the evidence supports
-          <select className={cn(selectClass, "mt-1 block font-normal")} value={level ?? ""} onChange={(e) => setLevel(e.target.value === "" ? null : Number(e.target.value))}>
-            {decision === "verified" ? null : <option value="">Choose…</option>}
-            {(decision === "verified" ? higher : levels).map((l) => (
+          Verified level
+          <select
+            className={cn(selectClass, "mt-1 block font-normal")}
+            value={level ?? ""}
+            onChange={(e) => setLevel(e.target.value === "" ? null : Number(e.target.value))}
+          >
+            {level === null ? <option value="">Choose…</option> : null}
+            {(decision === "verified" ? atOrAbove : below).map((l) => (
               <option key={l} value={l}>
                 {levelLabel(l)}
+                {rec?.level === l ? " (BCMS recommended)" : ""}
               </option>
             ))}
           </select>
+        </label>
+      ) : null}
+      {needsReason ? (
+        <label className="block text-xs font-bold text-navy">
+          Reason for changing the BCMS recommendation *
+          <Textarea className="mt-1 font-normal" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} />
+        </label>
+      ) : null}
+      {decision === "not_verified" ? (
+        <label className="block text-xs font-bold text-navy">
+          Next action *
+          <Input
+            className="mt-1 font-normal"
+            value={nextAction}
+            placeholder="For example: coaching on scenario modelling, then new evidence next cycle"
+            onChange={(e) => setNextAction(e.target.value)}
+          />
         </label>
       ) : null}
       <label className="block text-xs font-bold text-navy" htmlFor={id}>
         Feedback for Employee *
       </label>
       <Textarea id={id} rows={3} required value={feedback} onChange={(e) => setFeedback(e.target.value)} placeholder={GUIDANCE} />
-      <Button type="submit" disabled={!decision || !feedback.trim() || (decision === "not_verified" && level === null)}>
+      <Button type="submit" disabled={!ready}>
         Submit Verification
       </Button>
     </form>
@@ -414,16 +635,19 @@ export function TeamVerificationView() {
         return (
           <div className="mx-auto max-w-5xl space-y-6">
             <PageHeader
-              breadcrumbs={
-                <p className="text-[11px] font-bold tracking-[0.1em] text-slate-400 uppercase">Assessment Hub / Team Verification</p>
-              }
+              breadcrumbs={<p className="text-[11px] font-bold tracking-[0.1em] text-slate-400 uppercase">Assessment Hub / Team Verification</p>}
               title="Team Verification Hub"
               description="Review the self-assessments and evidence your team members have submitted."
               actions={
                 <Button
                   type="button"
                   variant="secondary"
-                  onClick={() => downloadText("team-verification.txt", queue.map((a) => `${a.employeeName},${STAGE_LABEL[stageOf(a)]}`))}
+                  onClick={() =>
+                    downloadText(
+                      "team-verification.txt",
+                      queue.map((a) => `${a.employeeName},${STAGE_LABEL[stageOf(a)]}`),
+                    )
+                  }
                 >
                   Export Team Status
                 </Button>
@@ -463,7 +687,9 @@ export function VerificationOverviewView() {
           <div className="mx-auto max-w-6xl space-y-8">
             <PageHeader
               title="Capability Verification Hub"
-              description={cycle ? `${cycle.name} · verification due ${cycle.verifyBy ? formatDay(cycle.verifyBy) : cycle.verificationDeadline}` : "No cycle is active."}
+              description={
+                cycle ? `${cycle.name} · verification due ${cycle.verifyBy ? formatDay(cycle.verifyBy) : cycle.verificationDeadline}` : "No cycle is active."
+              }
               actions={
                 <Link href="/verification/results" className={cn(buttonVariants({ variant: "secondary" }))}>
                   Released results
@@ -525,10 +751,7 @@ export function VerificationResultsView() {
                   onClick={() =>
                     downloadText(
                       "verification-audit.txt",
-                      results.flatMap((a) => [
-                        `${a.employeeName} (${a.roleTitle})`,
-                        ...a.events.map((e) => `  ${e.at}  ${e.actor}  ${e.action}  ${e.detail}`),
-                      ]),
+                      results.flatMap((a) => [`${a.employeeName} (${a.roleTitle})`, ...a.events.map((e) => `  ${e.at}  ${e.actor}  ${e.action}  ${e.detail}`)]),
                     )
                   }
                 >

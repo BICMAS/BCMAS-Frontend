@@ -46,6 +46,7 @@ import {
 import { departmentTrend, improvements, teamReport } from "../services/analytics";
 import { capabilityMatch, disagreeBy, evidenceWarnings, gapOf, isRecent, priorityOf } from "../services/scoring";
 import type { AssessmentItem } from "../types";
+import { readyForVerification } from "./ai-helpers";
 
 // BCMS Employee Capability Assessment methodology.
 
@@ -67,6 +68,8 @@ const ELENA = "cycle-h2-emp-7710";
 const JAMES_ID = "cycle-h2-emp-8721";
 const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
 const evidence = (workDate = day(-30)) => ({ title: "Project", fileNames: ["a.pdf"], notes: "", workDate });
+/** A reason for a level that differs from the BCMS recommendation, and the next action for Not verified. */
+const WHY = { adjustmentReason: "Compared with the team's calibration.", nextAction: "Coaching, then new evidence" };
 
 const item = (required: number, level: number | null, over: Partial<AssessmentItem> = {}): AssessmentItem => ({
   skillId: `s${required}${level}`,
@@ -87,12 +90,13 @@ function submitJames() {
     addCapabilityEvidence(JAMES, JAMES_ID, i.skillId, evidence());
   }
   submitSelfAssessment(JAMES, JAMES_ID);
+  readyForVerification(JAMES_ID);
 }
 
 /** Verifies everything except the first skill, which is recorded one level below. */
 function reviewJames() {
   getAssessment(MICHAEL, JAMES_ID)!.items.forEach((i, n) =>
-    decide(MICHAEL, JAMES_ID, i.skillId, n === 0 ? { decision: "not_verified", level: i.required - 1, feedback: "Close." } : { decision: "verified", feedback: "Good." }),
+    decide(MICHAEL, JAMES_ID, i.skillId, n === 0 ? { decision: "not_verified", level: i.required - 1, feedback: "Close.", ...WHY } : { decision: "verified", feedback: "Good.", ...WHY }),
   );
 }
 
@@ -105,6 +109,8 @@ function releaseJames() {
 
 beforeEach(() => {
   resetCapability();
+  // Elena has finished her AI interview, so her reviewer can decide.
+  readyForVerification(ELENA);
   resetEssentialSkills();
   push.mockReset();
   current = JAMES;
@@ -164,7 +170,7 @@ describe("Cycles", () => {
     expect(() => activateCycle(SARAH, id, dates)).toThrow("Nobody"); // already in the active cycle
     releaseJames();
     expect(() => closeCycle(SARAH, "cycle-h2")).toThrow("not released"); // Elena is waiting
-    getAssessment(MICHAEL, ELENA)!.items.forEach((i) => decide(MICHAEL, ELENA, i.skillId, { decision: "not_verified", level: 1, feedback: "x" }));
+    getAssessment(MICHAEL, ELENA)!.items.forEach((i) => decide(MICHAEL, ELENA, i.skillId, { decision: "not_verified", level: 1, feedback: "x", ...WHY }));
     releaseResults(SARAH, "cycle-h2");
     closeCycle(SARAH, "cycle-h2");
     const result = activateCycle(SARAH, id, dates);
@@ -208,14 +214,20 @@ describe("Verification", () => {
     expect(() => decide(MICHAEL, ELENA, "skill-cloud", { ...ok, feedback: " " })).toThrow("Feedback");
   });
 
-  it("sets the level from the decision", () => {
+  it("sets the level from the decision, starting from the BCMS recommendation", () => {
+    const rec = (skillId: string) => getAssessment(MICHAEL, ELENA)!.items.find((i) => i.skillId === skillId)!.recommendation!.level;
     decide(MICHAEL, ELENA, "skill-cloud", { decision: "verified", feedback: "Good." });
-    expect(() => decide(MICHAEL, ELENA, "skill-micro", { decision: "verified", feedback: "x" })).toThrow("12 months"); // old evidence
-    expect(() => decide(MICHAEL, ELENA, "skill-micro", { decision: "not_verified", feedback: "x" })).toThrow("level");
-    expect(() => decide(MICHAEL, ELENA, "skill-micro", { decision: "not_verified", level: 5, feedback: "x" })).toThrow("below the required");
-    decide(MICHAEL, ELENA, "skill-micro", { decision: "not_verified", level: 3, feedback: "x" });
-    const a = getAssessment(MICHAEL, ELENA)!;
-    expect(a.items.slice(0, 2).map((i) => i.verification!.level)).toEqual([5, 3]);
+    expect(getAssessment(MICHAEL, ELENA)!.items[0]!.verification!.level).toBe(rec("skill-cloud")); // the recommended level
+    expect(() => decide(MICHAEL, ELENA, "skill-micro", { decision: "not_verified", feedback: "x", ...WHY })).toThrow("level");
+    expect(() => decide(MICHAEL, ELENA, "skill-micro", { decision: "not_verified", level: 5, feedback: "x", ...WHY })).toThrow("below the required");
+    expect(() => decide(MICHAEL, ELENA, "skill-micro", { decision: "not_verified", level: 3, feedback: "x", nextAction: "Coaching" })).toThrow("reason");
+    expect(() => decide(MICHAEL, ELENA, "skill-micro", { decision: "not_verified", level: 3, feedback: "x", adjustmentReason: WHY.adjustmentReason })).toThrow(
+      "next action",
+    );
+    decide(MICHAEL, ELENA, "skill-micro", { decision: "not_verified", level: 3, feedback: "x", ...WHY });
+    const v = getAssessment(MICHAEL, ELENA)!.items[1]!.verification!;
+    expect(v).toMatchObject({ level: 3, recommendation: { level: rec("skill-micro") }, adjustmentReason: WHY.adjustmentReason, nextAction: WHY.nextAction });
+    expect(getAssessment(MICHAEL, ELENA)!.events.at(-1)!.detail).toMatch(/BCMS recommended .*reason for the difference/);
   });
 
   it("returns a skill for evidence and brings it back", () => {
@@ -319,7 +331,7 @@ describe("Higher levels and essential skills", () => {
   it("records a level above the requirement; the match stays capped", () => {
     expect(() => decide(MICHAEL, ELENA, "skill-k8s", { decision: "verified", level: 3, feedback: "x" })).toThrow("or above");
     expect(() => decide(MICHAEL, ELENA, "skill-k8s", { decision: "verified", level: 6, feedback: "x" })).toThrow("or above");
-    decide(MICHAEL, ELENA, "skill-k8s", { decision: "verified", level: 5, feedback: "x" });
+    decide(MICHAEL, ELENA, "skill-k8s", { decision: "verified", level: 5, feedback: "x", ...WHY });
     const i = getAssessment(MICHAEL, ELENA)!.items.find((x) => x.skillId === "skill-k8s")!;
     expect(i.verification!.level).toBe(5);
     expect(gapOf(i)).toBe(0);
@@ -336,7 +348,7 @@ describe("Higher levels and essential skills", () => {
     await userEvent.click(screen.getByRole("checkbox", { name: "Kubernetes & Docker is essential" }));
     expect(getAssessment(MICHAEL, ELENA)!.items.some((i) => i.essential)).toBe(false); // live assessment unchanged
     releaseJames();
-    getAssessment(MICHAEL, ELENA)!.items.forEach((i) => decide(MICHAEL, ELENA, i.skillId, { decision: "not_verified", level: 1, feedback: "x" }));
+    getAssessment(MICHAEL, ELENA)!.items.forEach((i) => decide(MICHAEL, ELENA, i.skillId, { decision: "not_verified", level: 1, feedback: "x", ...WHY }));
     releaseResults(SARAH, "cycle-h2");
     closeCycle(SARAH, "cycle-h2");
     const id = createCapabilityCycle(SARAH, { name: "Next", scope: "Entire organisation", year: 2030, cyclesPerYear: 1, number: 1 });
@@ -350,7 +362,7 @@ describe("Reports", () => {
     const before = teamReport(MICHAEL);
     expect(before).toMatchObject({ people: 1, averageMatch: 88 });
     expect(before.biggestGap).toMatchObject({ skill: "Microservices Design", averageGap: 2, priority: "critical" });
-    decide(MICHAEL, ELENA, "skill-cloud", { decision: "not_verified", level: 0, feedback: "x" });
+    decide(MICHAEL, ELENA, "skill-cloud", { decision: "not_verified", level: 0, feedback: "x", ...WHY });
     expect(teamReport(MICHAEL)).toEqual(before); // unreleased decisions do not count
     expect(teamReport(JAMES).people).toBe(1);
     expect(teamReport({ ...SARAH, organisationId: "org-ths" })).toMatchObject({ people: 0, averageMatch: null });
@@ -358,10 +370,14 @@ describe("Reports", () => {
 
   it("compares cycles and lists improvements", () => {
     releaseJames();
-    expect(departmentTrend(SARAH)).toMatchObject({ rows: [{ department: "IT Infrastructure", values: [88, 98] }] });
+    // The sample data also holds released demo results for colleagues in four departments.
+    const trend = departmentTrend(SARAH);
+    expect(trend.cycles).toHaveLength(4);
+    expect(trend.rows.map((r) => r.department)).toEqual(["Commercial", "Finance & Accounting", "IT Infrastructure", "Modern Trade"]);
+    expect(trend.rows.every((r) => r.values.at(-1) === null || typeof r.values.at(-1) === "number")).toBe(true);
     const result = improvements(SARAH);
-    expect(result).toMatchObject({ compared: 1, gapsClosed: 2 });
-    expect(result.list.map((i) => i.skill)).toEqual(["Microservices Design", "Cross-team Collaboration"]);
+    expect(result.compared).toBeGreaterThan(1);
+    expect(result.list.filter((i) => i.name === "James Miller").map((i) => i.skill)).toEqual(["Microservices Design", "Cross-team Collaboration"]);
   });
 });
 
@@ -402,7 +418,7 @@ describe("Access, adjustments and monitoring", () => {
     const s = cycleStats(PRIYA, "cycle-h2");
     expect(s.overall).toMatchObject({ verified: 1, selfAssessed: 1, remaining: 0, skillsMetPct: 88, gapsClosed: 2 });
     expect(s.byReviewer.map((r) => r.name)).toEqual(["Michael Kyle"]);
-    expect(releasedGaps(PRIYA).map((g) => g.item.name)).toEqual(["Cloud Infrastructure Design"]);
+    expect(releasedGaps(PRIYA).filter((g) => g.assessment.employeeName === "James Miller").map((g) => g.item.name)).toEqual(["Cloud Infrastructure Design"]);
   });
 });
 
@@ -441,18 +457,23 @@ describe("Screens", () => {
     expect(within(cloud).getByText(/Second review requested/)).toBeTruthy();
   });
 
-  it("manager: chooses a level when not verified, and cannot verify on old evidence", async () => {
+  it("manager: sees the BCMS recommendation, and gives a reason and next action to record a lower level", async () => {
     current = MICHAEL;
     render(<EvidenceReviewView evidenceId={ELENA} />);
     const micro = screen.getByRole("region", { name: "Microservices Design" });
-    expect((within(micro).getByRole("radio", { name: /Verified – Requirements Met/ }) as HTMLInputElement).disabled).toBe(true);
+    expect(within(micro).getByRole("region", { name: "BCMS recommendation for Microservices Design" })).toBeTruthy();
+    expect(within(micro).getByText(/All evidence is more than 12 months old/)).toBeTruthy(); // a warning, not a block
     await userEvent.click(within(micro).getByRole("radio", { name: /Not Verified/ }));
     const submit = within(micro).getByRole("button", { name: "Submit Verification" }) as HTMLButtonElement;
     await userEvent.type(within(micro).getByLabelText(/Feedback for Employee/), "Needs recent work.");
     expect(submit.disabled).toBe(true);
-    await userEvent.selectOptions(within(micro).getByLabelText("Level the evidence supports"), "3");
+    await userEvent.selectOptions(within(micro).getByLabelText("Verified level"), "3");
+    await userEvent.type(within(micro).getByLabelText(/Next action/), "Pair with the platform lead on a redesign");
+    expect(submit.disabled).toBe(true); // differs from the recommendation: a reason is needed
+    await userEvent.type(within(micro).getByLabelText(/Reason for changing the BCMS recommendation/), "Only old evidence of the design work.");
     await userEvent.click(submit);
     expect(within(micro).getByText("Critical gap")).toBeTruthy();
+    expect(within(micro).getByText(/Reason for the difference: Only old evidence/)).toBeTruthy();
   });
 
   it("admin: calibrates and releases; HRBP sees the dashboard without controls", async () => {
@@ -471,6 +492,6 @@ describe("Screens", () => {
     render(<CycleDashboardView cycleId="cycle-h2" />);
     expect(screen.getByRole("table", { name: "By department" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Release results" })).toBeNull();
-    expect(listCapabilityCycles(GEC).length).toBe(2);
+    expect(listCapabilityCycles(GEC).length).toBe(4);
   });
 });

@@ -24,6 +24,7 @@ import {
   saveProfileDraft,
 } from "@/features/roles/services/mock-roles";
 import type { RoleRecord } from "@/features/roles/types";
+import { useHydratedUser } from "@/features/talent/use-hydrated-user";
 
 type ProfileSetupViewProps = {
   role: RoleRecord;
@@ -31,6 +32,7 @@ type ProfileSetupViewProps = {
 
 export function ProfileSetupView({ role }: ProfileSetupViewProps) {
   const router = useRouter();
+  const user = useHydratedUser();
   const [fileName, setFileName] = useState<string | null>(null);
   const [generating, setGenerating] = useState(false);
 
@@ -51,7 +53,7 @@ export function ProfileSetupView({ role }: ProfileSetupViewProps) {
   const onSubmit = form.handleSubmit(async (values) => {
     setGenerating(true);
     try {
-      const updated = await saveProfileDraft(role.id, values);
+      const updated = await saveProfileDraft(role.id, values, user?.id);
       if (!updated) {
         toast.error("Could not save profile draft");
         return;
