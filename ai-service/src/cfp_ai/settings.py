@@ -44,6 +44,7 @@ class BackendMode(StrEnum):
 class AuthMode(StrEnum):
     DEV = "dev"  # HS256 tokens minted locally (dev/test only)
     JWKS = "jwks"  # backend-issued JWTs verified against JWKS (BE-001)
+    INTROSPECT = "introspect"  # backend session tokens checked via the backend's GET /auth/me (interim)
 
 
 class LlmProviderName(StrEnum):
@@ -77,6 +78,9 @@ class Settings(BaseSettings):
     jwt_leeway_s: int = 60
     jwks_cache_s: int = 600
     dev_jwt_secret: SecretStr | None = None
+    introspect_url: str | None = None  # e.g. https://bcms.example.com/api/v1/auth/me
+    introspect_cache_s: int = Field(default=60, ge=0, le=900)
+    introspect_timeout_s: float = Field(default=3.0, gt=0, le=30)
 
     # ── Conventional backend ─────────────────────────────────────────────
     backend_mode: BackendMode = BackendMode.HTTP
@@ -194,6 +198,11 @@ class Settings(BaseSettings):
                 problems.append("jwks_url is required when auth_mode=jwks")
             if not self.jwt_issuers or not self.jwt_audiences:
                 problems.append("jwt_issuers and jwt_audiences are required when auth_mode=jwks")
+        if self.auth_mode is AuthMode.INTROSPECT:
+            if not self.introspect_url:
+                problems.append("introspect_url is required when auth_mode=introspect")
+            elif not self.env.is_local and not self.introspect_url.startswith("https://"):
+                problems.append("introspect_url must use https outside dev/test")
         if self.auth_mode is AuthMode.DEV and (
             self.dev_jwt_secret is None or len(self.dev_jwt_secret.get_secret_value()) < 32
         ):
