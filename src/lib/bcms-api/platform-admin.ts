@@ -1,5 +1,7 @@
 import { cookies } from "next/headers";
 
+import type { UserPortal } from "@/types";
+
 import { bcmsApiConfig, getCurrentUser, type BcmsApiConfig } from "./index";
 
 const noStore = { "cache-control": "no-store" };
@@ -10,13 +12,14 @@ export const apiError = (status: number, code: string, message: string) =>
 
 export const apiOk = (body: unknown) => Response.json(body, { headers: noStore });
 
-export type PlatformAdminCheck = { ok: true; config: BcmsApiConfig; token: string } | { ok: false; response: Response };
+export type PortalCheck = { ok: true; config: BcmsApiConfig; token: string } | { ok: false; response: Response };
+export type PlatformAdminCheck = PortalCheck;
 
 /**
- * For routes only the Platform Super Admin may use. The session is checked with BCMS's /auth/me,
- * because only the backend can say whose token this is and what their role is.
+ * For routes only some portals may use. The session is checked with BCMS's /auth/me, because only the
+ * backend can say whose token this is and what their role is.
  */
-export async function requirePlatformAdmin(): Promise<PlatformAdminCheck> {
+export async function requirePortal(portal: UserPortal, forbidden: string): Promise<PortalCheck> {
   const config = bcmsApiConfig();
   if (!config.baseUrl) return { ok: false, response: apiError(404, "NOT_CONFIGURED", "This app is not connected to BCMS.") };
   const token = (await cookies()).get(config.sessionCookie)?.value;
@@ -31,8 +34,12 @@ export async function requirePlatformAdmin(): Promise<PlatformAdminCheck> {
           : apiError(502, "UNAVAILABLE", "BCMS is unavailable right now."),
     };
   }
-  if (me.user.portal !== "platform_super_admin") {
-    return { ok: false, response: apiError(403, "FORBIDDEN", "Only the Platform Super Admin can do this.") };
-  }
+  if (me.user.portal !== portal) return { ok: false, response: apiError(403, "FORBIDDEN", forbidden) };
   return { ok: true, config, token };
 }
+
+/** For routes only the Platform Super Admin may use. */
+export const requirePlatformAdmin = () => requirePortal("platform_super_admin", "Only the Platform Super Admin can do this.");
+
+/** For routes only the HR Admin (organisation admin) may use. */
+export const requireHrAdmin = () => requirePortal("organisation_admin", "Only the HR Admin can do this.");
