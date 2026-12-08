@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { UsersIcon } from "lucide-react";
 
 import { allUsers } from "@/config/mock-users";
+import { liveAuthEnabled } from "@/features/authentication/services/live-auth";
 import { getNavigationConfig } from "@/config/navigation";
 import { tenantForOrganisation } from "@/features/platform/services/mock-platform";
 import { Button } from "@/components/ui/button";
@@ -24,7 +25,8 @@ type DevRoleSwitcherProps = {
 };
 
 /**
- * Development-only persona switcher. Remove or gate when real auth lands.
+ * Development-only persona switcher, for the sample personas. Hidden when sign-in is live: the real
+ * session is checked on every page and would put the signed-in person straight back.
  */
 export function DevRoleSwitcher({
   className,
@@ -33,6 +35,8 @@ export function DevRoleSwitcher({
   const router = useRouter();
   const user = useSessionStore((s) => s.user);
   const setUserId = useSessionStore((s) => s.setUserId);
+
+  if (liveAuthEnabled()) return null;
 
   return (
     <DropdownMenu>

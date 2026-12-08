@@ -1,7 +1,7 @@
 "use client";
 
-import { usePathname } from "next/navigation";
-import { Suspense, useCallback, useState, type ReactNode } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { Suspense, useCallback, useEffect, useState, type ReactNode } from "react";
 
 import { AppHeader } from "@/components/layout/app-header";
 import { AppSidebar } from "@/components/layout/app-sidebar";
@@ -51,18 +51,15 @@ function AppShellInner({ children, className }: AppShellProps) {
   const [searchOpen, setSearchOpen] = useState(false);
   const openSearch = useCallback(() => setSearchOpen(true), []);
   useGlobalSearchShortcut(openSearch);
+  const router = useRouter();
+  const superAdmin = user.portal === "platform_super_admin";
 
-  if (user.portal === "platform_super_admin") {
-    return (
-      <div className="flex min-h-full flex-1 flex-col bg-bg-slate p-6">
-        <p className="text-sm text-slate-500">
-          Platform Super Admin uses the BICMAS COMMAND shell. Switch persona or
-          open <code className="font-semibold">/platform</code>.
-        </p>
-        {children}
-      </div>
-    );
-  }
+  // The Platform Super Admin works in the BICMAS COMMAND shell, not inside an organisation.
+  useEffect(() => {
+    if (superAdmin) router.replace("/platform");
+  }, [superAdmin, router]);
+
+  if (superAdmin) return <ShellFallback />;
 
   return (
     <div className={cn("flex min-h-full flex-1 flex-col bg-bg-slate", className)}>
