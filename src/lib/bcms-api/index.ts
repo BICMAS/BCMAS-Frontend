@@ -126,6 +126,11 @@ function roleName(user: Json): string | null {
   return text(role) ?? (isObject(role) ? text(role.name) ?? text(role.code) : null);
 }
 
+/** The backend's `is_super_admin` flag, in either spelling. */
+export function isSuperAdmin(user: Json): boolean {
+  return user.isSuperAdmin === true || user.is_super_admin === true || user.superAdmin === true;
+}
+
 /** Two letters on a coloured square, for people with no photo. */
 function initialsAvatar(name: string) {
   const letters = name.split(/\s+/).map((w) => w[0] ?? "").join("").slice(0, 2).toUpperCase() || "?";
@@ -143,7 +148,8 @@ export function sessionUserFrom(user: Json): SessionUser | null {
   const organisationName = (org ? text(org.name) : null) ?? text(user.organisationName) ?? text(user.organizationName) ?? "Your organisation";
   const full = [text(user.firstName), text(user.lastName)].filter(Boolean).join(" ");
   const name = text(user.name) ?? text(user.fullName) ?? (full || null) ?? email;
-  const portal = portalFor(roleName(user));
+  // A platform super admin has no role row (role_id is null), only the is_super_admin flag.
+  const portal = isSuperAdmin(user) ? "platform_super_admin" : portalFor(roleName(user));
   return {
     id: `live-${id}`,
     name,
@@ -439,19 +445,33 @@ function featureNames(item: Json): string[] {
   return [];
 }
 
+const ENUM_CODE = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$/;
+
+/** "Pilot / Trial" → "PILOT_TRIAL": BCMS tier codes are the display names in upper snake case. */
+export function tierCodeFromName(name: string): string | null {
+  const code = name.normalize("NFKD").toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+  return code || null;
+}
+
 export function subscriptionTierFrom(value: unknown): SubscriptionTier | null {
   if (typeof value === "string" && value.trim()) {
     const name = value.trim();
-    return { id: name, name, code: null, description: null, price: null, billingPeriod: null, maxUsers: null, features: [] };
+    return { id: name, name, code: tierCodeFromName(name), description: null, price: null, billingPeriod: null, maxUsers: null, features: [] };
   }
   if (!isObject(value)) return null;
   const name = firstText(value, ["name", "label", "title", "displayName", "tier"]);
   if (!name) return null;
-  const code = firstText(value, ["code", "key", "slug", "tierCode"]);
+  // The code BCMS validates against (e.g. PILOT_TRIAL): wherever the list puts it, an enum-like id,
+  // or else derived from the name. Sending the display name itself is always refused.
+  const id = firstText(value, ["id", "_id", "tierId"]);
+  const code =
+    firstText(value, ["code", "key", "slug", "tierCode", "value", "enum", "enumValue", "identifier"]) ??
+    (id && ENUM_CODE.test(id) ? id : null) ??
+    tierCodeFromName(name);
   const amount = firstText(value, ["priceMonthly", "monthlyPrice", "price", "amount", "pricePerUser"]);
   const currency = firstText(value, ["currency", "currencyCode"]);
   return {
-    id: firstText(value, ["id", "_id", "tierId"]) ?? code ?? name,
+    id: id ?? code ?? name,
     name,
     code,
     description: firstText(value, ["description", "summary"]),
@@ -984,4 +1004,111 @@ export async function getPlatformOverview(
   if (!body) return unavailable;
   const data = isObject(body.data) ? body.data : body;
   return { ok: true, overview: { stats: overviewStats(data), trend: overviewTrend(data), organisations: overviewOrganisations(data) } };
+}
+
+/* ── roles (HR Admin) ──────────────────────────────────────────────────── */
+
+export type BcmsRoleRequirement = {
+  skillId: string;
+  name: string | null;
+  /** The required proficiency level, 1–5, when BCMS gives one as a number. */
+  level: number | null;
+  /** The level as BCMS words it, e.g. "Level 3" or "Advanced". */
+  levelLabel: string | null;
+  category: "technical" | "behavioural";
+};
+
+export type BcmsRole = {
+  id: string;
+  title: string;
+  departmentId: string | null;
+  departmentName: string | null;
+  /** The skills-profile lifecycle: draft, awaiting_review, approved, changes_requested or published. */
+  status: string | null;
+  profileVersion: string | null;
+  overview: string | null;
+  jobDescription: string | null;
+  employeeCount: number | null;
+  updatedAt: string | null;
+  requirements: BcmsRoleRequirement[];
+};
+
+export type RoleResult = { ok: true; role: BcmsRole } | OrgFailure;
+
+/** The value under the first of these keys, in snake_case or camelCase alike. */
+const field = (item: Json, keys: string[]) => keys.map((k) => item[k]).find((v) => v !== undefined && v !== null);
+
+function requirementFrom(value: unknown): BcmsRoleRequirement | null {
+  if (!isObject(value)) return null;
+  const skill = isObject(value.skill) ? value.skill : null;
+  const skillId = firstText(value, ["skill_id", "skillId"]) ?? (skill ? firstText(skill, ["id", "_id"]) : null) ?? firstText(value, ["id"]);
+  if (!skillId) return null;
+  const rawLevel = field(value, ["required_level", "requiredLevel", "level", "proficiency_level", "proficiencyLevel"]);
+  const level = typeof rawLevel === "number" ? rawLevel : isObject(rawLevel) ? firstNumber(rawLevel, ["level", "value"]) : firstNumber(value, ["required_level", "requiredLevel", "level"]);
+  const levelLabel = isObject(rawLevel) ? firstText(rawLevel, ["label", "name"]) : typeof rawLevel === "string" && !/^\d+$/.test(rawLevel.trim()) ? text(rawLevel) : null;
+  const category = (text(value.category) ?? (skill ? text(skill.category) : null) ?? "").toLowerCase();
+  return {
+    skillId,
+    name: firstText(value, ["name", "skill_name", "skillName"]) ?? (skill ? text(skill.name) : null),
+    level: level !== null && level >= 1 && level <= 5 ? Math.round(level) : null,
+    levelLabel,
+    category: category.startsWith("behav") ? "behavioural" : "technical",
+  };
+}
+
+/** A role as BCMS describes it (BE-024 `RoleDTO`), tolerating camelCase and a few common shapes. */
+export function roleFrom(value: unknown): BcmsRole | null {
+  if (!isObject(value)) return null;
+  const id = firstText(value, ["id", "_id", "role_id", "roleId"]);
+  const title = firstText(value, ["title", "name", "role_title", "roleTitle"]);
+  if (!id || !title) return null;
+  const department = field(value, ["department", "dept"]);
+  const profile = isObject(value.profile) ? value.profile : null;
+  const rawRequirements =
+    [value.requirements, value.skills, value.skill_requirements, value.skillRequirements, profile?.requirements].find(Array.isArray) ?? [];
+  const count = firstNumber(value, ["employee_count", "employeeCount", "employees_count", "headcount"]);
+  return {
+    id,
+    title,
+    departmentId: isObject(department) ? firstText(department, ["id", "_id"]) : firstText(value, ["department_id", "departmentId"]),
+    departmentName: isObject(department) ? firstText(department, ["name", "title"]) : text(department) ?? firstText(value, ["department_name", "departmentName"]),
+    status: (firstText(value, ["status", "profile_status", "profileStatus"]) ?? (profile ? text(profile.status) : null))?.toLowerCase() ?? null,
+    profileVersion: firstText(value, ["current_profile_version", "currentProfileVersion", "profile_version", "profileVersion", "version"]),
+    overview: firstText(value, ["overview", "summary", "description"]),
+    jobDescription: firstText(value, ["job_description", "jobDescription"]),
+    employeeCount: count !== null && count >= 0 ? Math.floor(count) : null,
+    updatedAt: firstText(value, ["updated_at", "updatedAt", "last_updated", "lastUpdated"]),
+    requirements: (rawRequirements as unknown[]).map(requirementFrom).filter((r): r is BcmsRoleRequirement => r !== null),
+  };
+}
+
+/** The role in a reply: bare, or under `role` / `data` / `data.role`. */
+function roleIn(body: Json | null): BcmsRole | null {
+  if (!body) return null;
+  const data = isObject(body.data) ? body.data : null;
+  for (const place of [body.role, data?.role, data, body]) {
+    const found = roleFrom(place);
+    if (found) return found;
+  }
+  return null;
+}
+
+/** `GET /roles/{role_id}`: one role and its skill requirements, for the HR Admin. */
+export async function getRole(config: BcmsApiConfig, token: string, id: string, fetchImpl: typeof fetch = fetch): Promise<RoleResult> {
+  const unavailable = { ok: false, status: 502, code: "UNAVAILABLE", message: "BCMS is unavailable right now." } as const;
+  if (!config.baseUrl) return unavailable;
+  let response: Response;
+  try {
+    response = await fetchImpl(`${config.baseUrl}/api/v1/roles/${encodeURIComponent(id)}`, {
+      headers: { authorization: `Bearer ${token}`, accept: "application/json" },
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+      cache: "no-store",
+    });
+  } catch {
+    return unavailable;
+  }
+  const body = await readJson(response);
+  if (!response.ok) return orgFailure(response, body, "That role does not exist in BCMS.");
+  const role = roleIn(body);
+  return role ? { ok: true, role } : unavailable;
 }

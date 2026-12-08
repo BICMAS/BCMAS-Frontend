@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 
 import { getRole, RoleDetailView } from "@/features/roles";
+import { loadLiveRole } from "@/features/roles/services/live-role";
 
 export const metadata: Metadata = {
   title: "Role Detail",
@@ -11,8 +12,19 @@ type PageProps = {
   params: Promise<{ roleId: string }>;
 };
 
+const ROLE_ID = /^[A-Za-z0-9_-]{1,128}$/;
+
 export default async function RoleDetailPage({ params }: PageProps) {
   const { roleId } = await params;
+  if (!ROLE_ID.test(roleId)) notFound();
+  // Signed in live: the role comes from BCMS. Otherwise from the sample roles.
+  const live = await loadLiveRole(roleId);
+  if (live) {
+    if (live.ok) return <RoleDetailView role={live.role} />;
+    if (live.status === 401) redirect(`/login?next=${encodeURIComponent(`/roles/${roleId}`)}`);
+    if (live.status === 403 || live.status === 404) notFound();
+    throw new Error(live.message);
+  }
   const role = await getRole(roleId);
   if (!role) notFound();
   return <RoleDetailView role={role} />;
