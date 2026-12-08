@@ -17,5 +17,21 @@ export async function POST(request: Request, context: Context) {
   if (!ID.test(id) || !ID.test(userId)) return apiError(400, "BAD_ID", "That is not an organisation or admin ID.");
   const result = await resendAdminInvite(admin.config, admin.token, id, userId);
   if (!result.ok) return apiError(result.status, result.code, result.message);
-  return Response.json({ inviteSent: result.inviteSent, inviteUrl: result.inviteUrl }, { headers: { "cache-control": "no-store" } });
+  return Response.json(
+    { inviteSent: result.inviteSent, inviteUrl: onThisApp(result.inviteUrl, request) },
+    { headers: { "cache-control": "no-store" } },
+  );
+}
+
+/**
+ * The same token on this app's own /set-password page. BCMS builds the link from its APP_URL, which
+ * may still be its localhost default; only the token matters, and the page that takes it is this app.
+ */
+function onThisApp(inviteUrl: string | null, request: Request): string | null {
+  if (!inviteUrl) return null;
+  const token = new URL(inviteUrl).searchParams.get("token");
+  if (!token) return inviteUrl;
+  const link = new URL("/set-password", new URL(request.url).origin);
+  link.searchParams.set("token", token);
+  return link.toString();
 }
