@@ -129,6 +129,43 @@ export async function getBcmsOrganisation(id: string): Promise<{ ok: true; organ
   return { ok: false, message: body?.error?.message ?? "Could not load the organisation. Try again." };
 }
 
+export type ResendInviteReply =
+  | { ok: true; admin: { name: string | null; email: string | null }; inviteSent: boolean; inviteUrl: string | null }
+  | { ok: false; message: string };
+
+/**
+ * Resends the invitation of the organisation's first admin who has not set a password yet, and
+ * returns the new set-password link. Earlier links stop working.
+ */
+export async function resendBcmsAdminInvite(organisationId: string): Promise<ResendInviteReply> {
+  const loaded = await getBcmsOrganisation(organisationId);
+  if (!loaded.ok) return loaded;
+  const admins = loaded.organisation.admins ?? [];
+  const invited = admins.find((a) => a.status === "invited");
+  if (!invited) {
+    return {
+      ok: false,
+      message: admins.length > 0 ? "Every admin of this organisation has already set a password." : "BCMS lists no admin for this organisation.",
+    };
+  }
+  let response: Response;
+  try {
+    response = await fetch(
+      `/api/bcms/organisations/${encodeURIComponent(organisationId)}/admins/${encodeURIComponent(invited.id)}/resend-invite`,
+      { method: "POST", cache: "no-store" },
+    );
+  } catch {
+    return { ok: false, message: "Could not reach BCMS. Check your connection and try again." };
+  }
+  const body = (await response.json().catch(() => null)) as
+    | { inviteSent?: boolean; inviteUrl?: string | null; error?: { message?: string } }
+    | null;
+  if (response.ok && typeof body?.inviteSent === "boolean") {
+    return { ok: true, admin: { name: invited.name, email: invited.email }, inviteSent: body.inviteSent, inviteUrl: body.inviteUrl ?? null };
+  }
+  return { ok: false, message: body?.error?.message ?? "Could not resend the invitation. Try again." };
+}
+
 /** Edit-dialog fields, for the field problems BCMS reports. */
 export type EditField = "name" | "subscriptionTier" | "features" | "adminName" | "adminEmail";
 const EDIT_FIELD_FOR: Record<string, EditField> = {

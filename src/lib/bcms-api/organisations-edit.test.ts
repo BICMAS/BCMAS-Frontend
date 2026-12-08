@@ -7,7 +7,9 @@ vi.mock("next/headers", () => ({ cookies: async () => jar }));
 import { GET as getOne, PATCH } from "@/app/api/bcms/organisations/[id]/route";
 import { GET as list } from "@/app/api/bcms/organisations/route";
 
-import { getOrganisation, getPlatformOverview, listOrganisations, organisationFrom, updateOrganisation } from "./index";
+import { POST as resendRoute } from "@/app/api/bcms/organisations/[id]/admins/[userId]/resend-invite/route";
+
+import { getOrganisation, getPlatformOverview, listOrganisations, organisationFrom, resendAdminInvite, updateOrganisation } from "./index";
 import { GET as overviewRoute } from "@/app/api/bcms/platform/overview/route";
 
 const CONFIG = { baseUrl: "https://api.example", sessionCookie: "bcms_session", production: true };
@@ -282,5 +284,64 @@ describe("Platform overview", () => {
     expect(new URL(fetchMock.mock.calls.map(([u]) => u).find((u) => u.includes("/platform/overview"))!).search).toBe("?months=5&limit=5");
     expect((await overviewRoute(new Request("http://app/api/bcms/platform/overview?months=99"))).status).toBe(400);
     expect((await overviewRoute(new Request("http://app/api/bcms/platform/overview?limit=abc"))).status).toBe(400);
+  });
+});
+
+describe("An organisation's admins", () => {
+  it("reads BCMS's admins list and the admin typed into a draft", () => {
+    const org = organisationFrom({
+      id: "o1",
+      name: "Reflex Ltd.",
+      admins: [{ id: "u1", firstName: "James", lastName: "Reflex", email: "james@reflexlimited.com", status: "invited" }, { email: "no-id@x.com" }],
+    });
+    expect(org?.admins).toEqual([{ id: "u1", name: "James Reflex", email: "james@reflexlimited.com", status: "invited" }]);
+    expect(org?.admin).toEqual({ name: "James Reflex", email: "james@reflexlimited.com" });
+    expect(organisationFrom({ id: "d1", name: "Globex Ltd", status: "draft", draftAdmin: { name: "Gary", email: "gary@globex.com" } })?.admin).toEqual({
+      name: "Gary",
+      email: "gary@globex.com",
+    });
+  });
+});
+
+describe("POST /organisations/{id}/admins/{userId}/resend-invite", () => {
+  it("returns whether BCMS emailed the new link, and the link itself", async () => {
+    const fetchImpl = vi.fn(async () => json({ inviteSent: false, inviteUrl: "https://app.example/set-password?token=abc" }));
+    const result = await resendAdminInvite(CONFIG, "tok", "o1", "u1", asFetch(fetchImpl));
+    expect(result).toEqual({ ok: true, inviteSent: false, inviteUrl: "https://app.example/set-password?token=abc" });
+    const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("https://api.example/api/v1/organisations/o1/admins/u1/resend-invite");
+    expect(init.method).toBe("POST");
+    expect((init.headers as Record<string, string>).authorization).toBe("Bearer tok");
+  });
+
+  it("never passes on a link that is not http(s), and reports an admin who already signed in", async () => {
+    expect(await resendAdminInvite(CONFIG, "tok", "o1", "u1", asFetch(async () => json({ inviteSent: true, inviteUrl: "javascript:alert(1)" })))).toEqual({
+      ok: true,
+      inviteSent: true,
+      inviteUrl: null,
+    });
+    const taken = await resendAdminInvite(
+      CONFIG,
+      "tok",
+      "o1",
+      "u1",
+      asFetch(async () => json({ error: { code: "ALREADY_ACTIVATED", message: "This admin has already set their password" } }, 409)),
+    );
+    expect(taken).toMatchObject({ ok: false, status: 409, code: "ALREADY_ACTIVATED", message: "This admin has already set their password" });
+  });
+
+  it("is refused from another site and for anyone but the Platform Super Admin", async () => {
+    const params = { params: Promise.resolve({ id: "o1", userId: "u1" }) };
+    const crossSite = new Request("https://app.example/api/bcms/organisations/o1/admins/u1/resend-invite", {
+      method: "POST",
+      headers: { origin: "https://evil.example", host: "app.example" },
+    });
+    expect((await resendRoute(crossSite, params)).status).toBe(403);
+    jar.get.mockReturnValue(undefined);
+    const sameSite = new Request("https://app.example/api/bcms/organisations/o1/admins/u1/resend-invite", {
+      method: "POST",
+      headers: { origin: "https://app.example", host: "app.example" },
+    });
+    expect((await resendRoute(sameSite, params)).status).toBe(401);
   });
 });

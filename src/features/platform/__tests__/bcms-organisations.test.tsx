@@ -1,5 +1,6 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { toast } from "sonner";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { BcmsOrganisation } from "@/lib/bcms-api";
@@ -194,5 +195,55 @@ describe("Editing an organisation", () => {
     vi.stubGlobal("fetch", vi.fn(async () => reply({ error: { code: "SIGNED_OUT", message: "Sign in with BCMS to continue." } }, 401)));
     render(<BcmsOrganisations />);
     expect(await screen.findByText("Sign in with BCMS to continue.")).toBeTruthy();
+  });
+});
+
+describe("Resending the first admin's invitation", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  const LINK = "https://bcmas-frontend.vercel.app/set-password?token=abc";
+
+  function bcmsWithAdmins(admins: unknown[], resend: Response) {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") return resend.clone();
+      if (url === "/api/bcms/organisations/subscription-tiers") return reply({ tiers: TIERS });
+      if (url === "/api/bcms/organisations/org_9") return reply({ organisation: { ...GLOBEX, admins } });
+      return reply({ organisations: [GLOBEX] });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  it("resends to the admin still invited, and shows the link to copy when the email failed", async () => {
+    const fetchMock = bcmsWithAdmins(
+      [
+        { id: "u0", name: "Old Admin", email: "old@globex.com", status: "active" },
+        { id: "u1", name: "Gary", email: "gary@globex.com", status: "invited" },
+      ],
+      reply({ inviteSent: false, inviteUrl: LINK }),
+    );
+    const user = userEvent.setup();
+    // userEvent.setup() puts in its own clipboard; watch that one.
+    const writeText = vi.spyOn(navigator.clipboard, "writeText");
+    render(<BcmsOrganisations />);
+
+    await user.click(await screen.findByRole("button", { name: "Resend the admin invite for Globex" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(fetchMock).toHaveBeenCalledWith("/api/bcms/organisations/org_9/admins/u1/resend-invite", expect.objectContaining({ method: "POST" }));
+    expect(within(dialog).getByText(/BCMS could not email gary@globex.com/)).toBeTruthy();
+    expect((within(dialog).getByLabelText("Set-password link") as HTMLInputElement).value).toBe(LINK);
+
+    await user.click(within(dialog).getByRole("button", { name: "Copy invite link" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(LINK));
+  });
+
+  it("says so when every admin has already set a password", async () => {
+    vi.spyOn(toast, "error");
+    const fetchMock = bcmsWithAdmins([{ id: "u0", email: "old@globex.com", status: "active" }], reply({}));
+    const user = userEvent.setup();
+    render(<BcmsOrganisations />);
+    await user.click(await screen.findByRole("button", { name: "Resend the admin invite for Globex" }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Every admin of this organisation has already set a password."));
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
   });
 });
