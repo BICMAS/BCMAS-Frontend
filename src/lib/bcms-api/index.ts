@@ -445,19 +445,33 @@ function featureNames(item: Json): string[] {
   return [];
 }
 
+const ENUM_CODE = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$/;
+
+/** "Pilot / Trial" → "PILOT_TRIAL": BCMS tier codes are the display names in upper snake case. */
+export function tierCodeFromName(name: string): string | null {
+  const code = name.normalize("NFKD").toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+  return code || null;
+}
+
 export function subscriptionTierFrom(value: unknown): SubscriptionTier | null {
   if (typeof value === "string" && value.trim()) {
     const name = value.trim();
-    return { id: name, name, code: null, description: null, price: null, billingPeriod: null, maxUsers: null, features: [] };
+    return { id: name, name, code: tierCodeFromName(name), description: null, price: null, billingPeriod: null, maxUsers: null, features: [] };
   }
   if (!isObject(value)) return null;
   const name = firstText(value, ["name", "label", "title", "displayName", "tier"]);
   if (!name) return null;
-  const code = firstText(value, ["code", "key", "slug", "tierCode"]);
+  // The code BCMS validates against (e.g. PILOT_TRIAL): wherever the list puts it, an enum-like id,
+  // or else derived from the name. Sending the display name itself is always refused.
+  const id = firstText(value, ["id", "_id", "tierId"]);
+  const code =
+    firstText(value, ["code", "key", "slug", "tierCode", "value", "enum", "enumValue", "identifier"]) ??
+    (id && ENUM_CODE.test(id) ? id : null) ??
+    tierCodeFromName(name);
   const amount = firstText(value, ["priceMonthly", "monthlyPrice", "price", "amount", "pricePerUser"]);
   const currency = firstText(value, ["currency", "currencyCode"]);
   return {
-    id: firstText(value, ["id", "_id", "tierId"]) ?? code ?? name,
+    id: id ?? code ?? name,
     name,
     code,
     description: firstText(value, ["description", "summary"]),

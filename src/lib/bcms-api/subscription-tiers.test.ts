@@ -59,6 +59,14 @@ describe("Reading a tier", () => {
     });
     expect(subscriptionTierFrom({ id: "x" })).toBeNull();
   });
+
+  it("always has the code BCMS validates against, never the display name", () => {
+    expect(subscriptionTierFrom({ value: "PILOT_TRIAL", label: "Pilot / Trial" })?.code).toBe("PILOT_TRIAL");
+    expect(subscriptionTierFrom({ id: "ENTERPRISE_PLUS", name: "Enterprise Plus" })?.code).toBe("ENTERPRISE_PLUS");
+    expect(subscriptionTierFrom({ id: "8f1c2d9e-uuid", name: "Pilot / Trial" })?.code).toBe("PILOT_TRIAL");
+    expect(subscriptionTierFrom({ name: "Enterprise Plus" })?.code).toBe("ENTERPRISE_PLUS");
+    expect(subscriptionTierFrom("Standard")?.code).toBe("STANDARD");
+  });
 });
 
 describe("GET /organisations/subscription-tiers from BCMS", () => {
