@@ -20,6 +20,11 @@ type SessionState = {
   organisations: MockOrganisation[];
   /** The person signed in through the BCMS backend; null for the sample personas. */
   liveUser: SessionUser | null;
+  /**
+   * A sample persona picked with Dev role while signed in through BCMS. The session check then leaves
+   * it in place (it still signs out an ended session) until setLiveUser brings the real person back.
+   */
+  devPersona: boolean;
   setUserId: (userId: string) => void;
   setOrganisationId: (organisationId: string) => void;
   /** After a real sign-in. */
@@ -28,7 +33,7 @@ type SessionState = {
   clearLiveUser: () => void;
 };
 
-function resolveSession(userId: string, organisationId?: string) {
+function resolveSession(userId: string, organisationId?: string, devPersona = false) {
   const user = getMockUser(userId);
   const orgId = organisationId ?? user.organisationId;
   return {
@@ -38,6 +43,7 @@ function resolveSession(userId: string, organisationId?: string) {
     organisation: getMockOrganisation(orgId),
     organisations: allOrganisations(),
     liveUser: null,
+    devPersona,
   };
 }
 
@@ -53,6 +59,7 @@ function liveSession(liveUser: SessionUser) {
     organisation,
     organisations: [organisation],
     liveUser,
+    devPersona: false,
   };
 }
 
@@ -64,10 +71,7 @@ export const useSessionStore = create<SessionState>()(
   persist(
     (set) => ({
       ...resolveSession(defaultMockUserId),
-      setUserId: (userId) => {
-        const next = resolveSession(userId);
-        set(next);
-      },
+      setUserId: (userId) => set(resolveSession(userId, undefined, true)),
       setOrganisationId: (organisationId) =>
         set((state) =>
           state.liveUser
@@ -88,14 +92,16 @@ export const useSessionStore = create<SessionState>()(
         userId: state.userId,
         organisationId: state.organisationId,
         liveUser: state.liveUser,
+        devPersona: state.devPersona,
       }),
       merge: (persisted, current) => {
         const partial = persisted as
-          | { userId?: string; organisationId?: string; liveUser?: SessionUser | null }
+          | { userId?: string; organisationId?: string; liveUser?: SessionUser | null; devPersona?: boolean }
           | undefined;
-        const resolved = partial?.liveUser
-          ? liveSession(partial.liveUser)
-          : resolveSession(partial?.userId ?? defaultMockUserId, partial?.organisationId);
+        const resolved =
+          partial?.liveUser && !partial.devPersona
+            ? liveSession(partial.liveUser)
+            : resolveSession(partial?.userId ?? defaultMockUserId, partial?.organisationId, partial?.devPersona === true);
         return {
           ...current,
           ...resolved,
