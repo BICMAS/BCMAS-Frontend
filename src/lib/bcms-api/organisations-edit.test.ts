@@ -330,6 +330,25 @@ describe("POST /organisations/{id}/admins/{userId}/resend-invite", () => {
     expect(taken).toMatchObject({ ok: false, status: 409, code: "ALREADY_ACTIVATED", message: "This admin has already set their password" });
   });
 
+  it("points the link at this app, whatever APP_URL BCMS has", async () => {
+    jar.get.mockReturnValue({ value: "tok" });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        url.endsWith("/auth/me")
+          ? json({ user: { id: "sa", email: "sa@x.com", isSuperAdmin: true } })
+          : json({ inviteSent: true, inviteUrl: "http://localhost:3000/set-password?token=J3k%2Bhj" }),
+      ),
+    );
+    const request = new Request("https://bcmas-frontend.vercel.app/api/bcms/organisations/o1/admins/u1/resend-invite", {
+      method: "POST",
+      headers: { origin: "https://bcmas-frontend.vercel.app", host: "bcmas-frontend.vercel.app" },
+    });
+    const response = await resendRoute(request, { params: Promise.resolve({ id: "o1", userId: "u1" }) });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ inviteSent: true, inviteUrl: "https://bcmas-frontend.vercel.app/set-password?token=J3k%2Bhj" });
+  });
+
   it("is refused from another site and for anyone but the Platform Super Admin", async () => {
     const params = { params: Promise.resolve({ id: "o1", userId: "u1" }) };
     const crossSite = new Request("https://app.example/api/bcms/organisations/o1/admins/u1/resend-invite", {
