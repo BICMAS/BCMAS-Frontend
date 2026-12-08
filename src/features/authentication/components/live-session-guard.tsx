@@ -12,7 +12,7 @@ import { fetchLiveSession, liveAuthEnabled } from "../services/live-auth";
 /**
  * When sign-in is live, checks the session with the backend (/auth/me) on each page the person
  * opens: it refreshes their details, or sends them to sign in when the session has ended. When the
- * backend cannot answer, the page stays as it is.
+ * backend cannot answer, the page stays as it is. A Dev role persona is left in place while signed in.
  */
 export function LiveSessionGuard() {
   const pathname = usePathname();
@@ -24,6 +24,8 @@ export function LiveSessionGuard() {
       if (cancelled) return;
       const store = useSessionStore.getState();
       if (session.status === "signed-in") {
+        // A sample persona picked with Dev role stays until "Back to my account".
+        if (store.devPersona) return;
         // Only when something changed, so pages do not re-render for nothing.
         if (JSON.stringify(store.liveUser) !== JSON.stringify(session.user)) store.setLiveUser(session.user);
       } else if (session.status === "signed-out") {

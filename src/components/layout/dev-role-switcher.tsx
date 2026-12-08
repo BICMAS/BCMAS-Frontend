@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { UsersIcon } from "lucide-react";
 
 import { allUsers } from "@/config/mock-users";
-import { liveAuthEnabled } from "@/features/authentication/services/live-auth";
+import { fetchLiveSession, liveAuthEnabled } from "@/features/authentication/services/live-auth";
 import { getNavigationConfig } from "@/config/navigation";
 import { tenantForOrganisation } from "@/features/platform/services/mock-platform";
 import { Button } from "@/components/ui/button";
@@ -24,9 +24,13 @@ type DevRoleSwitcherProps = {
   collapsed?: boolean;
 };
 
+/** Opens a portal's home page, as its navigation defines it. */
+const homeFor = (portal: Parameters<typeof getNavigationConfig>[0], organisationId: string) =>
+  getNavigationConfig(portal, tenantForOrganisation(organisationId)?.entitlements).defaultHref;
+
 /**
- * Development-only persona switcher, for the sample personas. Hidden when sign-in is live: the real
- * session is checked on every page and would put the signed-in person straight back.
+ * Development persona switcher, for the sample personas. Works while signed in through BCMS too: the
+ * persona stays until "Back to my account". Turn it off with NEXT_PUBLIC_DEV_ROLE_SWITCHER=false.
  */
 export function DevRoleSwitcher({
   className,
@@ -35,8 +39,21 @@ export function DevRoleSwitcher({
   const router = useRouter();
   const user = useSessionStore((s) => s.user);
   const setUserId = useSessionStore((s) => s.setUserId);
+  const devPersona = useSessionStore((s) => s.devPersona);
+  const setLiveUser = useSessionStore((s) => s.setLiveUser);
 
-  if (liveAuthEnabled()) return null;
+  if (process.env.NEXT_PUBLIC_DEV_ROLE_SWITCHER === "false") return null;
+
+  /** Ends the persona: the person signed in through BCMS, on their own home page. */
+  async function backToMyAccount() {
+    const session = await fetchLiveSession();
+    if (session.status === "signed-in") {
+      setLiveUser(session.user);
+      router.push(homeFor(session.user.portal, session.user.organisationId));
+    } else {
+      router.push("/login");
+    }
+  }
 
   return (
     <DropdownMenu>
@@ -56,16 +73,20 @@ export function DevRoleSwitcher({
       <DropdownMenuContent align="start" className="min-w-64">
         <DropdownMenuLabel>Development personas</DropdownMenuLabel>
         <DropdownMenuSeparator />
+        {liveAuthEnabled() && devPersona ? (
+          <>
+            <DropdownMenuItem onClick={() => void backToMyAccount()} className="font-semibold">
+              Back to my account
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+          </>
+        ) : null}
         {allUsers().map((persona) => (
           <DropdownMenuItem
             key={persona.id}
             onClick={() => {
               setUserId(persona.id);
-              const nav = getNavigationConfig(
-                persona.portal,
-                tenantForOrganisation(persona.organisationId)?.entitlements,
-              );
-              router.push(nav.defaultHref);
+              router.push(homeFor(persona.portal, persona.organisationId));
             }}
             className="flex flex-col items-start gap-0.5"
           >

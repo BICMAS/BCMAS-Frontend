@@ -47,7 +47,8 @@ describe("The organisation shell", () => {
     expect(screen.queryByText("HR Admin dashboard")).toBeNull();
   });
 
-  it("offers the sample personas only when sign-in is not live", async () => {
+  it("offers the sample personas, signed in live or not, unless turned off", async () => {
+    vi.stubEnv("NEXT_PUBLIC_AUTH_MODE", "live");
     const { unmount } = render(
       <AppShell>
         <p>Page</p>
@@ -56,7 +57,7 @@ describe("The organisation shell", () => {
     expect((await screen.findAllByRole("button", { name: "Switch development persona" })).length).toBeGreaterThan(0);
     unmount();
 
-    vi.stubEnv("NEXT_PUBLIC_AUTH_MODE", "live");
+    vi.stubEnv("NEXT_PUBLIC_DEV_ROLE_SWITCHER", "false");
     render(
       <AppShell>
         <p>Page</p>

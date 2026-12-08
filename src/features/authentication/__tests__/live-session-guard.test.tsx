@@ -51,6 +51,25 @@ describe("Live session check", () => {
     expect(nav.replace).not.toHaveBeenCalled();
   });
 
+  it("leaves a Dev role persona in place while signed in, until the real person is put back", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ user: ADA })));
+    useSessionStore.getState().setUserId("user-sarah");
+    render(<LiveSessionGuard />);
+    await waitFor(() => expect(fetch).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 0));
+    expect(useSessionStore.getState()).toMatchObject({ userId: "user-sarah", devPersona: true, liveUser: null });
+    useSessionStore.getState().setLiveUser(ADA);
+    expect(useSessionStore.getState()).toMatchObject({ userId: "live-u1", devPersona: false });
+  });
+
+  it("still signs out an ended session while a Dev role persona is in use", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({}, { status: 401 })));
+    useSessionStore.getState().setUserId("user-sarah");
+    render(<LiveSessionGuard />);
+    await waitFor(() => expect(nav.replace).toHaveBeenCalledWith("/login?next=%2Ftalent"));
+    expect(useSessionStore.getState().devPersona).toBe(false);
+  });
+
   it("sends the person to sign in when the session has ended", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({}, { status: 401 })));
     render(<LiveSessionGuard />);
