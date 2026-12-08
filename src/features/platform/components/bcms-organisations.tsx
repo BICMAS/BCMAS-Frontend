@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { PencilIcon, RefreshCwIcon, SearchIcon } from "lucide-react";
+import { CheckIcon, CopyIcon, MailIcon, PencilIcon, RefreshCwIcon, SearchIcon } from "lucide-react";
 import { toast } from "sonner";
 
 import { Field } from "@/components/shared/field";
@@ -21,10 +21,12 @@ import {
   getBcmsOrganisation,
   listBcmsOrganisations,
   organisationPatch,
+  resendBcmsAdminInvite,
   setBcmsOrganisationActive,
   updateBcmsOrganisation,
   type EditField,
   type OrganisationEdit,
+  type ResendInviteReply,
 } from "@/features/platform/services/bcms-organisations";
 import {
   ENTITLEMENT_CODE,
@@ -51,6 +53,64 @@ function statusVariant(status: string | null) {
 
 /** Suspended when BCMS says isActive: false, or its status says so. */
 const isSuspended = (org: BcmsOrganisation) => org.isActive === false || org.status?.toLowerCase() === "suspended";
+
+type InviteState = { organisation: BcmsOrganisation; reply: Extract<ResendInviteReply, { ok: true }> };
+
+/** The resent invitation: whether BCMS emailed it, and the link to copy and pass on when email is not arriving. */
+function InviteDialog({ invite, onClose }: { invite: InviteState; onClose: () => void }) {
+  const { organisation, reply } = invite;
+  const [copied, setCopied] = useState(false);
+  const who = reply.admin.email ?? reply.admin.name ?? "the admin";
+
+  async function copy() {
+    if (!reply.inviteUrl) return;
+    try {
+      await navigator.clipboard.writeText(reply.inviteUrl);
+      setCopied(true);
+      toast.success("Invite link copied");
+    } catch {
+      toast.error("Could not copy. Select the link and copy it yourself.");
+    }
+  }
+
+  return (
+    <Dialog open onOpenChange={(open) => (open ? null : onClose())}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>Invitation resent</DialogTitle>
+          <DialogDescription>
+            {reply.inviteSent
+              ? `BCMS emailed a new set-password link to ${who} for ${organisation.name}.`
+              : `BCMS could not email ${who}. Copy the link below and send it to them another way.`}{" "}
+            Earlier links no longer work.
+          </DialogDescription>
+        </DialogHeader>
+        {reply.inviteUrl ? (
+          <div className="space-y-2">
+            <label htmlFor="invite-link" className="text-xs font-bold tracking-wide text-slate-500 uppercase">
+              Set-password link
+            </label>
+            <div className="flex gap-2">
+              <Input id="invite-link" readOnly value={reply.inviteUrl} onFocus={(e) => e.currentTarget.select()} className="font-mono text-xs" />
+              <Button type="button" variant="outline" onClick={() => void copy()} aria-label="Copy invite link">
+                {copied ? <CheckIcon className="size-4" aria-hidden /> : <CopyIcon className="size-4" aria-hidden />}
+                {copied ? "Copied" : "Copy link"}
+              </Button>
+            </div>
+            <p className="text-xs text-slate-500">Anyone with this link can set this admin&apos;s password. Send it only to {who}. It can be used once.</p>
+          </div>
+        ) : (
+          <p className="text-sm text-slate-600">BCMS did not return the link, so it can only arrive by email.</p>
+        )}
+        <DialogFooter>
+          <Button type="button" onClick={onClose}>
+            Done
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
 
 /** Confirms Suspend ({"isActive": false}) or Reactivate ({"isActive": true}). */
 function ActiveDialog({ organisation, onClose, onDone }: { organisation: BcmsOrganisation; onClose: () => void; onDone: (o: BcmsOrganisation) => void }) {
@@ -112,6 +172,9 @@ export function BcmsOrganisations() {
   const [search, setSearch] = useState("");
   /** The organisation the Suspend / Reactivate confirmation is for. */
   const [toggling, setToggling] = useState<BcmsOrganisation | null>(null);
+  /** The organisation whose admin invitation is being resent, then the result to show. */
+  const [resending, setResending] = useState<string | null>(null);
+  const [invite, setInvite] = useState<InviteState | null>(null);
   const tiers = useBcmsSubscriptionTiers();
   const tierOptions = tiers.tiers.state === "loaded" ? tiers.tiers.tiers : [];
 
@@ -152,6 +215,18 @@ export function BcmsOrganisations() {
       }
     } finally {
       setOpening(null);
+    }
+  }
+
+  /** A fresh set-password link for the admin who has not signed in yet: emailed by BCMS, and shown to copy. */
+  async function resend(row: BcmsOrganisation) {
+    setResending(row.id);
+    try {
+      const reply = await resendBcmsAdminInvite(row.id);
+      if (reply.ok) setInvite({ organisation: row, reply });
+      else toast.error(reply.message);
+    } finally {
+      setResending(null);
     }
   }
 
@@ -252,6 +327,18 @@ export function BcmsOrganisations() {
                     {org.status?.toLowerCase() === "draft" ? null : (
                       <button
                         type="button"
+                        className="ml-3 inline-flex items-center gap-1 text-[10px] font-bold tracking-wide text-navy uppercase disabled:opacity-50"
+                        onClick={() => void resend(org)}
+                        disabled={resending !== null}
+                        aria-label={`Resend the admin invite for ${org.name}`}
+                      >
+                        <MailIcon className="size-3" aria-hidden />
+                        {resending === org.id ? "Sending…" : "Resend invite"}
+                      </button>
+                    )}
+                    {org.status?.toLowerCase() === "draft" ? null : (
+                      <button
+                        type="button"
                         className="ml-3 text-[10px] font-bold tracking-wide text-navy uppercase"
                         onClick={() => setToggling(org)}
                       >
@@ -265,6 +352,8 @@ export function BcmsOrganisations() {
           </table>
         ) : null}
       </div>
+
+      {invite ? <InviteDialog invite={invite} onClose={() => setInvite(null)} /> : null}
 
       {toggling ? <ActiveDialog organisation={toggling} onClose={() => setToggling(null)} onDone={toggled} /> : null}
 

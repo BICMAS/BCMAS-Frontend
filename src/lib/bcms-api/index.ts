@@ -652,7 +652,24 @@ export type BcmsOrganisation = {
   /** Feature codes, e.g. "ld_library". */
   features: string[];
   admin: { name: string | null; email: string | null };
+  /** Its HR Admins, from `GET /organisations/{id}` only; "invited" until they set a password. */
+  admins?: BcmsOrganisationAdmin[];
 };
+
+export type BcmsOrganisationAdmin = { id: string; name: string | null; email: string | null; status: string | null };
+
+/** An admin's name ("Ada Obi" from name, or firstName + lastName) and email. */
+function adminNameAndEmail(value: Json): { name: string | null; email: string | null } {
+  const full = [text(value.firstName), text(value.lastName)].filter(Boolean).join(" ");
+  return { name: text(value.name) ?? (full || null), email: text(value.email) };
+}
+
+function organisationAdminFrom(value: unknown): BcmsOrganisationAdmin | null {
+  if (!isObject(value)) return null;
+  const id = firstText(value, ["id", "_id", "userId"]);
+  if (!id) return null;
+  return { id, ...adminNameAndEmail(value), status: text(value.status)?.toLowerCase() ?? null };
+}
 
 /** Only the fields being changed. Admin fields are changed one by one, e.g. `{ admin: { email } }`. */
 export type OrganisationPatch = {
@@ -679,10 +696,15 @@ export function organisationFrom(value: unknown): BcmsOrganisation | null {
   const tier = value.subscriptionTier ?? value.tier ?? value.plan;
   const activeFlag = value.isActive ?? value.active;
   const isActive = typeof activeFlag === "boolean" ? activeFlag : null;
+  const admins = Array.isArray(value.admins)
+    ? value.admins.map(organisationAdminFrom).filter((a): a is BcmsOrganisationAdmin => a !== null)
+    : null;
   const admin =
     (isObject(value.admin) && value.admin) ||
     (isObject(value.primaryAdmin) && value.primaryAdmin) ||
-    (Array.isArray(value.admins) && isObject(value.admins[0]) ? value.admins[0] : null);
+    // Drafts carry the admin typed into the form as draftAdmin.
+    (isObject(value.draftAdmin) && value.draftAdmin) ||
+    (Array.isArray(value.admins) && isObject(value.admins[0]) ? adminNameAndEmail(value.admins[0]) : null);
   return {
     id,
     name,
@@ -694,6 +716,7 @@ export function organisationFrom(value: unknown): BcmsOrganisation | null {
       ? value.features.map((f) => (isObject(f) ? text(f.code) ?? text(f.name) : text(f))).filter((f): f is string => Boolean(f))
       : [],
     admin: { name: admin ? text(admin.name) : null, email: admin ? text(admin.email) : text(value.adminEmail) },
+    ...(admins ? { admins } : {}),
   };
 }
 
@@ -805,6 +828,46 @@ export async function getOrganisation(config: BcmsApiConfig, token: string, id: 
   if (!response.ok) return orgFailure(response, body, "That organisation does not exist in BCMS.");
   const organisation = organisationIn(body);
   return organisation ? { ok: true, organisation } : unavailable;
+}
+
+export type ResendInviteResult = { ok: true; inviteSent: boolean; inviteUrl: string | null } | OrgFailure;
+
+/**
+ * `POST /organisations/{id}/admins/{userId}/resend-invite`: a fresh set-password link for an admin who
+ * has not set a password yet. Earlier links stop working. BCMS emails it and returns it, so it can be
+ * copied when email is not arriving. Not retried: each call issues a new link.
+ */
+export async function resendAdminInvite(
+  config: BcmsApiConfig,
+  token: string,
+  organisationId: string,
+  userId: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<ResendInviteResult> {
+  const unavailable = { ok: false, status: 502, code: "UNAVAILABLE", message: "BCMS is unavailable right now." } as const;
+  if (!config.baseUrl) return unavailable;
+  let response: Response;
+  try {
+    response = await fetchImpl(
+      `${config.baseUrl}/api/v1/organisations/${encodeURIComponent(organisationId)}/admins/${encodeURIComponent(userId)}/resend-invite`,
+      {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, accept: "application/json" },
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+        cache: "no-store",
+      },
+    );
+  } catch {
+    return unavailable;
+  }
+  const body = await readJson(response);
+  if (!response.ok) return orgFailure(response, body, "That admin is not in this organisation.");
+  const data = body && isObject(body.data) ? body.data : body;
+  if (!data || typeof data.inviteSent !== "boolean") return unavailable;
+  const url = firstText(data, ["inviteUrl", "inviteLink", "setupUrl"]);
+  // Only an http(s) link is shown and copied.
+  const inviteUrl = url && /^https?:\/\//i.test(url) ? url : null;
+  return { ok: true, inviteSent: data.inviteSent, inviteUrl };
 }
 
 /** `PATCH /organisations/{id}` with only the changed fields. Not retried. */
