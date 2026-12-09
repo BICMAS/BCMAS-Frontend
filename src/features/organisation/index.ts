@@ -10,3 +10,4 @@ export {
   getOrgOverview,
   getOrgUploads,
 } from "./services/mock-organisation";
+export { OrganisationSettingsView } from "./components/organisation-settings-view";
