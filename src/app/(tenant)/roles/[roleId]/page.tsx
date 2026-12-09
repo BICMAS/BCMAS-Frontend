@@ -22,7 +22,8 @@ export default async function RoleDetailPage({ params }: PageProps) {
   if (live) {
     if (live.ok) return <RoleDetailView role={live.role} />;
     if (live.status === 401) redirect(`/login?next=${encodeURIComponent(`/roles/${roleId}`)}`);
-    if (live.status === 403 || live.status === 404) notFound();
+    // Only an unreachable BCMS is an error; any refusal (bad id, no access, missing) is "not found".
+    if (live.status !== 502) notFound();
     throw new Error(live.message);
   }
   const role = await getRole(roleId);

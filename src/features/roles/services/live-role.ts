@@ -7,6 +7,8 @@ import { PROFILE_STATUS_LABELS, type ProfileLifecycleStatus } from "@/lib/mock/t
 
 const LEVEL_LABELS = ["Foundation", "Developing", "Proficient", "Advanced", "Expert"];
 
+const BCMS_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 const lifecycle = (status: string | null): ProfileLifecycleStatus =>
   status && status in PROFILE_STATUS_LABELS ? (status as ProfileLifecycleStatus) : "draft";
 
@@ -15,7 +17,7 @@ export function roleRecordFrom(role: BcmsRole): RoleRecord {
   const skills = role.requirements.map((r) => ({
     skillId: r.skillId,
     name: r.name ?? r.skillId,
-    levelLabel: r.levelLabel ?? (r.level ? LEVEL_LABELS[r.level - 1]! : "Not set"),
+    levelLabel: r.levelLabel ?? (r.level ? (LEVEL_LABELS[r.level - 1] ?? `Level ${r.level}`) : "Not set"),
     category: r.category,
   }));
   return {
@@ -37,11 +39,12 @@ export function roleRecordFrom(role: BcmsRole): RoleRecord {
 export type LoadedRole = { ok: true; role: RoleRecord } | { ok: false; status: number; message: string };
 
 /**
- * The role from BCMS when the app signs in live (`GET /api/v1/roles/{role_id}` with the session's token),
- * or null when it does not, so the caller falls back to the sample roles.
+ * The job role from BCMS when the app signs in live (`GET /api/v1/job-roles/{id}` with the session's
+ * token), or null when it does not or the id is not a BCMS id, so the caller uses the sample roles.
  */
 export async function loadLiveRole(roleId: string): Promise<LoadedRole | null> {
-  if (!liveAuthEnabled()) return null;
+  // BCMS job roles have UUIDs; anything else (e.g. "role-cyber") is a sample role.
+  if (!liveAuthEnabled() || !BCMS_ID.test(roleId)) return null;
   const config = bcmsApiConfig();
   if (!config.baseUrl) return null;
   const token = (await cookies()).get(config.sessionCookie)?.value;

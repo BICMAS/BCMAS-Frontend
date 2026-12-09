@@ -5,7 +5,7 @@ const jar = vi.hoisted(() => ({ get: vi.fn() }));
 vi.mock("next/headers", () => ({ cookies: async () => jar }));
 
 import { GET } from "@/app/api/bcms/roles/[id]/route";
-import { roleRecordFrom } from "@/features/roles/services/live-role";
+import { loadLiveRole, roleRecordFrom } from "@/features/roles/services/live-role";
 
 import { getRole, roleFrom } from "./index";
 
@@ -40,12 +40,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("GET /roles/{role_id} from BCMS", () => {
+describe("GET /job-roles/{id} from BCMS", () => {
   it("asks for the role with the token and reads the reply", async () => {
     const fetchImpl = vi.fn(async () => json({ data: ROLE }));
     const result = await getRole(CONFIG, "tok", "role_42", asFetch(fetchImpl));
     const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe("https://api.example/api/v1/roles/role_42");
+    expect(url).toBe("https://api.example/api/v1/job-roles/role_42");
     expect(new Headers(init.headers).get("authorization")).toBe("Bearer tok");
     expect(init.cache).toBe("no-store");
     expect(result).toEqual({
@@ -118,7 +118,7 @@ describe("GET /api/bcms/roles/[id]", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect((await response.json()).role).toMatchObject({ id: "role_42", title: "Senior Data Engineer" });
-    expect(fetchMock.mock.calls.map((c) => c[0])).toContain("https://api.example/api/v1/roles/role_42");
+    expect(fetchMock.mock.calls.map((c) => c[0])).toContain("https://api.example/api/v1/job-roles/role_42");
   });
 
   it("refuses everyone else, signed-out people and bad IDs", async () => {
@@ -126,7 +126,7 @@ describe("GET /api/bcms/roles/[id]", () => {
     for (const role of ["EMPLOYEE", "LINE_MANAGER", "HRBP", "PLATFORM_SUPER_ADMIN"]) {
       const fetchMock = backend(role);
       expect((await call()).status).toBe(403);
-      expect(fetchMock.mock.calls.map((c) => c[0])).not.toContain("https://api.example/api/v1/roles/role_42");
+      expect(fetchMock.mock.calls.map((c) => c[0])).not.toContain("https://api.example/api/v1/job-roles/role_42");
     }
     backend("HR_ADMIN");
     expect((await call("../users")).status).toBe(400);
@@ -143,5 +143,53 @@ describe("GET /api/bcms/roles/[id]", () => {
     const response = await call();
     expect(response.status).toBe(404);
     expect((await response.json()).error.message).toBe("That role does not exist in BCMS.");
+  });
+});
+
+describe("A job role as BCMS returns it", () => {
+  // GET /api/v1/job-roles/{id} in the CMS backend: { jobRole } with skills on a 1-7 (SFIA) scale.
+  const JOB_ROLE = {
+    jobRole: {
+      id: "3f6c1e9a-2b7d-4c1e-9f0a-1234567890ab",
+      title: "Cyber Security Analyst",
+      overview: "Protects the organisation's systems.",
+      status: "awaiting_review",
+      isActive: true,
+      updatedAt: "2026-12-01T09:00:00.000Z",
+      department: { id: "d1", name: "Information Technology", shortName: "IT", label: "IT" },
+      employeeCount: 4,
+      coverage: { approved: 1, total: 2 },
+      jobDescription: "Monitors and responds to threats.",
+      skills: [
+        { id: "s1", skillRef: "SCTY", name: "Information security", category: "technical", requiredLevel: 6, isApproved: true },
+        { id: "s2", skillRef: null, name: "Communication", category: "Behavioural", requiredLevel: 3, isApproved: false },
+      ],
+    },
+  };
+
+  it("reads the jobRole reply, keeping SFIA levels above 5", async () => {
+    const result = await getRole(CONFIG, "tok", JOB_ROLE.jobRole.id, asFetch(async () => json(JOB_ROLE)));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const record = roleRecordFrom(result.role);
+    expect(record).toMatchObject({
+      id: JOB_ROLE.jobRole.id,
+      title: "Cyber Security Analyst",
+      departmentName: "Information Technology",
+      status: "awaiting_review",
+      employeeCount: 4,
+      overview: "Protects the organisation's systems.",
+      behaviouralSkills: ["Communication"],
+    });
+    expect(record.technicalSkills).toEqual([{ skillId: "s1", name: "Information security", levelLabel: "Level 6", category: "technical" }]);
+  });
+
+  it("leaves sample role ids such as role-cyber to the sample roles, without asking BCMS", async () => {
+    vi.stubEnv("NEXT_PUBLIC_AUTH_MODE", "live");
+    jar.get.mockReturnValue({ value: "tok" });
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await loadLiveRole("role-cyber")).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

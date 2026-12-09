@@ -1074,7 +1074,7 @@ export async function getPlatformOverview(
 export type BcmsRoleRequirement = {
   skillId: string;
   name: string | null;
-  /** The required proficiency level, 1–5, when BCMS gives one as a number. */
+  /** The required proficiency level, 1–7 (SFIA), when BCMS gives one as a number. */
   level: number | null;
   /** The level as BCMS words it, e.g. "Level 3" or "Advanced". */
   levelLabel: string | null;
@@ -1113,7 +1113,7 @@ function requirementFrom(value: unknown): BcmsRoleRequirement | null {
   return {
     skillId,
     name: firstText(value, ["name", "skill_name", "skillName"]) ?? (skill ? text(skill.name) : null),
-    level: level !== null && level >= 1 && level <= 5 ? Math.round(level) : null,
+    level: level !== null && level >= 1 && level <= 7 ? Math.round(level) : null,
     levelLabel,
     category: category.startsWith("behav") ? "behavioural" : "technical",
   };
@@ -1145,24 +1145,27 @@ export function roleFrom(value: unknown): BcmsRole | null {
   };
 }
 
-/** The role in a reply: bare, or under `role` / `data` / `data.role`. */
+/** The role in a reply: bare, or under `jobRole` / `role` / `data` (and `data.jobRole` / `data.role`). */
 function roleIn(body: Json | null): BcmsRole | null {
   if (!body) return null;
   const data = isObject(body.data) ? body.data : null;
-  for (const place of [body.role, data?.role, data, body]) {
+  for (const place of [body.jobRole, body.role, data?.jobRole, data?.role, data, body]) {
     const found = roleFrom(place);
     if (found) return found;
   }
   return null;
 }
 
-/** `GET /roles/{role_id}`: one role and its skill requirements, for the HR Admin. */
+/**
+ * `GET /job-roles/{id}`: one job role (a position) with its job description and skills profile.
+ * Not BCMS's `/roles`, which are access roles (what a user may do).
+ */
 export async function getRole(config: BcmsApiConfig, token: string, id: string, fetchImpl: typeof fetch = fetch): Promise<RoleResult> {
   const unavailable = { ok: false, status: 502, code: "UNAVAILABLE", message: "BCMS is unavailable right now." } as const;
   if (!config.baseUrl) return unavailable;
   let response: Response;
   try {
-    response = await fetchImpl(`${config.baseUrl}/api/v1/roles/${encodeURIComponent(id)}`, {
+    response = await fetchImpl(`${config.baseUrl}/api/v1/job-roles/${encodeURIComponent(id)}`, {
       headers: { authorization: `Bearer ${token}`, accept: "application/json" },
       signal: AbortSignal.timeout(TIMEOUT_MS),
       cache: "no-store",

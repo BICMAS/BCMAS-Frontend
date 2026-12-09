@@ -5,7 +5,7 @@ const ROLE_ID = /^[A-Za-z0-9_-]{1,128}$/;
 
 type Context = { params: Promise<{ id: string }> };
 
-/** One role and its skill requirements from BCMS (`GET /api/v1/roles/{role_id}`). HR Admin only. */
+/** One job role and its skills profile from BCMS (`GET /api/v1/job-roles/{id}`). HR Admin only. */
 export async function GET(_request: Request, context: Context) {
   const admin = await requireHrAdmin();
   if (!admin.ok) return admin.response;
