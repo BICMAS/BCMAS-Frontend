@@ -26,6 +26,7 @@ from cfp_ai.api.routes import (
     drafts,
     events,
     orchestrator,
+    role_profiles,
     system,
     talent,
     workflows,
@@ -100,6 +101,7 @@ def create_app(settings: Settings | None = None, *, container: Container | None 
     app.include_router(dev_plans.router)
     app.include_router(drafts.router)
     app.include_router(talent.router)
+    app.include_router(role_profiles.router)
     app.include_router(workflows.router)
     app.include_router(audit.router)
     app.include_router(events.router)

@@ -69,6 +69,9 @@ routes:
     { model: *SOL, effort: high, max_tokens: 16000, timeout_s: 21600 }
   dev_plan.manager_recs: { effort: medium, max_tokens: 3000, timeout_s: 10 }
 
+  # Framework intelligence (the backend waits 120 s)
+  framework.role_profile: { effort: medium, max_tokens: 6000, timeout_s: 90 }
+
   # Talent Assessment Agent
   talent.draft_items:
     {
