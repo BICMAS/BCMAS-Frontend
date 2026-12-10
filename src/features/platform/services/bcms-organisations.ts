@@ -1,4 +1,5 @@
 import type {
+  BcmsFeature,
   BcmsOrganisation,
   CreatedOrganisation,
   CreateOrganisationInput,
@@ -78,6 +79,47 @@ export async function saveBcmsOrganisationDraft(input: OrganisationDraftInput): 
     | null;
   if (response.ok && body?.draft) return { ok: true, draft: body.draft };
   return { ok: false, message: body?.error?.message ?? "Saving the draft failed. Try again.", fields: provisionFields(body?.error?.fields) };
+}
+
+/** Provisions a saved draft as it stands in BCMS (POST through /api/bcms/organisations/{id}/provision). */
+export async function provisionBcmsDraft(id: string): Promise<CreateOrganisationReply> {
+  let response: Response;
+  try {
+    response = await fetch(`/api/bcms/organisations/${encodeURIComponent(id)}/provision`, { method: "POST" });
+  } catch {
+    return {
+      ok: false,
+      message: "Could not reach BCMS. The organisation may already be created; check the Tenant Directory before trying again.",
+      fields: {},
+    };
+  }
+  const body = (await response.json().catch(() => null)) as
+    | { organisation?: CreatedOrganisation; error?: { message?: string; fields?: Record<string, string> } }
+    | null;
+  if (response.ok && body?.organisation) return { ok: true, organisation: body.organisation };
+  return { ok: false, message: body?.error?.message ?? "Provisioning the draft failed. Try again.", fields: provisionFields(body?.error?.fields) };
+}
+
+/** Whether a workspace address is free, or null when BCMS cannot say (it is checked again on saving). */
+export async function checkSlugAvailable(slug: string): Promise<boolean | null> {
+  try {
+    const response = await fetch(`/api/bcms/organisations/slug-availability?slug=${encodeURIComponent(slug)}`, { cache: "no-store" });
+    const body = (await response.json()) as { available?: unknown };
+    return response.ok && typeof body.available === "boolean" ? body.available : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The features BCMS offers, or none when it cannot say: the form then offers the ones this app knows. */
+export async function fetchBcmsFeatures(): Promise<BcmsFeature[]> {
+  try {
+    const response = await fetch("/api/bcms/organisations/features", { cache: "no-store" });
+    const body = (await response.json()) as { features?: BcmsFeature[] };
+    return response.ok && Array.isArray(body.features) ? body.features : [];
+  } catch {
+    return [];
+  }
 }
 
 /** Form values of New Tenant Provisioning that a draft can carry. */

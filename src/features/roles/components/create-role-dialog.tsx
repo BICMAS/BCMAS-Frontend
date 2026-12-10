@@ -21,6 +21,7 @@ import {
   createRoleSchema,
   type CreateRoleInput,
 } from "@/features/roles/schemas/role-schemas";
+import { createBcmsJobRole, updateBcmsJobRole } from "@/features/organisation/services/bcms-structure";
 import {
   createRole,
   roleDepartments,
@@ -30,40 +31,67 @@ import type { RoleRecord } from "@/features/roles/types";
 type CreateRoleDialogProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onCreated: (role: RoleRecord) => void;
+  /** Sample roles only. */
+  onCreated?: (role: RoleRecord) => void;
+  /** BCMS's departments: the role is then saved to BCMS. */
+  liveDepartments?: ReadonlyArray<{ id: string; name: string }>;
+  /** Which BCMS role was saved (null when BCMS does not say). */
+  onSaved?: (id: string | null) => void;
+  /** The BCMS role being edited; a new one is added without it. Give the dialog a `key` per role. */
+  role?: RoleRecord | null;
 };
 
 export function CreateRoleDialog({
   open,
   onOpenChange,
   onCreated,
+  liveDepartments,
+  onSaved,
+  role = null,
 }: CreateRoleDialogProps) {
   const form = useForm<CreateRoleInput>({
     resolver: zodResolver(createRoleSchema),
     defaultValues: {
-      title: "",
-      departmentId: "",
-      overview: "",
+      title: role?.title ?? "",
+      departmentId: role?.departmentId ?? "",
+      overview: role?.overview ?? "",
     },
   });
 
+  const departments = liveDepartments ?? roleDepartments;
   const submitting = form.formState.isSubmitting;
 
   const onSubmit = form.handleSubmit(async (values) => {
-    const dept = roleDepartments.find((d) => d.id === values.departmentId);
+    const dept = departments.find((d) => d.id === values.departmentId);
     if (!dept) {
       toast.error("Select a valid department");
       return;
     }
-    const role = await createRole({
+    if (liveDepartments) {
+      const input = { title: values.title.trim(), departmentId: dept.id, overview: values.overview.trim() };
+      const result = role ? await updateBcmsJobRole(role.id, input) : await createBcmsJobRole(input);
+      if (!result.ok) {
+        for (const field of ["title", "departmentId", "overview"] as const) {
+          if (result.fields[field]) form.setError(field, { message: result.fields[field] });
+        }
+        toast.error(result.message);
+        return;
+      }
+      toast.success(`${role ? "Saved" : "Created"} “${input.title}”`);
+      if (!role) form.reset();
+      onOpenChange(false);
+      onSaved?.(role?.id ?? result.body.role?.id ?? null);
+      return;
+    }
+    const created = await createRole({
       title: values.title,
       departmentId: dept.id,
       departmentName: dept.name,
       overview: values.overview,
     });
-    toast.success(`Created “${role.title}”`);
+    toast.success(`Created “${created.title}”`);
     form.reset();
-    onCreated(role);
+    onCreated?.(created);
     onOpenChange(false);
   });
 
@@ -71,10 +99,13 @@ export function CreateRoleDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Create New Role</DialogTitle>
+          <DialogTitle>{role ? "Edit Role" : "Create New Role"}</DialogTitle>
           <DialogDescription>
-            Add a role to the directory. You can generate an AI skills profile
-            afterwards.
+            {role
+              ? "Change the role's title, department or overview."
+              : liveDepartments
+                ? "Add a role to the directory."
+                : "Add a role to the directory. You can generate an AI skills profile afterwards."}
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={onSubmit} className="space-y-4" noValidate>
@@ -106,7 +137,7 @@ export function CreateRoleDialog({
                   className="h-11 w-full rounded-lg border border-border-slate bg-slate-50 px-4 text-sm outline-none focus-visible:ring-2 focus-visible:ring-navy"
                 >
                   <option value="">Select department</option>
-                  {roleDepartments.map((dept) => (
+                  {departments.map((dept) => (
                     <option key={dept.id} value={dept.id}>
                       {dept.name}
                     </option>
@@ -146,10 +177,10 @@ export function CreateRoleDialog({
               {submitting ? (
                 <>
                   <Loader2Icon className="size-4 animate-spin" />
-                  Creating…
+                  {role ? "Saving…" : "Creating…"}
                 </>
               ) : (
-                "Create Role"
+                role ? "Save Changes" : "Create Role"
               )}
             </Button>
           </DialogFooter>

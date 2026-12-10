@@ -45,6 +45,8 @@ export type DepartmentRole = {
 export type Department = {
   id: string;
   name: string;
+  /** Set on departments from BCMS. */
+  shortName?: string | null;
   tag: DepartmentTag;
   roleCount: number;
   teamSize: number;

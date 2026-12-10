@@ -61,6 +61,7 @@ describe("GET /job-roles/{id} from BCMS", () => {
         jobDescription: "Owns pipelines end to end.",
         employeeCount: 7,
         updatedAt: "2026-11-30T10:00:00Z",
+        isActive: true,
         requirements: [
           { skillId: "sk_sql", name: "SQL", level: 4, levelLabel: null, category: "technical" },
           { skillId: "sk_comms", name: "Stakeholder communication", level: 3, levelLabel: null, category: "behavioural" },

@@ -3,6 +3,7 @@ import { notFound, redirect } from "next/navigation";
 
 import { getRole, RoleDetailView } from "@/features/roles";
 import { loadLiveRole } from "@/features/roles/services/live-role";
+import { loadLiveStructure } from "@/features/organisation/services/live-structure";
 import { PageSuspense } from "@/components/shared/page-suspense";
 
 export const metadata: Metadata = {
@@ -30,7 +31,12 @@ async function RoleDetailPageContent({ params }: PageProps) {
   // Signed in live: the role comes from BCMS. Otherwise from the sample roles.
   const live = await loadLiveRole(roleId);
   if (live) {
-    if (live.ok) return <RoleDetailView role={live.role} />;
+    if (live.ok) {
+      const structure = await loadLiveStructure();
+      const departments = structure?.ok ? structure.departments.map(({ id, name }) => ({ id, name })) : [];
+      const departmentName = departments.find((d) => d.id === live.role.departmentId)?.name ?? live.role.departmentName;
+      return <RoleDetailView role={{ ...live.role, departmentName }} liveDepartments={departments} />;
+    }
     if (live.status === 401) redirect(`/login?next=${encodeURIComponent(`/roles/${roleId}`)}`);
     // Only an unreachable BCMS is an error; any refusal (bad id, no access, missing) is "not found".
     if (live.status !== 502) notFound();

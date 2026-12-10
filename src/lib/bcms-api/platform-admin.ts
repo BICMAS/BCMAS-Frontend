@@ -1,5 +1,7 @@
 import { cookies } from "next/headers";
 
+import type { z } from "zod";
+
 import type { UserPortal } from "@/types";
 
 import { bcmsApiConfig, getCurrentUser, type BcmsApiConfig } from "./index";
@@ -11,6 +13,24 @@ export const apiError = (status: number, code: string, message: string) =>
   Response.json({ error: { code, message } }, { status, headers: noStore });
 
 export const apiOk = (body: unknown) => Response.json(body, { headers: noStore });
+
+/** A BCMS refusal as this app's error reply, with the fields it complains about. */
+export const apiFailure = (result: { status: number; code: string; message: string; fields?: Record<string, string> }) =>
+  Response.json(
+    { error: { code: result.code, message: result.message, ...(result.fields ? { fields: result.fields } : {}) } },
+    { status: result.status, headers: noStore },
+  );
+
+/** The request's JSON body checked against a schema, or the 400 reply to send. */
+export async function readBody<T>(request: Request, schema: z.ZodType<T>): Promise<{ ok: true; data: T } | { ok: false; response: Response }> {
+  const parsed = schema.safeParse(await request.json().catch(() => null));
+  if (parsed.success) return { ok: true, data: parsed.data };
+  const fields = Object.fromEntries(parsed.error.issues.map((issue) => [issue.path.join(".") || "body", issue.message]));
+  return { ok: false, response: apiFailure({ status: 400, code: "BAD_REQUEST", message: "Check the details.", fields }) };
+}
+
+/** Ids as BCMS writes them, checked before they go into a URL. */
+export const isBcmsId = (id: string) => /^[A-Za-z0-9_-]{1,128}$/.test(id);
 
 export type PortalCheck = { ok: true; config: BcmsApiConfig; token: string } | { ok: false; response: Response };
 export type PlatformAdminCheck = PortalCheck;

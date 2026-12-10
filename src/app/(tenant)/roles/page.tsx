@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import { PageSuspense } from "@/components/shared/page-suspense";
+import { LiveProblem } from "@/features/organisation/components/live-problem";
+import { loadLiveStructure } from "@/features/organisation/services/live-structure";
 import { listRoles, RolesDirectoryView } from "@/features/roles";
 
 export const metadata: Metadata = {
@@ -33,6 +35,13 @@ async function RolesDirectory({ searchParams }: { searchParams: SearchParams }) 
       ? status
       : undefined;
 
+  // Signed in live: the job roles from BCMS. Otherwise the sample roles.
+  const live = await loadLiveStructure();
+  if (live && !live.ok) return <LiveProblem title="Roles Directory" path="/roles" problem={live} />;
+  if (live) {
+    const departments = live.departments.map(({ id, name }) => ({ id, name }));
+    return <RolesDirectoryView initialRoles={live.roles} initialStatus={initialStatus} liveDepartments={departments} />;
+  }
   const roles = await listRoles();
   return <RolesDirectoryView initialRoles={roles} initialStatus={initialStatus} />;
 }

@@ -1094,6 +1094,8 @@ export type BcmsRole = {
   employeeCount: number | null;
   updatedAt: string | null;
   requirements: BcmsRoleRequirement[];
+  /** False when the role has been deactivated. */
+  isActive: boolean;
 };
 
 export type RoleResult = { ok: true; role: BcmsRole } | OrgFailure;
@@ -1141,6 +1143,7 @@ export function roleFrom(value: unknown): BcmsRole | null {
     jobDescription: firstText(value, ["job_description", "jobDescription"]),
     employeeCount: count !== null && count >= 0 ? Math.floor(count) : null,
     updatedAt: firstText(value, ["updated_at", "updatedAt", "last_updated", "lastUpdated"]),
+    isActive: value.isActive !== false && value.is_active !== false,
     requirements: (rawRequirements as unknown[]).map(requirementFrom).filter((r): r is BcmsRoleRequirement => r !== null),
   };
 }
@@ -1181,19 +1184,20 @@ export async function getRole(config: BcmsApiConfig, token: string, id: string, 
 
 /* ── organisation overview and access roles (HR Admin) ─────────────────── */
 
-/** A GET or POST to BCMS with the session's token: the reply's JSON body, or why there is none. */
+/** A call to BCMS with the session's token (GET, or POST when there is a body, unless `method` says otherwise). */
 async function call(
   config: BcmsApiConfig,
   token: string,
   path: string,
   fetchImpl: typeof fetch,
   body?: unknown,
+  method: "GET" | "POST" | "PATCH" | "DELETE" = body === undefined ? "GET" : "POST",
 ): Promise<{ ok: true; body: Json | null; status: number } | { ok: false; response: Response | null; body: Json | null }> {
   if (!config.baseUrl) return { ok: false, response: null, body: null };
   let response: Response;
   try {
     response = await fetchImpl(`${config.baseUrl}/api/v1${path}`, {
-      method: body === undefined ? "GET" : "POST",
+      method,
       headers: {
         authorization: `Bearer ${token}`,
         accept: "application/json",
@@ -1344,4 +1348,184 @@ export async function createAccessRole(
   if (!result.ok) return result.response ? orgFailure(result.response, result.body, "BCMS could not find where to add this role.") : UNAVAILABLE_ORG;
   const role = accessRoleFrom(result.body && isObject(result.body.role) ? result.body.role : null);
   return role ? { ok: true, role } : UNAVAILABLE_ORG;
+}
+
+/* ── departments ───────────────────────────────────────────────────────── */
+
+const UNAVAILABLE_WRITE = {
+  ok: false,
+  status: 502,
+  code: "UNAVAILABLE",
+  message: "BCMS is unavailable right now. Reload the page to see whether the change was saved.",
+} as const;
+
+export type BcmsDepartment = {
+  id: string;
+  name: string;
+  shortName: string | null;
+  isCore: boolean;
+  roleCount: number;
+  teamSize: number;
+  healthPercent: number;
+};
+
+export type DepartmentInput = { name: string; shortName?: string | null; isCore?: boolean };
+export type DepartmentsResult = { ok: true; departments: BcmsDepartment[] } | OrgFailure;
+/** The department is null when BCMS saved it but did not return it. */
+export type DepartmentResult = { ok: true; department: BcmsDepartment | null } | OrgFailure;
+export type DoneResult = { ok: true } | OrgFailure;
+
+export function departmentFrom(value: unknown): BcmsDepartment | null {
+  if (!isObject(value)) return null;
+  const id = text(value.id);
+  const name = text(value.name);
+  if (!id || !name) return null;
+  return {
+    id,
+    name,
+    shortName: text(value.shortName),
+    isCore: value.isCore === true,
+    roleCount: count(value.roleCount),
+    teamSize: count(value.teamSize),
+    healthPercent: percentOf(value.healthPercent),
+  };
+}
+
+const departmentPath = (id: string) => `/org/departments/${encodeURIComponent(id)}`;
+const NO_DEPARTMENT = "That department no longer exists in BCMS.";
+
+/** `GET /org/departments`: every department (needs `structure.view`). */
+export async function listDepartments(config: BcmsApiConfig, token: string, fetchImpl: typeof fetch = fetch): Promise<DepartmentsResult> {
+  const result = await call(config, token, "/org/departments", fetchImpl);
+  if (!result.ok) return result.response ? orgFailure(result.response, result.body, "BCMS has no departments here.") : UNAVAILABLE_ORG;
+  const raw = result.body?.departments;
+  if (!Array.isArray(raw)) return UNAVAILABLE_ORG;
+  return { ok: true, departments: raw.map(departmentFrom).filter((d): d is BcmsDepartment => d !== null) };
+}
+
+/** `POST /org/departments` (needs `structure.manage`). Not retried. */
+export async function createDepartment(config: BcmsApiConfig, token: string, input: DepartmentInput, fetchImpl: typeof fetch = fetch): Promise<DepartmentResult> {
+  const result = await call(config, token, "/org/departments", fetchImpl, input);
+  if (!result.ok) return result.response ? orgFailure(result.response, result.body, "BCMS could not find where to add this department.") : UNAVAILABLE_WRITE;
+  return { ok: true, department: departmentFrom(result.body?.department) };
+}
+
+/** `PATCH /org/departments/{id}` (needs `structure.manage`). */
+export async function updateDepartment(config: BcmsApiConfig, token: string, id: string, patch: Partial<DepartmentInput>, fetchImpl: typeof fetch = fetch): Promise<DepartmentResult> {
+  const result = await call(config, token, departmentPath(id), fetchImpl, patch, "PATCH");
+  if (!result.ok) return result.response ? orgFailure(result.response, result.body, NO_DEPARTMENT) : UNAVAILABLE_WRITE;
+  return { ok: true, department: departmentFrom(result.body?.department) };
+}
+
+/** `DELETE /org/departments/{id}` (needs `structure.manage`). */
+export async function deleteDepartment(config: BcmsApiConfig, token: string, id: string, fetchImpl: typeof fetch = fetch): Promise<DoneResult> {
+  const result = await call(config, token, departmentPath(id), fetchImpl, undefined, "DELETE");
+  if (!result.ok) return result.response ? orgFailure(result.response, result.body, NO_DEPARTMENT) : UNAVAILABLE_WRITE;
+  return { ok: true };
+}
+
+/** `GET /org/departments/export`: the departments as a CSV file (needs `structure.view`). */
+export async function exportDepartments(config: BcmsApiConfig, token: string, fetchImpl: typeof fetch = fetch): Promise<{ ok: true; csv: ArrayBuffer } | OrgFailure> {
+  if (!config.baseUrl) return UNAVAILABLE_ORG;
+  try {
+    const response = await fetchImpl(`${config.baseUrl}/api/v1/org/departments/export`, {
+      headers: { authorization: `Bearer ${token}`, accept: "text/csv, application/json" },
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+      cache: "no-store",
+    });
+    if (!response.ok) return orgFailure(response, await readJson(response), "BCMS has no departments to export.");
+    if (!response.headers.get("content-type")?.startsWith("text/csv")) return UNAVAILABLE_ORG;
+    // Bytes, so the byte-order mark Excel needs is kept.
+    return { ok: true, csv: await response.arrayBuffer() };
+  } catch {
+    return UNAVAILABLE_ORG;
+  }
+}
+
+/* ── job roles ─────────────────────────────────────────────────────────── */
+
+export type JobRoleInput = { title: string; departmentId: string; overview: string };
+export type JobRolePatch = Partial<JobRoleInput> & { isActive?: boolean };
+export type JobRolesResult = { ok: true; roles: BcmsRole[] } | OrgFailure;
+/** The role is null when BCMS saved it but did not return it. */
+export type JobRoleResult = { ok: true; role: BcmsRole | null } | OrgFailure;
+
+const jobRolePath = (id: string) => `/job-roles/${encodeURIComponent(id)}`;
+const NO_JOB_ROLE = "That role no longer exists in BCMS.";
+
+/** `GET /job-roles`: every job role, deactivated ones included, by title. */
+export async function listJobRoles(config: BcmsApiConfig, token: string, fetchImpl: typeof fetch = fetch): Promise<JobRolesResult> {
+  const result = await call(config, token, "/job-roles?includeInactive=true&sort=title&order=asc", fetchImpl);
+  if (!result.ok) return result.response ? orgFailure(result.response, result.body, "BCMS has no job roles here.") : UNAVAILABLE_ORG;
+  const raw = result.body?.jobRoles;
+  if (!Array.isArray(raw)) return UNAVAILABLE_ORG;
+  return { ok: true, roles: raw.map(roleFrom).filter((r): r is BcmsRole => r !== null) };
+}
+
+/** `POST /job-roles`. Not retried. */
+export async function createJobRole(config: BcmsApiConfig, token: string, input: JobRoleInput, fetchImpl: typeof fetch = fetch): Promise<JobRoleResult> {
+  const result = await call(config, token, "/job-roles", fetchImpl, input);
+  if (!result.ok) return result.response ? orgFailure(result.response, result.body, NO_DEPARTMENT) : UNAVAILABLE_WRITE;
+  return { ok: true, role: roleIn(result.body) };
+}
+
+/** `PATCH /job-roles/{id}`; `isActive: false` deactivates the role. */
+export async function updateJobRole(config: BcmsApiConfig, token: string, id: string, patch: JobRolePatch, fetchImpl: typeof fetch = fetch): Promise<JobRoleResult> {
+  const result = await call(config, token, jobRolePath(id), fetchImpl, patch, "PATCH");
+  if (!result.ok) return result.response ? orgFailure(result.response, result.body, NO_JOB_ROLE) : UNAVAILABLE_WRITE;
+  return { ok: true, role: roleIn(result.body) };
+}
+
+/** `DELETE /job-roles/{id}`. */
+export async function deleteJobRole(config: BcmsApiConfig, token: string, id: string, fetchImpl: typeof fetch = fetch): Promise<DoneResult> {
+  const result = await call(config, token, jobRolePath(id), fetchImpl, undefined, "DELETE");
+  if (!result.ok) return result.response ? orgFailure(result.response, result.body, NO_JOB_ROLE) : UNAVAILABLE_WRITE;
+  return { ok: true };
+}
+
+/* ── new organisations: features, address check, provisioning a draft ──── */
+
+export type BcmsFeature = { code: string; name: string; description: string | null };
+
+export function featureFrom(value: unknown): BcmsFeature | null {
+  if (typeof value === "string" && value.trim()) return { code: value.trim(), name: labelFromKey(value.trim()), description: null };
+  if (!isObject(value)) return null;
+  const code = firstText(value, ["code", "key", "id", "slug"]);
+  if (!code) return null;
+  return { code, name: firstText(value, ["name", "label", "title"]) ?? labelFromKey(code), description: text(value.description) };
+}
+
+/** `GET /organisations/features`: the features an organisation can have. */
+export async function listFeatures(config: BcmsApiConfig, token: string, fetchImpl: typeof fetch = fetch): Promise<{ ok: true; features: BcmsFeature[] } | OrgFailure> {
+  const result = await call(config, token, "/organisations/features", fetchImpl);
+  if (!result.ok) return result.response ? orgFailure(result.response, result.body, "BCMS lists no features.") : UNAVAILABLE_ORG;
+  const raw = [result.body?.features, result.body?.items, result.body?.data].find(Array.isArray) as unknown[] | undefined;
+  if (!raw) return UNAVAILABLE_ORG;
+  return { ok: true, features: raw.map(featureFrom).filter((f): f is BcmsFeature => f !== null) };
+}
+
+/** `GET /organisations/slug-availability?slug=`: whether a workspace address is free. */
+export async function slugAvailable(config: BcmsApiConfig, token: string, slug: string, fetchImpl: typeof fetch = fetch): Promise<{ ok: true; available: boolean } | OrgFailure> {
+  const result = await call(config, token, `/organisations/slug-availability?slug=${encodeURIComponent(slug)}`, fetchImpl);
+  if (!result.ok) return result.response ? orgFailure(result.response, result.body, "BCMS cannot check addresses.") : UNAVAILABLE_ORG;
+  const data = isObject(result.body?.data) ? result.body.data : result.body;
+  const available = data?.available ?? data?.isAvailable;
+  return typeof available === "boolean" ? { ok: true, available } : UNAVAILABLE_ORG;
+}
+
+/** `POST /organisations/{id}/provision`: turns a draft into a live organisation with its first HR Admin. Not retried. */
+export async function provisionDraft(
+  config: BcmsApiConfig,
+  token: string,
+  id: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ ok: true; organisation: CreatedOrganisation } | OrgFailure> {
+  const result = await call(config, token, `/organisations/${encodeURIComponent(id)}/provision`, fetchImpl, undefined, "POST");
+  if (!result.ok) {
+    return result.response
+      ? orgFailure(result.response, result.body, "That draft no longer exists in BCMS.")
+      : { ...UNAVAILABLE_WRITE, message: "BCMS is unavailable right now. Check the Tenant Directory before trying again: the organisation may have been created." };
+  }
+  const blank: CreateOrganisationInput = { name: "", slug: "", subscriptionTier: "", features: [], admin: { name: "", email: "" } };
+  return { ok: true, organisation: { ...createdOrganisationFrom(result.body ?? {}, blank), id } };
 }
