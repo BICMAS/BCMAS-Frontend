@@ -19,10 +19,14 @@ import { BcmsDrafts } from "@/features/platform/components/bcms-drafts";
 import { BcmsSubscriptionTiers, useBcmsSubscriptionTiers } from "@/features/platform/components/bcms-subscription-tiers";
 import { PlatformGate } from "@/features/platform/components/platform-gate";
 import {
+  checkSlugAvailable,
   createBcmsOrganisation,
+  type CreateOrganisationReply,
   draftBaseline,
   draftBody,
   draftChanges,
+  fetchBcmsFeatures,
+  provisionBcmsDraft,
   saveBcmsOrganisationDraft,
   updateBcmsOrganisationDraft,
 } from "@/features/platform/services/bcms-organisations";
@@ -43,7 +47,7 @@ import {
   type ProvisionDraft,
 } from "@/features/platform/services/mock-platform";
 import { usePlatformRevision } from "@/features/platform/use-platform-store";
-import type { BcmsOrganisation, CreatedOrganisation, OrganisationDraft, OrganisationDraftInput } from "@/lib/bcms-api";
+import type { BcmsFeature, BcmsOrganisation, CreatedOrganisation, CreateOrganisationInput, OrganisationDraft, OrganisationDraftInput } from "@/lib/bcms-api";
 import { useSessionStore } from "@/stores/session-store";
 
 const schema = z.object({
@@ -107,7 +111,19 @@ export function ProvisionTenantView() {
   const liveTiers = bcms.tiers.state === "loaded" && bcms.tiers.tiers.length > 0 ? bcms.tiers.tiers : null;
   const planOptions = liveTiers ? [...new Set(liveTiers.map((tier) => tier.name))] : tenantPlans;
   const tierNamed = (name: string) => liveTiers?.find((tier) => tier.name === name);
-  const defaultsFor = (name: string) => planDefaults(name, tierNamed(name)?.features);
+  // Features BCMS offers that this app does not know by name, e.g. "saml", listed after the ones it does.
+  const [bcmsFeatures, setBcmsFeatures] = useState<BcmsFeature[]>([]);
+  const extraFeatures = bcmsFeatures.filter((f) => entitlementsFromCodes([f.code]).length === 0);
+  const featureOptions = [
+    ...entitlementOptions.map((name) => ({ name: name as string, code: ENTITLEMENT_CODE[name], description: ENTITLEMENT_DESCRIPTION[name] })),
+    ...extraFeatures.map((f) => ({ name: f.name, code: f.code, description: f.description ?? "" })),
+  ];
+  const extrasIn = (codes: string[]) => extraFeatures.filter((f) => codes.includes(f.code) || codes.includes(f.name)).map((f) => f.name);
+  const defaultsFor = (name: string): string[] | null => {
+    const tierFeatures = tierNamed(name)?.features ?? [];
+    const known = planDefaults(name, tierFeatures);
+    return known ? [...known, ...extrasIn(tierFeatures)] : null;
+  };
   const defaults = defaultsFor(plan);
   const matchesPlan = defaults != null && chosen.length === defaults.length && defaults.every((e) => chosen.includes(e));
   // With the BCMS tiers in hand, this page creates organisations in BCMS; otherwise sample tenants.
@@ -130,6 +146,29 @@ export function ProvisionTenantView() {
     const firstDefaults = planDefaults(first.name, first.features);
     if (firstDefaults) form.setValue("entitlements", firstDefaults, { shouldDirty: true });
   }, [liveTiers, form]);
+
+  useEffect(() => {
+    if (!liveMode) return;
+    let current = true;
+    void fetchBcmsFeatures().then((features) => {
+      if (current) setBcmsFeatures(features);
+    });
+    return () => {
+      current = false;
+    };
+  }, [liveMode]);
+
+  /** On leaving the address field: says at once when another organisation already has it. */
+  async function checkSlug() {
+    if (!liveMode) return;
+    const slug = form.getValues("slug").trim();
+    if (!slug || slug === bcmsDraft?.slug || !schema.shape.slug.safeParse(slug).success) return;
+    const available = await checkSlugAvailable(slug);
+    // The answer is stale if the address has been changed since.
+    if (available === false && form.getValues("slug").trim() === slug) {
+      form.setError("slug", { type: "taken", message: "Another organisation already uses this address." });
+    }
+  }
 
   /** Saves the filled-in fields as a draft in BCMS: a new draft, or over the one this form is continuing. */
   async function saveDraftInBcms() {
@@ -167,13 +206,13 @@ export function ProvisionTenantView() {
     const blank = blankForm();
     const tier = liveTiers?.find((t) => (t.code ?? t.name) === draft.subscriptionTier);
     const plan = tier?.name ?? blank.plan;
-    const features = entitlementsFromCodes(draft.features);
+    const features = [...entitlementsFromCodes(draft.features), ...extrasIn(draft.features)];
     form.reset({
       ...blank,
       legalName: draft.name,
       slug: draft.slug ?? "",
       plan,
-      entitlements: features.length > 0 ? features : (planDefaults(plan, tier?.features) ?? blank.entitlements),
+      entitlements: features.length > 0 ? features : (defaultsFor(plan) ?? blank.entitlements),
       adminName: draft.admin.name ?? "",
       adminEmail: draft.admin.email ?? "",
     });
@@ -213,16 +252,38 @@ export function ProvisionTenantView() {
     return { ...emptyDraft, plan: first.name, entitlements: planDefaults(first.name, first.features) ?? emptyDraft.entitlements };
   }
 
+  /** Saves the form over the draft, then provisions it, so no second organisation is created with its address. */
+  async function provisionSavedDraft(id: string, input: CreateOrganisationInput): Promise<CreateOrganisationReply> {
+    const { features, ...fields } = input;
+    const saved = await updateBcmsOrganisationDraft(id, { ...draftChanges(baseline ?? {}, fields), features });
+    if (!saved.ok) return saved;
+    const result = await provisionBcmsDraft(id);
+    if (!result.ok) return result;
+    // BCMS may answer with little more than the id; the rest is what was just saved.
+    const o = result.organisation;
+    return {
+      ok: true,
+      organisation: {
+        ...o,
+        name: o.name || input.name,
+        slug: o.slug || input.slug,
+        subscriptionTier: o.subscriptionTier || input.subscriptionTier,
+        admin: { name: o.admin.name || input.admin.name, email: o.admin.email || input.admin.email },
+      },
+    };
+  }
+
   async function createInBcms(values: ProvisionInput) {
     const tier = tierNamed(values.plan);
-    const result = await createBcmsOrganisation({
+    const input = {
       name: values.legalName.trim(),
       slug: values.slug.trim(),
       // BCMS identifies tiers by code (e.g. STANDARD); the name only when a tier has no code.
       subscriptionTier: tier?.code ?? values.plan,
-      features: entitlementOptions.filter((e) => values.entitlements.includes(e)).map((e) => ENTITLEMENT_CODE[e]),
+      features: featureOptions.filter((f) => values.entitlements.includes(f.name)).map((f) => f.code),
       admin: { name: values.adminName.trim(), email: values.adminEmail.trim() },
-    });
+    };
+    const result = bcmsDraft?.id ? await provisionSavedDraft(bcmsDraft.id, input) : await createBcmsOrganisation(input);
     if (!result.ok) {
       for (const [field, message] of Object.entries(result.fields)) {
         form.setError(field as keyof ProvisionInput, { message });
@@ -233,7 +294,6 @@ export function ProvisionTenantView() {
     setCreatedId(null);
     setSetup(null);
     setBcmsCreated(result.organisation);
-    // The draft it came from stays in BCMS until BCMS removes it.
     setBcmsDraft(null);
     setBaseline(null);
     setDraftsVersion((v) => v + 1);
@@ -266,7 +326,7 @@ export function ProvisionTenantView() {
     const next = on ? [...chosen, option] : chosen.filter((item) => item !== option);
     form.setValue(
       "entitlements",
-      entitlementOptions.filter((e) => next.includes(e)),
+      featureOptions.map((f) => f.name).filter((name) => next.includes(name)),
       { shouldDirty: true, shouldValidate: form.formState.isSubmitted },
     );
   }
@@ -377,7 +437,7 @@ export function ProvisionTenantView() {
               <Input id="legalName" placeholder="e.g. Acme Corp" {...form.register("legalName")} />
             </Field>
             <Field label="Tenant URL Slug" htmlFor="slug" error={form.formState.errors.slug?.message} hint=".bicmas.com">
-              <Input id="slug" placeholder="acme" {...form.register("slug")} />
+              <Input id="slug" placeholder="acme" {...form.register("slug", { onBlur: () => void checkSlug() })} />
             </Field>
             <Field label="Subscription Tier" htmlFor="plan" hint={tierHint} error={form.formState.errors.plan?.message}>
               <select
@@ -411,8 +471,8 @@ export function ProvisionTenantView() {
             </p>
             <fieldset className="space-y-3">
               <legend className="sr-only">Features</legend>
-              {entitlementOptions.map((option) => (
-                <label key={option} className="flex items-start gap-3 text-navy">
+              {featureOptions.map(({ name: option, code, description }) => (
+                <label key={code} className="flex items-start gap-3 text-navy">
                   <input
                     type="checkbox"
                     className="mt-0.5 size-4"
@@ -421,7 +481,7 @@ export function ProvisionTenantView() {
                   />
                   <span>
                     <span className="block text-sm font-medium">{option}</span>
-                    <span className="block text-xs text-slate-500">{ENTITLEMENT_DESCRIPTION[option]}</span>
+                    <span className="block text-xs text-slate-500">{description}</span>
                   </span>
                 </label>
               ))}

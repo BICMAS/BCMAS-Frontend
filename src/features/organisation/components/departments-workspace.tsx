@@ -14,6 +14,7 @@ import {
   PenIcon,
   PlusIcon,
   ShieldHalfIcon,
+  Trash2Icon,
   UsersIcon,
   type LucideIcon,
 } from "lucide-react";
@@ -40,7 +41,9 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { AddDepartmentDialog } from "@/features/organisation/components/add-department-dialog";
+import { ConfirmDialog, type Confirmation } from "@/features/organisation/components/confirm-dialog";
 import { RoleStatusBadge } from "@/features/organisation/components/role-status-badge";
+import { deleteBcmsDepartment, downloadBcmsDepartments, updateBcmsJobRole } from "@/features/organisation/services/bcms-structure";
 import {
   deactivateRole,
   exportDepartments,
@@ -60,14 +63,20 @@ const roleIconMap: Record<DepartmentRole["icon"], LucideIcon> = {
 type DepartmentsWorkspaceProps = {
   initialDepartments: Department[];
   openCreateOnMount?: boolean;
+  /** The departments are BCMS's: changes are saved there and the page reloads its data. */
+  live?: boolean;
 };
 
 export function DepartmentsWorkspace({
   initialDepartments,
   openCreateOnMount = false,
+  live = false,
 }: DepartmentsWorkspaceProps) {
   const router = useRouter();
-  const [departments, setDepartments] = useState(initialDepartments);
+  const [sampleDepartments, setDepartments] = useState(initialDepartments);
+  const departments = live ? initialDepartments : sampleDepartments;
+  const [editing, setEditing] = useState<Department | null>(null);
+  const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [selectedId, setSelectedId] = useState(initialDepartments[0]?.id ?? "");
   const [query, setQuery] = useState("");
   const [exporting, setExporting] = useState(false);
@@ -91,12 +100,53 @@ export function DepartmentsWorkspace({
   const onExport = async () => {
     setExporting(true);
     try {
+      if (live) {
+        const download = await downloadBcmsDepartments();
+        if (download.ok) toast.success(`Exported ${download.fileName}`);
+        else toast.error(download.message);
+        return;
+      }
       const result = await exportDepartments();
       toast.success(`Exported ${result.fileName}`);
     } finally {
       setExporting(false);
     }
   };
+
+  const askToDeactivate = (role: DepartmentRole) => {
+    if (!live) {
+      setDeactivateTarget(role);
+      return;
+    }
+    setConfirmation({
+      title: "Deactivate role?",
+      description: `“${role.title}” will no longer be offered. You can reactivate it in the Roles Directory.`,
+      action: "Deactivate",
+      run: async () => {
+        const result = await updateBcmsJobRole(role.id, { isActive: false });
+        if (result.ok) {
+          toast.success(`Deactivated “${role.title}”`);
+          router.refresh();
+        } else toast.error(result.message);
+        return result.ok;
+      },
+    });
+  };
+
+  const askToDelete = (department: Department) =>
+    setConfirmation({
+      title: "Delete department?",
+      description: `“${department.name}” will be permanently deleted from BCMS.`,
+      action: "Delete",
+      run: async () => {
+        const result = await deleteBcmsDepartment(department.id);
+        if (result.ok) {
+          toast.success(`Deleted “${department.name}”`);
+          router.refresh();
+        } else toast.error(result.message);
+        return result.ok;
+      },
+    });
 
   const onConfirmDeactivate = async () => {
     if (!deactivateTarget) return;
@@ -254,16 +304,30 @@ export function DepartmentsWorkspace({
                     statuses.
                   </p>
                 </div>
-                <Link
-                  href="/roles"
-                  className={cn(
-                    buttonVariants({ variant: "accent" }),
-                    "shadow-sm",
-                  )}
-                >
-                  <PlusIcon className="size-4" aria-hidden />
-                  Create New Role
-                </Link>
+                <div className="flex flex-wrap gap-2">
+                  {live ? (
+                    <>
+                      <Button type="button" variant="secondary" onClick={() => setEditing(selected)}>
+                        <PenIcon className="size-4" aria-hidden />
+                        Edit
+                      </Button>
+                      <Button type="button" variant="secondary" onClick={() => askToDelete(selected)}>
+                        <Trash2Icon className="size-4" aria-hidden />
+                        Delete
+                      </Button>
+                    </>
+                  ) : null}
+                  <Link
+                    href="/roles"
+                    className={cn(
+                      buttonVariants({ variant: "accent" }),
+                      "shadow-sm",
+                    )}
+                  >
+                    <PlusIcon className="size-4" aria-hidden />
+                    Create New Role
+                  </Link>
+                </div>
               </div>
 
               {selected.roles.length === 0 ? (
@@ -332,7 +396,7 @@ export function DepartmentsWorkspace({
                               title="Deactivate Role"
                               aria-label={`Deactivate ${role.title}`}
                               className="hover:bg-red-50 hover:text-red-500"
-                              onClick={() => setDeactivateTarget(role)}
+                              onClick={() => askToDeactivate(role)}
                             >
                               <BanIcon className="size-4" />
                             </Button>
@@ -351,11 +415,32 @@ export function DepartmentsWorkspace({
       <AddDepartmentDialog
         open={createOpen}
         onOpenChange={setCreateOpen}
+        live={live}
+        onSaved={(id) => {
+          if (id) setSelectedId(id);
+          router.refresh();
+        }}
         onCreated={(department) => {
           setDepartments((prev) => [department, ...prev]);
           setSelectedId(department.id);
         }}
       />
+
+      {editing ? (
+        <AddDepartmentDialog
+          key={editing.id}
+          open
+          onOpenChange={(open) => {
+            if (!open) setEditing(null);
+          }}
+          live
+          department={editing}
+          onSaved={() => router.refresh()}
+          onCreated={() => {}}
+        />
+      ) : null}
+
+      <ConfirmDialog confirmation={confirmation} onClose={() => setConfirmation(null)} />
 
       <Dialog
         open={Boolean(deactivateTarget)}

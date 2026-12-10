@@ -22,35 +22,62 @@ import {
   createDepartmentSchema,
   type CreateDepartmentInput,
 } from "@/features/organisation/schemas/department-schema";
+import { createBcmsDepartment, updateBcmsDepartment } from "@/features/organisation/services/bcms-structure";
 import { createDepartment } from "@/features/organisation/services/mock-organisation";
 import type { Department } from "@/features/organisation/types";
 
 type AddDepartmentDialogProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Sample departments only. */
   onCreated: (department: Department) => void;
+  /** Save to BCMS, and say which department was saved (null when BCMS does not). */
+  live?: boolean;
+  onSaved?: (id: string | null) => void;
+  /** The BCMS department being edited; a new one is added without it. Give the dialog a `key` per department. */
+  department?: Department | null;
 };
 
 export function AddDepartmentDialog({
   open,
   onOpenChange,
   onCreated,
+  live = false,
+  onSaved,
+  department = null,
 }: AddDepartmentDialogProps) {
   const form = useForm<CreateDepartmentInput>({
     resolver: zodResolver(createDepartmentSchema),
-    defaultValues: { name: "", tagCore: false },
+    defaultValues: { name: department?.name ?? "", shortName: department?.shortName ?? "", tagCore: department?.tag === "core" },
   });
 
   const submitting = form.formState.isSubmitting;
 
   const onSubmit = form.handleSubmit(async (values) => {
-    const department = await createDepartment({
+    if (live) {
+      const shortName = values.shortName || null;
+      const result = department
+        ? await updateBcmsDepartment(department.id, { name: values.name, shortName, isCore: values.tagCore })
+        : await createBcmsDepartment({ name: values.name, ...(shortName ? { shortName } : {}), isCore: values.tagCore });
+      if (!result.ok) {
+        if (result.fields.name) form.setError("name", { message: result.fields.name });
+        if (result.fields.shortName) form.setError("shortName", { message: result.fields.shortName });
+        toast.error(result.message);
+        return;
+      }
+      toast.success(`Department “${values.name}” ${department ? "saved" : "created"}`);
+      if (!department) form.reset({ name: "", shortName: "", tagCore: false });
+      onSaved?.(department?.id ?? result.body.department?.id ?? null);
+      onOpenChange(false);
+      return;
+    }
+    const created = await createDepartment({
       name: values.name,
       tag: values.tagCore ? "core" : null,
     });
-    toast.success(`Department “${department.name}” created`);
-    onCreated(department);
-    form.reset({ name: "", tagCore: false });
+    toast.success(`Department “${created.name}” created`);
+    onCreated(created);
+    form.reset({ name: "", shortName: "", tagCore: false });
     onOpenChange(false);
   });
 
@@ -58,10 +85,11 @@ export function AddDepartmentDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Add Department</DialogTitle>
+          <DialogTitle>{department ? "Edit Department" : "Add Department"}</DialogTitle>
           <DialogDescription>
-            Create a new department in the organisational hierarchy. Roles can
-            be assigned after creation.
+            {department
+              ? "Change the department's details."
+              : "Create a new department in the organisational hierarchy. Roles can be assigned after creation."}
           </DialogDescription>
         </DialogHeader>
 
@@ -84,6 +112,18 @@ export function AddDepartmentDialog({
               </Field>
             )}
           />
+
+          {live ? (
+            <Controller
+              control={form.control}
+              name="shortName"
+              render={({ field, fieldState }) => (
+                <Field label="Short Name (optional)" htmlFor={field.name} error={fieldState.error?.message}>
+                  <Input {...field} id={field.name} placeholder="e.g. CS" aria-invalid={fieldState.invalid || undefined} />
+                </Field>
+              )}
+            />
+          ) : null}
 
           <Controller
             control={form.control}
@@ -120,10 +160,10 @@ export function AddDepartmentDialog({
               {submitting ? (
                 <>
                   <Loader2Icon className="size-4 animate-spin" />
-                  Creating…
+                  {department ? "Saving…" : "Creating…"}
                 </>
               ) : (
-                "Create Department"
+                department ? "Save Changes" : "Create Department"
               )}
             </Button>
           </DialogFooter>

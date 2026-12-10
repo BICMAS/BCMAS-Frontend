@@ -2,13 +2,15 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
   BanIcon,
   LayoutGridIcon,
   ListIcon,
   PenLineIcon,
   PlusIcon,
+  RotateCcwIcon,
+  Trash2Icon,
   UploadIcon,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -26,7 +28,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { ConfirmDialog, type Confirmation } from "@/features/organisation/components/confirm-dialog";
 import { OrgMetricCard } from "@/features/organisation/components/org-metric-card";
+import { deleteBcmsJobRole, updateBcmsJobRole } from "@/features/organisation/services/bcms-structure";
 import type { OrgMetric } from "@/features/organisation/types";
 import { CreateRoleDialog } from "@/features/roles/components/create-role-dialog";
 import { RoleBulkUploadDialog } from "@/features/roles/components/role-bulk-upload-dialog";
@@ -38,6 +42,12 @@ import { deactivateRole } from "@/features/roles/services/mock-roles";
 import type { RoleRecord } from "@/features/roles/types";
 import { useListQuery } from "@/hooks/use-list-query";
 import { cn } from "@/lib/utils";
+
+const SAMPLE_DEPARTMENTS = [
+  { id: "it", name: "IT" },
+  { id: "hr", name: "HR" },
+  { id: "finance", name: "Finance" },
+];
 
 /** Status filter value applied when each summary card is clicked. */
 const METRIC_STATUS_FILTER: Record<string, string> = {
@@ -51,14 +61,25 @@ type RolesDirectoryViewProps = {
   initialRoles: RoleRecord[];
   /** Pre-selected status filter, e.g. from `/roles?status=approved`. */
   initialStatus?: string;
+  /** BCMS's departments. With them the roles are BCMS's too: changes are saved there and the page reloads its data. */
+  liveDepartments?: ReadonlyArray<{ id: string; name: string }>;
 };
 
 export function RolesDirectoryView({
   initialRoles,
   initialStatus,
+  liveDepartments,
 }: RolesDirectoryViewProps) {
   const router = useRouter();
-  const [roles, setRoles] = useState(initialRoles);
+  const live = liveDepartments !== undefined;
+  const [sampleRoles, setRoles] = useState(initialRoles);
+  const [showInactive, setShowInactive] = useState(false);
+  const [editing, setEditing] = useState<RoleRecord | null>(null);
+  const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
+  const roles = useMemo(
+    () => (live ? initialRoles.filter((r) => showInactive || r.isActive !== false) : sampleRoles),
+    [live, initialRoles, sampleRoles, showInactive],
+  );
   const [view, setView] = useState<"table" | "grid">("table");
   const [createOpen, setCreateOpen] = useState(false);
   const [bulkOpen, setBulkOpen] = useState(false);
@@ -127,6 +148,34 @@ export function RolesDirectoryView({
     },
   });
 
+  const save = useCallback(
+    async (request: ReturnType<typeof updateBcmsJobRole> | ReturnType<typeof deleteBcmsJobRole>, done: string) => {
+      const result = await request;
+      if (result.ok) {
+        toast.success(done);
+        router.refresh();
+      } else toast.error(result.message);
+      return result.ok;
+    },
+    [router],
+  );
+
+  const askToDeactivate = useCallback(
+    (role: RoleRecord) => {
+      if (!live) {
+        setDeactivateTarget(role);
+        return;
+      }
+      setConfirmation({
+        title: "Deactivate role?",
+        description: `“${role.title}” will be hidden from the directory. Show inactive roles to reactivate it.`,
+        action: "Deactivate",
+        run: () => save(updateBcmsJobRole(role.id, { isActive: false }), `Deactivated “${role.title}”`),
+      });
+    },
+    [live, save],
+  );
+
   const columns = useMemo<DataTableColumn<RoleRecord>[]>(
     () => [
       {
@@ -140,6 +189,7 @@ export function RolesDirectoryView({
             onClick={(e) => e.stopPropagation()}
           >
             {row.title}
+            {row.isActive === false ? <span className="ml-2 text-xs font-normal text-slate-400">(inactive)</span> : null}
           </Link>
         ),
       },
@@ -154,7 +204,7 @@ export function RolesDirectoryView({
         header: "Employee Count",
         sortable: true,
         cell: (row) =>
-          isOrgAdmin ? (
+          isOrgAdmin && !live ? (
             <button
               type="button"
               className="font-bold text-navy underline decoration-dotted underline-offset-4 hover:text-green-deep"
@@ -175,7 +225,8 @@ export function RolesDirectoryView({
         header: "Skills Profile Status",
         cell: (row) => <RoleStatusBadge status={row.status} withMeaning />,
       },
-      ...(isOrgAdmin
+      // Sample data only: BCMS does not give skill coverage yet.
+      ...(isOrgAdmin && !live
         ? [
             {
               id: "coverage",
@@ -210,11 +261,13 @@ export function RolesDirectoryView({
         sortable: true,
         cell: (row) => (
           <span className="text-xs text-slate-400">
-            {new Date(row.updatedAt).toLocaleDateString("en-GB", {
-              day: "2-digit",
-              month: "short",
-              year: "numeric",
-            })}
+            {row.updatedAt
+              ? new Date(row.updatedAt).toLocaleDateString("en-GB", {
+                  day: "2-digit",
+                  month: "short",
+                  year: "numeric",
+                })
+              : "—"}
           </span>
         ),
       },
@@ -230,25 +283,56 @@ export function RolesDirectoryView({
               variant="ghost"
               size="icon-sm"
               aria-label={`Edit ${row.title}`}
-              onClick={() => router.push(`/roles/${row.id}/profile/setup`)}
+              onClick={() => (live ? setEditing(row) : router.push(`/roles/${row.id}/profile/setup`))}
             >
               <PenLineIcon className="size-4" />
             </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              className="hover:bg-red-50 hover:text-red-500"
-              aria-label={`Deactivate ${row.title}`}
-              onClick={() => setDeactivateTarget(row)}
-            >
-              <BanIcon className="size-4" />
-            </Button>
+            {row.isActive === false ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label={`Reactivate ${row.title}`}
+                onClick={() => void save(updateBcmsJobRole(row.id, { isActive: true }), `Reactivated “${row.title}”`)}
+              >
+                <RotateCcwIcon className="size-4" />
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                className="hover:bg-red-50 hover:text-red-500"
+                aria-label={`Deactivate ${row.title}`}
+                onClick={() => askToDeactivate(row)}
+              >
+                <BanIcon className="size-4" />
+              </Button>
+            )}
+            {live ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                className="hover:bg-red-50 hover:text-red-500"
+                aria-label={`Delete ${row.title}`}
+                onClick={() =>
+                  setConfirmation({
+                    title: "Delete role?",
+                    description: `“${row.title}” will be permanently deleted from BCMS. To keep it, deactivate it instead.`,
+                    action: "Delete",
+                    run: () => save(deleteBcmsJobRole(row.id), `Deleted “${row.title}”`),
+                  })
+                }
+              >
+                <Trash2Icon className="size-4" />
+              </Button>
+            ) : null}
           </div>
         ),
       },
     ],
-    [router, isOrgAdmin],
+    [router, isOrgAdmin, live, save, askToDeactivate],
   );
 
   return (
@@ -258,10 +342,13 @@ export function RolesDirectoryView({
         description="Define and manage organisational roles, their responsibilities and the skills and competencies required for effective performance."
         actions={
           <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="secondary" onClick={() => setBulkOpen(true)}>
-              <UploadIcon className="size-4" aria-hidden />
-              Bulk Upload
-            </Button>
+            {/* BCMS has no bulk upload of roles yet. */}
+            {live ? null : (
+              <Button type="button" variant="secondary" onClick={() => setBulkOpen(true)}>
+                <UploadIcon className="size-4" aria-hidden />
+                Bulk Upload
+              </Button>
+            )}
             <Button type="button" onClick={() => setCreateOpen(true)}>
               <PlusIcon className="size-4" aria-hidden />
               Create New Role
@@ -307,9 +394,11 @@ export function RolesDirectoryView({
               onChange={(e) => list.setFilter("department", e.target.value)}
             >
               <option value="all">All Departments</option>
-              <option value="it">IT</option>
-              <option value="hr">HR</option>
-              <option value="finance">Finance</option>
+              {(liveDepartments ?? SAMPLE_DEPARTMENTS).map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name}
+                </option>
+              ))}
             </select>
             <select
               className="h-10 min-w-40 rounded-lg border border-border-slate bg-slate-50 px-4 text-sm outline-none focus-visible:ring-2 focus-visible:ring-navy"
@@ -324,6 +413,12 @@ export function RolesDirectoryView({
               <option value="changes_requested">Changes Requested</option>
               <option value="published">Published</option>
             </select>
+            {live ? (
+              <label className="flex items-center gap-2 text-sm text-slate-600">
+                <input type="checkbox" className="size-4" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} />
+                Show inactive
+              </label>
+            ) : null}
             <ProfileStatusLegend />
           </>
         }
@@ -410,11 +505,31 @@ export function RolesDirectoryView({
       <CreateRoleDialog
         open={createOpen}
         onOpenChange={setCreateOpen}
+        liveDepartments={liveDepartments}
+        onSaved={(id) => {
+          if (id) router.push(`/roles/${id}`);
+          else router.refresh();
+        }}
         onCreated={(role) => {
           setRoles((prev) => [role, ...prev]);
           router.push(`/roles/${role.id}/profile/setup`);
         }}
       />
+
+      {editing ? (
+        <CreateRoleDialog
+          key={editing.id}
+          open
+          onOpenChange={(open) => {
+            if (!open) setEditing(null);
+          }}
+          liveDepartments={liveDepartments}
+          role={editing}
+          onSaved={() => router.refresh()}
+        />
+      ) : null}
+
+      <ConfirmDialog confirmation={confirmation} onClose={() => setConfirmation(null)} />
 
       <Dialog
         open={Boolean(deactivateTarget)}

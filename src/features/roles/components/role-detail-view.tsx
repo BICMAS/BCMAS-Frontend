@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useState } from "react";
 import { HistoryIcon, PenLineIcon, SparklesIcon } from "lucide-react";
 import { toast } from "sonner";
 
@@ -17,6 +18,7 @@ import {
 } from "@/components/ui/breadcrumb";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { CreateRoleDialog } from "@/features/roles/components/create-role-dialog";
 import { EssentialSkillsCard } from "@/features/roles/components/essential-skills-card";
 import { RoleDetailsCard } from "@/features/roles/components/role-details-card";
 import { RoleStatusBadge } from "@/features/roles/components/role-status-badge";
@@ -26,11 +28,15 @@ import { cn } from "@/lib/utils";
 
 type RoleDetailViewProps = {
   role: RoleRecord;
+  /** BCMS's departments, when the role is BCMS's. BCMS has no profile builder or history yet, so those are left out. */
+  liveDepartments?: ReadonlyArray<{ id: string; name: string }>;
 };
 
-export function RoleDetailView({ role }: RoleDetailViewProps) {
+export function RoleDetailView({ role, liveDepartments }: RoleDetailViewProps) {
   const router = useRouter();
   const user = useHydratedUser();
+  const live = liveDepartments !== undefined;
+  const [editing, setEditing] = useState(false);
   const isOrgAdmin = user?.portal === "organisation_admin";
 
   return (
@@ -54,21 +60,30 @@ export function RoleDetailView({ role }: RoleDetailViewProps) {
         actions={
           <>
             <RoleStatusBadge status={role.status} />
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={() => router.push(`/roles/${role.id}/profile/history`)}
-            >
-              <HistoryIcon className="size-4" aria-hidden />
-              History
-            </Button>
-            <Button
-              type="button"
-              onClick={() => router.push(`/roles/${role.id}/profile/setup`)}
-            >
-              <PenLineIcon className="size-4" aria-hidden />
-              Edit Profile
-            </Button>
+            {live ? (
+              <Button type="button" onClick={() => setEditing(true)}>
+                <PenLineIcon className="size-4" aria-hidden />
+                Edit Role
+              </Button>
+            ) : (
+              <>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => router.push(`/roles/${role.id}/profile/history`)}
+                >
+                  <HistoryIcon className="size-4" aria-hidden />
+                  History
+                </Button>
+                <Button
+                  type="button"
+                  onClick={() => router.push(`/roles/${role.id}/profile/setup`)}
+                >
+                  <PenLineIcon className="size-4" aria-hidden />
+                  Edit Profile
+                </Button>
+              </>
+            )}
           </>
         }
       />
@@ -85,6 +100,7 @@ export function RoleDetailView({ role }: RoleDetailViewProps) {
           <div className="rounded-xl border border-border-slate bg-white p-8 shadow-sm">
             <h3 className="mb-4 text-lg font-bold text-navy">Role Overview</h3>
             <p className="leading-relaxed text-slate-600">{role.overview}</p>
+            {live ? null : (
             <div className="mt-6 flex flex-wrap gap-3">
               {/* Only a submitted profile has something to review. */}
               {role.status === "awaiting_review" ? (
@@ -114,6 +130,7 @@ export function RoleDetailView({ role }: RoleDetailViewProps) {
                 AI Assist
               </Button>
             </div>
+            )}
           </div>
         </TabsContent>
 
@@ -135,7 +152,7 @@ export function RoleDetailView({ role }: RoleDetailViewProps) {
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                   {role.technicalSkills.length === 0 ? (
                     <p className="text-sm text-slate-500">
-                      No technical skills yet. Generate a profile in Setup.
+                      {live ? "No technical skills yet." : "No technical skills yet. Generate a profile in Setup."}
                     </p>
                   ) : (
                     role.technicalSkills.map((skill) => (
@@ -237,6 +254,16 @@ export function RoleDetailView({ role }: RoleDetailViewProps) {
           </div>
         </TabsContent>
       </Tabs>
+      {live ? (
+        <CreateRoleDialog
+          key={`${role.title}|${role.departmentId}|${role.overview}`}
+          open={editing}
+          onOpenChange={setEditing}
+          liveDepartments={liveDepartments}
+          role={role}
+          onSaved={() => router.refresh()}
+        />
+      ) : null}
     </div>
   );
 }
