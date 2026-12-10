@@ -1178,3 +1178,170 @@ export async function getRole(config: BcmsApiConfig, token: string, id: string, 
   const role = roleIn(body);
   return role ? { ok: true, role } : unavailable;
 }
+
+/* ── organisation overview and access roles (HR Admin) ─────────────────── */
+
+/** A GET or POST to BCMS with the session's token: the reply's JSON body, or why there is none. */
+async function call(
+  config: BcmsApiConfig,
+  token: string,
+  path: string,
+  fetchImpl: typeof fetch,
+  body?: unknown,
+): Promise<{ ok: true; body: Json | null; status: number } | { ok: false; response: Response | null; body: Json | null }> {
+  if (!config.baseUrl) return { ok: false, response: null, body: null };
+  let response: Response;
+  try {
+    response = await fetchImpl(`${config.baseUrl}/api/v1${path}`, {
+      method: body === undefined ? "GET" : "POST",
+      headers: {
+        authorization: `Bearer ${token}`,
+        accept: "application/json",
+        ...(body === undefined ? {} : { "content-type": "application/json" }),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+      cache: "no-store",
+    });
+  } catch {
+    return { ok: false, response: null, body: null };
+  }
+  const json = await readJson(response);
+  return response.ok ? { ok: true, body: json, status: response.status } : { ok: false, response, body: json };
+}
+
+const UNAVAILABLE_ORG = { ok: false, status: 502, code: "UNAVAILABLE", message: "BCMS is unavailable right now." } as const;
+
+const count = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.floor(value) : 0);
+const percentOf = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? Math.min(100, Math.max(0, Math.round(value))) : 0);
+
+export type BcmsOrgOverview = {
+  totals: { departments: number; roles: number; approvedProfiles: number; awaitingApproval: number; draftProfiles: number; workforce: number };
+  /** Role profiles by department: approved, pending (awaiting review) and draft. */
+  profileDistribution: { departmentId: string; name: string; label: string; approved: number; pending: number; draft: number }[];
+  structureHealth: { approvedProfilesPercent: number; employeeRoleMappingPercent: number; mappedEmployees: number };
+};
+
+export type OrgOverviewResult = { ok: true; overview: BcmsOrgOverview } | OrgFailure;
+
+export function orgOverviewFrom(value: unknown): BcmsOrgOverview | null {
+  if (!isObject(value)) return null;
+  const data = isObject(value.data) ? value.data : value;
+  const totals = isObject(data.totals) ? data.totals : null;
+  if (!totals) return null;
+  const health = isObject(data.structureHealth) ? data.structureHealth : {};
+  const bars = Array.isArray(data.profileDistribution) ? data.profileDistribution : [];
+  return {
+    totals: {
+      departments: count(totals.departments),
+      roles: count(totals.roles),
+      approvedProfiles: count(totals.approvedProfiles),
+      awaitingApproval: count(totals.awaitingApproval),
+      draftProfiles: count(totals.draftProfiles),
+      workforce: count(totals.workforce),
+    },
+    profileDistribution: bars.filter(isObject).flatMap((bar) => {
+      const name = text(bar.name) ?? text(bar.label);
+      if (!name) return [];
+      return [
+        {
+          departmentId: text(bar.departmentId) ?? name,
+          name,
+          label: text(bar.label) ?? name,
+          approved: count(bar.approved),
+          pending: count(bar.pending),
+          draft: count(bar.draft),
+        },
+      ];
+    }),
+    structureHealth: {
+      approvedProfilesPercent: percentOf(health.approvedProfilesPercent),
+      employeeRoleMappingPercent: percentOf(health.employeeRoleMappingPercent),
+      mappedEmployees: count(health.mappedEmployees),
+    },
+  };
+}
+
+/** `GET /org/overview`: the HR Admin's organisation at a glance (needs `structure.view`). */
+export async function getOrgOverview(config: BcmsApiConfig, token: string, fetchImpl: typeof fetch = fetch): Promise<OrgOverviewResult> {
+  const result = await call(config, token, "/org/overview", fetchImpl);
+  if (!result.ok) return result.response ? orgFailure(result.response, result.body, "BCMS has no overview for this organisation.") : UNAVAILABLE_ORG;
+  const overview = orgOverviewFrom(result.body);
+  return overview ? { ok: true, overview } : UNAVAILABLE_ORG;
+}
+
+/** An access role: what its holders may do in the organisation. Not a job role (`/job-roles`). */
+export type BcmsAccessRole = {
+  id: string;
+  name: string;
+  description: string | null;
+  /** Permission keys, e.g. "users.view". */
+  permissions: string[];
+  /** The built-in Organisation Admin role, which has every permission and cannot be changed. */
+  isSystem: boolean;
+  userCount: number | null;
+};
+
+export type BcmsPermission = { key: string; description: string };
+
+export function accessRoleFrom(value: unknown): BcmsAccessRole | null {
+  if (!isObject(value)) return null;
+  const id = text(value.id) ?? text(value._id);
+  const name = text(value.name);
+  if (!id || !name) return null;
+  const users = value.userCount;
+  return {
+    id,
+    name,
+    description: text(value.description),
+    permissions: Array.isArray(value.permissions) ? value.permissions.map(text).filter((p): p is string => Boolean(p)) : [],
+    isSystem: value.isSystem === true,
+    userCount: typeof users === "number" && Number.isFinite(users) ? users : null,
+  };
+}
+
+export type AccessRolesResult = { ok: true; roles: BcmsAccessRole[] } | OrgFailure;
+export type AccessRoleResult = { ok: true; role: BcmsAccessRole } | OrgFailure;
+export type PermissionsResult = { ok: true; permissions: BcmsPermission[] } | OrgFailure;
+
+/** `GET /roles`: the organisation's access roles, the Organisation Admin first (needs `roles.view`). */
+export async function listAccessRoles(config: BcmsApiConfig, token: string, fetchImpl: typeof fetch = fetch): Promise<AccessRolesResult> {
+  const result = await call(config, token, "/roles", fetchImpl);
+  if (!result.ok) return result.response ? orgFailure(result.response, result.body, "BCMS has no access roles here.") : UNAVAILABLE_ORG;
+  const raw = result.body && Array.isArray(result.body.roles) ? result.body.roles : null;
+  if (!raw) return UNAVAILABLE_ORG;
+  return { ok: true, roles: raw.map(accessRoleFrom).filter((r): r is BcmsAccessRole => r !== null) };
+}
+
+/** `GET /roles/permissions`: every permission an access role can grant, for the role form's checklist. */
+export async function listPermissions(config: BcmsApiConfig, token: string, fetchImpl: typeof fetch = fetch): Promise<PermissionsResult> {
+  const result = await call(config, token, "/roles/permissions", fetchImpl);
+  if (!result.ok) return result.response ? orgFailure(result.response, result.body, "BCMS has no permission list.") : UNAVAILABLE_ORG;
+  const raw = result.body && Array.isArray(result.body.permissions) ? result.body.permissions : null;
+  if (!raw) return UNAVAILABLE_ORG;
+  return {
+    ok: true,
+    permissions: raw.filter(isObject).flatMap((p) => {
+      const key = text(p.key);
+      return key ? [{ key, description: text(p.description) ?? key }] : [];
+    }),
+  };
+}
+
+export type CreateAccessRoleInput = { name: string; description?: string | null; permissions: string[] };
+
+/**
+ * `POST /roles` `{ name, description?, permissions[] }` → 201 `{ role }` (needs `roles.manage`). BCMS
+ * refuses a name already in use (409) and permissions the caller does not hold (403). Not retried.
+ */
+export async function createAccessRole(
+  config: BcmsApiConfig,
+  token: string,
+  input: CreateAccessRoleInput,
+  fetchImpl: typeof fetch = fetch,
+): Promise<AccessRoleResult> {
+  const result = await call(config, token, "/roles", fetchImpl, input);
+  if (!result.ok) return result.response ? orgFailure(result.response, result.body, "BCMS could not find where to add this role.") : UNAVAILABLE_ORG;
+  const role = accessRoleFrom(result.body && isObject(result.body.role) ? result.body.role : null);
+  return role ? { ok: true, role } : UNAVAILABLE_ORG;
+}

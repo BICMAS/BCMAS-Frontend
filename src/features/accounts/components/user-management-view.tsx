@@ -10,6 +10,8 @@ import { PageHeader } from "@/components/shared/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { AccessRolesPanel } from "@/features/accounts/components/access-roles-panel";
+import { liveAuthEnabled } from "@/features/authentication/services/live-auth";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { mockEmployees } from "@/features/employees/data/mock-employees";
@@ -205,6 +207,9 @@ function Users({ actor }: { actor: Actor }) {
         <p className="font-bold text-navy">Account setup: {SETUP_METHOD_LABEL[method]}</p>
         <p className="mt-1 text-slate-500">{SETUP_METHOD_HINT[method]}</p>
       </section>
+
+      {/* Signed in through BCMS: the organisation's real access roles (GET/POST /roles). */}
+      {liveAuthEnabled() ? <AccessRolesPanel /> : null}
 
       <div className="flex flex-col gap-3 rounded-xl border border-border-slate bg-white p-4 sm:flex-row">
         <Input value={list.search} onChange={(e) => list.setSearch(e.target.value)} placeholder="Search by name or email…" aria-label="Search users" className="sm:max-w-xs" />

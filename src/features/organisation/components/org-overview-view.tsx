@@ -1,5 +1,6 @@
 import { PlusIcon, UploadIcon } from "lucide-react";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 
 import { PageHeader } from "@/components/shared/page-header";
 import {
@@ -14,13 +15,25 @@ import { OrgMetricCard } from "@/features/organisation/components/org-metric-car
 import { OrgQuickActions } from "@/features/organisation/components/org-quick-actions";
 import { ProfileDistributionChart } from "@/features/organisation/components/profile-distribution-chart";
 import { StructureHealthCard } from "@/features/organisation/components/structure-health-card";
+import { loadLiveOrgOverview } from "@/features/organisation/services/live-overview";
 import { getOrgOverview } from "@/features/organisation/services/mock-organisation";
 import { cn } from "@/lib/utils";
 
 export async function OrgOverviewView() {
-  const data = await getOrgOverview();
-
- 
+  // Signed in live: the organisation from BCMS. Otherwise the sample organisation.
+  const live = await loadLiveOrgOverview();
+  if (live && !live.ok) {
+    if (live.status === 401) redirect(`/login?next=${encodeURIComponent("/org")}`);
+    return (
+      <div className="space-y-6">
+        <PageHeader title="Organisation Overview" />
+        <p role="alert" className="rounded-xl border border-border-slate bg-white p-6 text-sm text-slate-600">
+          {live.status === 403 ? "Your access role does not include the organisation overview (structure.view)." : live.message}
+        </p>
+      </div>
+    );
+  }
+  const data = live ? live.data : await getOrgOverview();
 
   const title = data.organisationName
     ? `${data.organisationName}`

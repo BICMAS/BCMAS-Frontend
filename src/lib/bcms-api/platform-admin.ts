@@ -43,3 +43,15 @@ export const requirePlatformAdmin = () => requirePortal("platform_super_admin", 
 
 /** For routes only the HR Admin (organisation admin) may use. */
 export const requireHrAdmin = () => requirePortal("organisation_admin", "Only the HR Admin can do this.");
+
+/**
+ * For routes any signed-in person may call, where BCMS itself checks their permissions (e.g. roles.manage):
+ * only the session's token is needed.
+ */
+export async function requireSignedIn(): Promise<PortalCheck> {
+  const config = bcmsApiConfig();
+  if (!config.baseUrl) return { ok: false, response: apiError(404, "NOT_CONFIGURED", "This app is not connected to BCMS.") };
+  const token = (await cookies()).get(config.sessionCookie)?.value;
+  if (!token) return { ok: false, response: apiError(401, "SIGNED_OUT", "Sign in with BCMS to continue.") };
+  return { ok: true, config, token };
+}
