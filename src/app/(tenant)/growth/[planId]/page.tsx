@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 
 import { GrowthPathwayView } from "@/features/ld";
+import { PageSuspense } from "@/components/shared/page-suspense";
 
 export const metadata: Metadata = {
   title: "Individual Growth Pathway",
@@ -10,7 +11,16 @@ type PageProps = {
   params: Promise<{ planId: string }>;
 };
 
-export default async function Page({ params }: PageProps) {
+// Reads URL data, so the page streams in behind its own Suspense boundary.
+export default function Page(props: PageProps) {
+  return (
+    <PageSuspense>
+      <PageContent {...props} />
+    </PageSuspense>
+  );
+}
+
+async function PageContent({ params }: PageProps) {
   const { planId } = await params;
   return <GrowthPathwayView planId={planId} />;
 }

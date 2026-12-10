@@ -3,6 +3,7 @@ import { notFound, redirect } from "next/navigation";
 
 import { getRole, RoleDetailView } from "@/features/roles";
 import { loadLiveRole } from "@/features/roles/services/live-role";
+import { PageSuspense } from "@/components/shared/page-suspense";
 
 export const metadata: Metadata = {
   title: "Role Detail",
@@ -14,7 +15,16 @@ type PageProps = {
 
 const ROLE_ID = /^[A-Za-z0-9_-]{1,128}$/;
 
-export default async function RoleDetailPage({ params }: PageProps) {
+// Reads URL data, so the page streams in behind its own Suspense boundary.
+export default function RoleDetailPage(props: PageProps) {
+  return (
+    <PageSuspense>
+      <RoleDetailPageContent {...props} />
+    </PageSuspense>
+  );
+}
+
+async function RoleDetailPageContent({ params }: PageProps) {
   const { roleId } = await params;
   if (!ROLE_ID.test(roleId)) notFound();
   // Signed in live: the role comes from BCMS. Otherwise from the sample roles.

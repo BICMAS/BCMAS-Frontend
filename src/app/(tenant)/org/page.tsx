@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-
+import { PageSuspense } from "@/components/shared/page-suspense";
 import { OrgOverviewView } from "@/features/organisation";
 
 export const metadata: Metadata = {
@@ -7,5 +7,10 @@ export const metadata: Metadata = {
 };
 
 export default function OrganisationOverviewPage() {
-  return <OrgOverviewView />;
+  // Signed in live, the overview reads the session cookie and fetches from BCMS, so it streams in.
+  return (
+    <PageSuspense>
+      <OrgOverviewView />
+    </PageSuspense>
+  );
 }

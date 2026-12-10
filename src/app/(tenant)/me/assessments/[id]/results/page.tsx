@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 
 import { AssessmentResultsView } from "@/features/me";
+import { PageSuspense } from "@/components/shared/page-suspense";
 
 export const metadata: Metadata = {
   title: "Assessment Results",
@@ -10,7 +11,16 @@ type PageProps = {
   params: Promise<{ id: string }>;
 };
 
-export default async function AssessmentResultsPage({ params }: PageProps) {
+// Reads URL data, so the page streams in behind its own Suspense boundary.
+export default function AssessmentResultsPage(props: PageProps) {
+  return (
+    <PageSuspense>
+      <AssessmentResultsPageContent {...props} />
+    </PageSuspense>
+  );
+}
+
+async function AssessmentResultsPageContent({ params }: PageProps) {
   const { id } = await params;
   return <AssessmentResultsView assessmentId={id} />;
 }
