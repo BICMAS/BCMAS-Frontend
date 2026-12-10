@@ -28,6 +28,7 @@ import {
 import { liveAuthEnabled, liveSignIn } from "@/features/authentication/services/live-auth";
 import { getNavigationConfig } from "@/config/navigation";
 import { safeNextPath } from "@/lib/bcms-api/public-paths";
+import { hardNavigate } from "@/lib/hard-navigate";
 import { useSessionStore } from "@/stores/session-store";
 
 export function LoginForm() {
@@ -59,9 +60,10 @@ export function LoginForm() {
       }
       setLiveUser(result.user);
       toast.success(`Signed in as ${result.user.name}`);
-      // Back to the page that sent them here, when it is one of ours.
+      // Back to the page that sent them here, when it is one of ours. A full load, not router.push:
+      // the router may still hold that page as the signed-out redirect back to /login.
       const next = safeNextPath(new URLSearchParams(window.location.search).get("next"));
-      router.push(next ?? getNavigationConfig(result.user.portal).defaultHref);
+      hardNavigate(next ?? getNavigationConfig(result.user.portal).defaultHref);
       return;
     }
     const result = await mockSignIn(values);
