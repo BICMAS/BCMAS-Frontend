@@ -284,6 +284,12 @@ class IntrospectionTokenVerifier:
             or (_text(employee.get("id")) or _text(employee.get("_id")) if employee else None)
             or user_id
         )
+        # Backend permissions (e.g. "structure.manage") become scopes, so a capability can check the same
+        # permission the backend does whatever the customer called the role.
+        raw_permissions = user.get("permissions")
+        permissions = (
+            [p for p in raw_permissions if isinstance(p, str)] if isinstance(raw_permissions, list) else []
+        )
         until = now + self._cache_s
         if exp is not None:
             until = min(until, exp)
@@ -293,6 +299,7 @@ class IntrospectionTokenVerifier:
                 "tenant_id": tenant_id,
                 "roles": roles,
                 "employee_id": employee_id,
+                "scope": " ".join(permissions),
                 # Principal needs an expiry: the token's own, else the end of the cache window.
                 "exp": exp if exp is not None else int(now) + self._cache_s,
             },

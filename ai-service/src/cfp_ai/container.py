@@ -195,6 +195,7 @@ def fake_responders() -> dict[str, Any]:
     from cfp_ai.agents.coaching import manager_brief
     from cfp_ai.agents.dev_plan import explain_gaps
     from cfp_ai.agents.dev_plan import fakes as dev_plan_fakes
+    from cfp_ai.agents.framework import fakes as framework_fakes
     from cfp_ai.agents.system import diagnostics
     from cfp_ai.agents.talent import fakes as talent_fakes
     from cfp_ai.orchestrator import router
@@ -205,6 +206,7 @@ def fake_responders() -> dict[str, Any]:
         diagnostics.ROUTE: diagnostics.fake_responder,
         explain_gaps.ROUTE: explain_gaps.fake_responder,
         manager_brief.ROUTE: manager_brief.fake_responder,
+        **framework_fakes.RESPONDERS,
         **talent_fakes.RESPONDERS,
         router.ROUTE: router.fake_responder,
     }
@@ -229,6 +231,8 @@ def register_agents(capabilities: CapabilityRegistry, *, local: bool) -> None:
     from cfp_ai.agents.dev_plan.recommend_learning import RecommendLearningCapability
     from cfp_ai.agents.dev_plan.review_plan import SPEC as REVIEW_PLAN
     from cfp_ai.agents.dev_plan.review_plan import ReviewPlanCapability
+    from cfp_ai.agents.framework.role_profile import SPEC as ROLE_PROFILE
+    from cfp_ai.agents.framework.role_profile import GenerateRoleProfileCapability
     from cfp_ai.agents.talent.cv_analysis import SPEC as CV_ANALYSIS
     from cfp_ai.agents.talent.cv_analysis import AnalyzeCvCapability
     from cfp_ai.agents.talent.design import SPEC as DESIGN
@@ -254,6 +258,7 @@ def register_agents(capabilities: CapabilityRegistry, *, local: bool) -> None:
     capabilities.implement(REPORT, DraftReportCapability)
     capabilities.implement(CV_ANALYSIS, AnalyzeCvCapability)
     capabilities.implement(INTERVIEW, ScoreInterviewCapability)
+    capabilities.implement(ROLE_PROFILE, GenerateRoleProfileCapability)
     if local:
         from cfp_ai.agents.system.diagnostics import SPEC, DiagnosticsCapability
 
