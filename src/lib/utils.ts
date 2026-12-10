@@ -9,9 +9,11 @@ export function cn(...inputs: ClassValue[]) {
 }
 
 /**
- * No-op async delay helper for mocked UX flows during migration.
+ * Async delay for mocked UX flows, so demo screens feel like they talk to a server.
+ * Skipped under test: the delay only slows the suite down.
  */
 export function sleep(ms: number) {
+  if (process.env.NODE_ENV === "test") return Promise.resolve();
   return new Promise<void>((resolve) => {
     setTimeout(resolve, ms);
   });

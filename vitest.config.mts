@@ -20,5 +20,8 @@ export default defineConfig({
     setupFiles: [path.join(root, "vitest.setup.ts")],
     include: ["src/**/*.test.{ts,tsx}"],
     restoreMocks: true,
+    // These render whole screens in jsdom; the first test in a file also loads its modules. With the
+    // full suite sharing the CPU, the default 5 s limit was failing tests that pass on their own.
+    testTimeout: 20_000,
   },
 });
