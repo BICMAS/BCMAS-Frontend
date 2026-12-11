@@ -6,4 +6,6 @@ import type { MockUser } from "@/types/user";
  */
 export type SessionUser = MockUser & {
   organisationName: string;
+  /** Codes of the features switched on for their organisation, e.g. "ld_library". Null when BCMS does not say. */
+  features?: string[] | null;
 };

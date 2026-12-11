@@ -160,6 +160,7 @@ export function sessionUserFrom(user: Json): SessionUser | null {
     avatarUrl: text(user.avatarUrl) ?? text(user.photoUrl) ?? initialsAvatar(name),
     organisationId,
     organisationName,
+    features: org && Array.isArray(org.features) ? org.features.map(text).filter((f): f is string => f !== null) : null,
     unreadNotifications: 0,
   };
 }

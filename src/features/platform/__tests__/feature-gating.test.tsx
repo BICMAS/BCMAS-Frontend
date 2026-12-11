@@ -18,12 +18,17 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(),
 }));
 
-const session = vi.hoisted(() => ({ userId: "user-sarah", organisationId: "org-gec" }));
+const session = vi.hoisted(() => ({
+  userId: "user-sarah",
+  organisationId: "org-gec",
+  liveUser: null as { features?: string[] | null } | null,
+}));
 vi.mock("@/stores/session-store", async () => {
   const { getMockUser: user, getMockOrganisation: org, allOrganisations } = await import("@/config/mock-users");
   const state = () => ({
     user: user(session.userId),
     userId: session.userId,
+    liveUser: session.liveUser,
     organisationId: session.organisationId,
     organisation: org(session.organisationId),
     organisations: allOrganisations(),
@@ -48,6 +53,7 @@ beforeEach(() => {
   resetAccounts();
   session.userId = "user-sarah";
   session.organisationId = "org-gec";
+  session.liveUser = null;
   nav.pathname = "/org";
 });
 
@@ -58,6 +64,9 @@ describe("Menu gating by tenant features", () => {
     expect(featureForPath("/insights/gaps")).toBe("Reports");
     expect(featureForPath("/ai/coaching")).toBe("AI Coaching");
     expect(featureForPath("/learning")).toBe("L&D Library");
+    expect(featureForPath("/ai/plans")).toBe("L&D Library");
+    expect(featureForPath("/ai/assessments/a1/take")).toBe("Talent Assessment");
+    expect(featureForPath("/ai")).toBeNull();
     expect(featureForPath("/roles")).toBeNull();
     expect(featureForPath("/ld-something")).toBeNull();
   });
@@ -172,5 +181,43 @@ describe("Page access by URL", () => {
     nav.pathname = "/talent/vacancies";
     render(<AppShell>vacancies</AppShell>);
     expect(screen.getByText("vacancies")).toBeTruthy();
+  });
+});
+
+describe("Someone signed in through BCMS", () => {
+  function open(pathname: string, features?: string[] | null) {
+    session.organisationId = "live-org"; // not one of the sample tenants
+    session.liveUser = { features };
+    nav.pathname = pathname;
+    return render(<AppShell>page content</AppShell>);
+  }
+
+  it("sees only the features ticked for their organisation", () => {
+    open("/learning", ["ld_library", "reports"]);
+    expect(screen.getByText("page content")).toBeTruthy();
+    expect(screen.getAllByRole("link", { name: /Executive Insights/ }).length).toBeGreaterThan(0);
+    expect(screen.queryAllByRole("link", { name: /Capability Assessment/ })).toHaveLength(0);
+  });
+
+  it("cannot open an unticked feature's page by its address", () => {
+    open("/assessments/cycles", ["ld_library", "reports"]);
+    expect(screen.getByRole("heading", { name: "Assessments isn't enabled" })).toBeTruthy();
+    expect(screen.queryByText("page content")).toBeNull();
+  });
+
+  it("keeps core pages when nothing is ticked", () => {
+    const { unmount } = open("/roles", []);
+    expect(screen.getByText("page content")).toBeTruthy();
+    unmount();
+    open("/insights", []);
+    expect(screen.queryByText("page content")).toBeNull();
+  });
+
+  it("sees everything when BCMS does not state the features", () => {
+    for (const features of [null, undefined]) {
+      const { unmount } = open("/insights", features);
+      expect(screen.getByText("page content")).toBeTruthy();
+      unmount();
+    }
   });
 });
