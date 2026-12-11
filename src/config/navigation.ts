@@ -784,12 +784,13 @@ export const navigationByPortal: Record<UserPortal, NavigationConfig> = {
  */
 export const FEATURE_ROUTES: Record<string, string[]> = {
   "AI Coaching": ["/ai/coaching"],
-  "L&D Library": ["/learning", "/training-plan", "/ld"],
+  "L&D Library": ["/learning", "/training-plan", "/ld", "/ai/plans"],
   Assessments: ["/assessments", "/verification"],
   "Talent Assessment": [
     "/talent",
     "/manager/vacancies",
     "/manager/recruitment",
+    "/ai/assessments",
   ],
   Reports: ["/insights"],
 };

@@ -55,6 +55,13 @@ describe("Reading the person", () => {
     expect(sessionUserFrom({ name: "No email" })).toBeNull();
   });
 
+  it("reads the organisation's features, telling none apart from not stated", () => {
+    const featuresOf = (organisation: object) => sessionUserFrom({ id: "u1", email: "ada@acme.example", organisation })?.features;
+    expect(featuresOf({ id: "o1", features: ["ld_library", "reports"] })).toEqual(["ld_library", "reports"]);
+    expect(featuresOf({ id: "o1", features: [] })).toEqual([]);
+    expect(featuresOf({ id: "o1" })).toBeNull();
+  });
+
   it("treats the is_super_admin flag as the platform super admin, even with no role", () => {
     for (const flag of [{ isSuperAdmin: true }, { is_super_admin: true }]) {
       const user = sessionUserFrom({ id: "u9", email: "root@bcms.example", roleId: null, organisationId: null, ...flag });
