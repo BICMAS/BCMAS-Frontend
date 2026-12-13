@@ -54,8 +54,34 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DEFAULT_VOICE = { deepgram: "aura-2-pandora-en", google: "en-GB-Neural2-A", azure: "en-NG-EzinneNeural" } as const;
 
 export const MAX_SPEECH_CHARS = 2000;
-/** Short sessions: we have not confirmed whether silence is billed. */
+/** Short sessions: we have not confirmed whether silence is billed. The coach's limit, and the fallback. */
 export const MAX_SESSION_SECONDS = 600;
+/** The longest interview session, whatever the planned length. */
+export const MAX_INTERVIEW_SECONDS = 45 * 60;
+/** Room for an interview that runs over its planned time. */
+const INTERVIEW_EXTRA_MINUTES = 10;
+
+export type SessionRequest = { purpose: "coach" } | { purpose: "interview"; minutes?: number };
+
+/**
+ * How long a session may last. An interview gets its planned minutes plus 10, up to 45 minutes,
+ * so the video does not stop before the questions do.
+ */
+export function sessionSeconds(request: SessionRequest): number {
+  if (request.purpose !== "interview") return MAX_SESSION_SECONDS;
+  const planned = request.minutes ?? 15;
+  return Math.min(MAX_INTERVIEW_SECONDS, (planned + INTERVIEW_EXTRA_MINUTES) * 60);
+}
+
+/** Reads { purpose, minutes } from a request body; anything else means the coach. */
+export function sessionRequest(body: unknown): SessionRequest {
+  const value = (body ?? {}) as { purpose?: unknown; minutes?: unknown };
+  if (value.purpose !== "interview") return { purpose: "coach" };
+  const minutes = value.minutes;
+  return typeof minutes === "number" && Number.isInteger(minutes) && minutes > 0 && minutes <= 180
+    ? { purpose: "interview", minutes }
+    : { purpose: "interview" };
+}
 export const MAX_IDLE_SECONDS = 120;
 const LIMIT_PER_HOUR = { session: 20, speech: 120 } as const;
 
@@ -133,19 +159,34 @@ export function speechMarkup(text: string, voice: string) {
   return `<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="${language}"><voice name="${voice}">${safe}</voice></speak>`;
 }
 
-/** A short-lived token for one avatar session, from whichever provider is set. */
-export function createAvatarSession(config: AvatarConfig, fetchImpl: typeof fetch = fetch): Promise<string | null> {
-  return config.provider === "simli" ? createSimliSession(config, fetchImpl) : createHeygenSession(config, fetchImpl);
+/**
+ * A short-lived token for one avatar session, from whichever provider is set. A provider may cap the
+ * length by plan (HeyGen does, without publishing the caps), so a refused longer session is asked for
+ * once more at the standard length: a shorter video is better than none.
+ */
+export async function createAvatarSession(
+  config: AvatarConfig,
+  seconds: number = MAX_SESSION_SECONDS,
+  fetchImpl: typeof fetch = fetch,
+): Promise<string | null> {
+  const create = (length: number) =>
+    config.provider === "simli" ? createSimliSession(config, fetchImpl, length) : createHeygenSession(config, fetchImpl, length);
+  const token = await create(seconds);
+  return token === null && seconds > MAX_SESSION_SECONDS ? create(MAX_SESSION_SECONDS) : token;
 }
 
-export async function createSimliSession(config: Extract<AvatarConfig, { provider: "simli" }>, fetchImpl: typeof fetch = fetch): Promise<string | null> {
+export async function createSimliSession(
+  config: Extract<AvatarConfig, { provider: "simli" }>,
+  fetchImpl: typeof fetch = fetch,
+  seconds: number = MAX_SESSION_SECONDS,
+): Promise<string | null> {
   const response = await fetchImpl("https://api.simli.ai/compose/token", {
     method: "POST",
     headers: { "x-simli-api-key": config.simliKey, "content-type": "application/json" },
     body: JSON.stringify({
       faceId: config.faceId,
       handleSilence: true,
-      maxSessionLength: MAX_SESSION_SECONDS,
+      maxSessionLength: seconds,
       maxIdleTime: MAX_IDLE_SECONDS,
     }),
     signal: AbortSignal.timeout(15_000),
@@ -159,11 +200,15 @@ export async function createSimliSession(config: Extract<AvatarConfig, { provide
  * A HeyGen LiveAvatar session token, in LITE mode: HeyGen only animates the avatar, with audio we send.
  * The browser starts the session with it (it can start only this one session); the API key stays here.
  */
-export async function createHeygenSession(config: Extract<AvatarConfig, { provider: "heygen" }>, fetchImpl: typeof fetch = fetch): Promise<string | null> {
+export async function createHeygenSession(
+  config: Extract<AvatarConfig, { provider: "heygen" }>,
+  fetchImpl: typeof fetch = fetch,
+  seconds: number = MAX_SESSION_SECONDS,
+): Promise<string | null> {
   const response = await fetchImpl("https://api.liveavatar.com/v1/sessions/token", {
     method: "POST",
     headers: { "x-api-key": config.apiKey, "content-type": "application/json" },
-    body: JSON.stringify({ mode: "LITE", avatar_id: config.avatarId, is_sandbox: config.sandbox, max_session_duration: MAX_SESSION_SECONDS }),
+    body: JSON.stringify({ mode: "LITE", avatar_id: config.avatarId, is_sandbox: config.sandbox, max_session_duration: seconds }),
     signal: AbortSignal.timeout(15_000),
   });
   if (!response.ok) return null;

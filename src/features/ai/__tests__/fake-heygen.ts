@@ -39,9 +39,13 @@ export class LiveAvatarSession {
   }
 }
 
+/** Bodies the page sent to POST /api/avatar/session, since the last stubAvatarRoutes(). */
+export const sessionRequests: unknown[] = [];
+
 /** Stubs fetch for the avatar routes (HeyGen, Google voice). Returns the texts sent to be spoken. */
 export function stubAvatarRoutes() {
   const spoken: string[] = [];
+  sessionRequests.length = 0;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
@@ -49,6 +53,7 @@ export function stubAvatarRoutes() {
         spoken.push((JSON.parse(String(init?.body)) as { text: string }).text);
         return new Response(new Uint8Array(4_800));
       }
+      if (init?.method === "POST") sessionRequests.push(JSON.parse(String(init.body)));
       return init?.method === "POST"
         ? Response.json({ token: "t1", provider: "heygen" })
         : Response.json({ available: true, provider: "heygen", voice: "Google Cloud" });

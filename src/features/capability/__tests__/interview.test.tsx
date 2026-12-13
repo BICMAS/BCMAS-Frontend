@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getMockUser } from "@/config/mock-users";
-import { heygen, resetHeygen, stubAvatarRoutes } from "@/features/ai/__tests__/fake-heygen";
+import { heygen, resetHeygen, sessionRequests, stubAvatarRoutes } from "@/features/ai/__tests__/fake-heygen";
 import type { MockUser } from "@/types/user";
 
 import { AvatarInterviewView } from "../components/ai-assessment";
@@ -271,6 +271,8 @@ describe("Screens", () => {
     expect(panel.textContent).not.toMatch(/repeat things you said/);
     await userEvent.click(within(panel).getByRole("button", { name: "Start video interviewer" }));
     await screen.findByRole("button", { name: "Stop video interviewer" });
+    // Long enough for the planned interview, not the coach's 10 minutes.
+    expect(sessionRequests).toEqual([{ purpose: "interview", minutes: 15 }]);
     const turns = mine().interview!.turns;
     await waitFor(() => expect(spoken).toEqual([turns[0]!.question]));
     expect(heygen.messages.map((m) => m.type)).toEqual(["agent.speak", "agent.speak_end"]);

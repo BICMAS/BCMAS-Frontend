@@ -9,9 +9,9 @@ import { useVideoCoach, type VideoRole } from "./use-video-coach";
  * How an AI avatar (coach or interviewer) speaks: on the video avatar while it runs, otherwise in the
  * browser's own voice when that is switched on. Used where the text is fixed, such as interview questions.
  */
-export function useAvatarVoice(role: VideoRole = "coach") {
+export function useAvatarVoice(role: VideoRole = "coach", minutes?: number) {
   const speech = useCoachSpeech();
-  const video = useVideoCoach(role);
+  const video = useVideoCoach(role, minutes);
   const videoOn = video.status === "on";
   const { interrupt, speak: speakOnVideo } = video;
   const { stop: stopSpeech, speak: speakInBrowser, enabled: browserVoiceOn } = speech;

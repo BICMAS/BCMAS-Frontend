@@ -6,7 +6,7 @@ vi.mock("next/server", () => ({ connection: async () => {} }));
 import { GET as availability, POST as startSession } from "@/app/api/avatar/session/route";
 import { POST as speak } from "@/app/api/avatar/speech/route";
 
-import { avatarConfig, createHeygenSession, createSimliSession, HEYGEN_SANDBOX_AVATAR, isSameOrigin, resetAllowance, samplesOnly, speechMarkup, splitForSpeech, synthesise, wavSamples } from "./index";
+import { avatarConfig, createAvatarSession, createHeygenSession, createSimliSession, HEYGEN_SANDBOX_AVATAR, isSameOrigin, sessionRequest, sessionSeconds, resetAllowance, samplesOnly, speechMarkup, splitForSpeech, synthesise, wavSamples } from "./index";
 
 const ENV = { NODE_ENV: "development", AVATAR_PROVIDER: "simli", SIMLI_API_KEY: "simli-secret", AVATAR_VOICE: "google", GOOGLE_TTS_API_KEY: "google-secret" };
 const DEEPGRAM = { ...ENV, AVATAR_VOICE: undefined, DEEPGRAM_API_KEY: "deepgram-secret" };
@@ -143,6 +143,59 @@ describe("HeyGen LiveAvatar", () => {
     const text = await (await startSession(request("/api/avatar/session"))).text();
     expect(JSON.parse(text)).toEqual({ token: "t2", provider: "heygen" });
     expect(text).not.toContain("secret");
+  });
+});
+
+describe("Session length", () => {
+  it("gives the coach 10 minutes, and an interview its planned time plus 10, up to 45", () => {
+    expect(sessionSeconds({ purpose: "coach" })).toBe(600);
+    expect(sessionSeconds({ purpose: "interview", minutes: 15 })).toBe(1500);
+    expect(sessionSeconds({ purpose: "interview", minutes: 20 })).toBe(1800);
+    expect(sessionSeconds({ purpose: "interview" })).toBe(1500);
+    expect(sessionSeconds({ purpose: "interview", minutes: 1 })).toBe(660);
+    expect(sessionSeconds({ purpose: "interview", minutes: 90 })).toBe(2700);
+  });
+
+  it("reads only a known purpose and a whole number of minutes from the request", () => {
+    expect(sessionRequest(null)).toEqual({ purpose: "coach" });
+    expect(sessionRequest({ purpose: "party", minutes: 30 })).toEqual({ purpose: "coach" });
+    expect(sessionRequest({ purpose: "interview", minutes: 20 })).toEqual({ purpose: "interview", minutes: 20 });
+    expect(sessionRequest({ purpose: "interview", minutes: "20" })).toEqual({ purpose: "interview" });
+    expect(sessionRequest({ purpose: "interview", minutes: 2.5 })).toEqual({ purpose: "interview" });
+    expect(sessionRequest({ purpose: "interview", minutes: 999 })).toEqual({ purpose: "interview" });
+  });
+
+  it("asks HeyGen for an interview-length session through the route", async () => {
+    for (const [k, v] of Object.entries(HEYGEN)) vi.stubEnv(k, v ?? "");
+    const heygen = vi.fn(async () => Response.json({ code: 100, data: { session_id: "s", session_token: "t" } }));
+    vi.stubGlobal("fetch", heygen);
+    expect((await startSession(request("/api/avatar/session", { purpose: "interview", minutes: 20 }))).status).toBe(200);
+    expect((await startSession(request("/api/avatar/session"))).status).toBe(200);
+    const lengths = heygen.mock.calls.map((call) => JSON.parse(String((call as unknown as [string, RequestInit])[1].body)).max_session_duration);
+    expect(lengths).toEqual([1800, 600]);
+  });
+
+  it("asks once more at 10 minutes when a longer session is refused, and never retries the coach", async () => {
+    const config = avatarConfig(HEYGEN)!;
+    const lengths: number[] = [];
+    const capped = vi.fn(async (_url: string, init: RequestInit) => {
+      const length = JSON.parse(String(init.body)).max_session_duration as number;
+      lengths.push(length);
+      return length > 600 ? Response.json({ code: 400, data: null, message: "over plan limit" }, { status: 400 }) : Response.json({ data: { session_token: "short" } });
+    });
+    expect(await createAvatarSession(config, 1800, capped as unknown as typeof fetch)).toBe("short");
+    expect(lengths).toEqual([1800, 600]);
+    const down = vi.fn(async () => new Response("down", { status: 503 }));
+    expect(await createAvatarSession(config, 600, down as unknown as typeof fetch)).toBeNull();
+    expect(down).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks Simli for the same length", async () => {
+    const config = avatarConfig(ENV)!;
+    if (config.provider !== "simli") throw new Error("expected Simli");
+    const simli = vi.fn(async () => Response.json({ session_token: "t" }));
+    await createSimliSession(config, simli as unknown as typeof fetch, 1500);
+    expect(JSON.parse(String((simli.mock.calls[0] as unknown as [string, RequestInit])[1].body))).toMatchObject({ maxSessionLength: 1500 });
   });
 });
 

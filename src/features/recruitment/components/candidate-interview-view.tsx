@@ -328,7 +328,7 @@ function Interview({
 }) {
   const index = Math.min(view.position, view.questions.length - 1);
   const question = view.questions[index]!;
-  const voice = useAvatarVoice("interviewer");
+  const voice = useAvatarVoice("interviewer", view.durationMinutes);
   const { speech, video, videoOn } = voice;
   const stopVideo = video.stop;
   const [drafts, setDrafts] = useState<Record<string, string>>({});

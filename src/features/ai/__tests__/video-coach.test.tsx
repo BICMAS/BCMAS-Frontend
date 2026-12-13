@@ -193,6 +193,8 @@ describe("Video coach with HeyGen", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Start video coach" }));
     expect(await screen.findByRole("button", { name: "Stop video coach" })).toBeTruthy();
     expect(heygen).toMatchObject({ token: "t1", started: 1, attached: 1, config: { voiceChat: { autoStart: false } } });
+    const session = route.mock.calls.find(([, init]) => init?.method === "POST")!;
+    expect(JSON.parse(String(session[1]!.body))).toEqual({ purpose: "coach" });
     expect(simli.started).toBe(0);
   });
 
