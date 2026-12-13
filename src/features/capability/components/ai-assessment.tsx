@@ -157,7 +157,7 @@ function Session({ user, assessment: a, routeId }: { user: MockUser; assessment:
   const [note, setNote] = useState(talk.closingNote);
   const [elapsed, setElapsed] = useState(talk.elapsedSeconds);
   const elapsedRef = useRef(elapsed);
-  const voice = useAvatarVoice();
+  const voice = useAvatarVoice("interviewer");
   const { speech, video, videoOn } = voice;
   const stopVideo = video.stop;
   const spokenFor = useRef<string | null>(null);

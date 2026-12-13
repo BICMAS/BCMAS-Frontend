@@ -237,6 +237,21 @@ describe("Candidate video interviewer", () => {
     unmount();
     expect(heygen.stopped).toBe(1); // leaving the page ends the session
   });
+
+  it("says the video interviewer ended, not the coach", async () => {
+    resetHeygen();
+    stubAvatarRoutes();
+    passAssessment();
+    const token = inviteToInterview(GEC, APP, HRBP);
+    giveConsent(token, "text", "Typing chosen.");
+    startInterview(token);
+    render(<CandidateInterviewView token={token} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Start video interviewer" }));
+    await screen.findByRole("button", { name: "Stop video interviewer" });
+    heygen.handlers["session.disconnected"]!();
+    expect(await screen.findByText("The video interviewer session ended. You can start it again; your answers are kept.")).toBeTruthy();
+    expect(screen.queryByText(/video coach/)).toBeNull();
+  });
 });
 
 describe("HR interview tab", () => {
