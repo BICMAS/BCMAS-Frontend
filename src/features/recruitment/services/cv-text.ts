@@ -88,3 +88,8 @@ export function rememberCvFile(applicationId: string, file: Blob) {
 export function cvFileFor(applicationId: string) {
   return originals.get(applicationId) ?? null;
 }
+
+/** Drops a kept file, e.g. when a person removes their CV from the CV bank. */
+export function forgetCvFile(id: string) {
+  originals.delete(id);
+}

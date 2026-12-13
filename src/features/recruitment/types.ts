@@ -194,7 +194,8 @@ export type Application = {
 export type OutboxEmail = {
   id: string;
   organisationId: string;
-  vacancyId: string;
+  /** Null for CV bank emails that are not about one vacancy. */
+  vacancyId: string | null;
   applicationId: string | null;
   to: string;
   subject: string;
@@ -205,8 +206,60 @@ export type OutboxEmail = {
     | "assessment_submitted"
     | "interview_invitation"
     | "interview_submitted"
-    | "shortlist_outcome";
+    | "shortlist_outcome"
+    | "cv_bank_added"
+    | "cv_bank_invitation";
+  /** The CV bank entry a CV bank email is about. */
+  cvBankEntryId?: string;
   at: string;
+};
+
+/* ── CV bank ───────────────────────────────────────────────────────────── */
+
+/** How a CV entered the bank: the candidate opted in when applying, or HR added it with the person's agreement. */
+export type CvBankSource = "application" | "hr_added";
+
+export type CvBankEvent = { action: "Added" | "Renewed" | "Fit checked" | "Invited to apply"; actor: string; at: string; note?: string };
+
+/** A saved fit check of a banked CV against one vacancy (talent.analyze_cv). A screening signal only. */
+export type CvBankMatch = { vacancyId: string; vacancyTitle: string; analysis: SavedCvAnalysis };
+
+export type CvBankInvitation = { vacancyId: string; vacancyTitle: string; by: string; at: string };
+
+/**
+ * A CV kept so the recruitment team can consider the person for later roles. Only kept with the
+ * person's own consent to that (separate from consent for one application), for a fixed period,
+ * and deleted at once if they withdraw.
+ */
+export type CvBankEntry = {
+  id: string;
+  organisationId: string;
+  fullName: string;
+  email: string;
+  phone: string | null;
+  location: string | null;
+  /** Current or wanted role, in the person's or HR's words, e.g. "Sales Executive, FMCG". */
+  headline: string | null;
+  cv: CvFile;
+  cvText: string | null;
+  source: CvBankSource;
+  /** The application the CV came from, when the person opted in while applying. */
+  applicationId: string | null;
+  /** The vacancy they applied for, for context. */
+  fromVacancy: string | null;
+  consentText: string;
+  consentAt: string;
+  /** "Candidate" when they ticked the box themselves; otherwise the HR user who recorded their agreement. */
+  consentRecordedBy: string;
+  /** How HR got the person's agreement, for HR-added CVs. */
+  consentNote: string | null;
+  addedAt: string;
+  expiresAt: string;
+  /** Credential for the person's own "remove my CV" link. */
+  withdrawToken: string;
+  matches: CvBankMatch[];
+  invitations: CvBankInvitation[];
+  history: CvBankEvent[];
 };
 
 /* ── Role-based assessment delivery (guide §13) ─────────────────────────── */

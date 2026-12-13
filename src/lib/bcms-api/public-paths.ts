@@ -13,6 +13,7 @@ const PUBLIC_PREFIXES = [
   "/apply",
   "/assessment",
   "/interview",
+  "/withdraw-cv",
   "/access-denied",
   "/account-locked",
 ];

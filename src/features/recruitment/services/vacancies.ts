@@ -23,6 +23,7 @@ import type {
   InterviewSession,
   Application,
   AssessmentRef,
+  CvBankEntry,
   OutboxEmail,
   Vacancy,
   VacancyEvent,
@@ -60,6 +61,7 @@ function seed(): {
   outbox: OutboxEmail[];
   attempts: AssessmentAttempt[];
   interviews: InterviewSession[];
+  cvBank: CvBankEntry[];
 } {
   const base = {
     organisationId: GEC,
@@ -168,8 +170,90 @@ function seed(): {
     outbox: [] as OutboxEmail[],
     attempts: [] as AssessmentAttempt[],
     interviews: [] as InterviewSession[],
+    cvBank: seedCvBank(),
   };
 }
+
+/** How long a banked CV is kept after the person agrees. */
+export const CV_BANK_MONTHS = 12;
+
+/** Wording of the CV bank opt-in. {organisation} and {months} are filled in. */
+export const CV_BANK_CONSENT =
+  "Keep my CV in {organisation}'s CV bank for {months} months so its recruitment team can contact me about other suitable roles. I can remove it at any time with the link in the email I will receive.";
+
+/** Sample banked CVs: one candidate who opted in when applying, and people HR added with their agreement. */
+function seedCvBank(): CvBankEntry[] {
+  const consent = CV_BANK_CONSENT.replace("{organisation}", "Global Enterprise Corp").replace("{months}", String(CV_BANK_MONTHS));
+  const entry = (
+    id: string,
+    fullName: string,
+    email: string,
+    location: string,
+    headline: string,
+    cvText: string,
+    offset: number,
+    extra: Partial<CvBankEntry> = {},
+  ): CvBankEntry => {
+    const added = new Date(Date.now() + offset * 86_400_000);
+    const expires = new Date(added);
+    expires.setMonth(expires.getMonth() + CV_BANK_MONTHS);
+    return {
+      id,
+      organisationId: GEC,
+      fullName,
+      email,
+      phone: null,
+      location,
+      headline,
+      cv: { fileName: `${fullName.split(" ")[0]}_CV.pdf`, sizeBytes: 164_000, mimeType: "application/pdf" },
+      cvText,
+      source: "hr_added",
+      applicationId: null,
+      fromVacancy: null,
+      consentText: consent,
+      consentAt: added.toISOString(),
+      consentRecordedBy: HRBP,
+      consentNote: "Agreed by email after a careers fair conversation.",
+      addedAt: added.toISOString(),
+      expiresAt: expires.toISOString(),
+      withdrawToken: `wd-${id}`,
+      matches: [],
+      invitations: [],
+      history: [{ action: "Added", actor: HRBP, at: added.toISOString(), note: "Added by HR with the person's agreement" }],
+      ...extra,
+    };
+  };
+  return [
+    entry("cvb-tunde", "Tunde Bakare", "tunde.bakare@example.com", "Abuja", "Key Account Manager, modern trade", SEED_BANK_CVS.tunde, -40),
+    entry("cvb-ngozi", "Ngozi Uche", "ngozi.uche@example.com", "Ibadan", "Production shift lead", SEED_BANK_CVS.ngozi, -95, {
+      consentNote: "Walk-in; signed the CV bank consent form at reception.",
+    }),
+    entry("cvb-adaeze", "Adaeze Okonkwo", "adaeze.okonkwo@example.com", "Lagos", "Sales Executive", SEED_CVS.adaeze, -6, {
+      source: "application",
+      applicationId: "app-se-1",
+      fromVacancy: "Sales Executive",
+      consentRecordedBy: "Candidate",
+      consentNote: null,
+      history: [{ action: "Added", actor: "Candidate", at: at(-6), note: "Opted in while applying for Sales Executive" }],
+    }),
+  ];
+}
+
+const SEED_BANK_CVS = {
+  tunde: `Tunde Bakare
+Key Account Manager, Crestline Dairies, Abuja (2020 - 2026)
+Led joint business plans with three national supermarket chains worth NGN 1.2bn a year.
+Negotiated annual trading terms, promotions calendars and listing fees.
+Built strong customer relationships with buyers and category managers.
+Sales Representative, Crestline Dairies (2017 - 2020)
+BSc Economics, University of Abuja, 2016`,
+  ngozi: `Ngozi Uche
+Production Shift Lead, Sunrise Packaging, Ibadan (2019 - 2026)
+Led a shift of 28 operators on two lines; kept the line safe and on plan.
+Solved day-to-day problems with maintenance and quality; cut downtime by 12%.
+Trained new operators on safety procedures.
+HND Mechanical Engineering, Federal Polytechnic Ibadan, 2017`,
+};
 
 /** Sample CV text for the seeded candidates (Chinedu's scanned PDF had no readable text). */
 const SEED_CVS = {
@@ -190,7 +274,7 @@ Diploma in Business Administration, 2022`,
 /* ── store ─────────────────────────────────────────────────────────────── */
 
 /** Bump the version when the stored shape changes, so older saved sample data is not misread. */
-const STORAGE_KEY = "bcms-recruitment-v7";
+const STORAGE_KEY = "bcms-recruitment-v8";
 let state: ReturnType<typeof seed> | null = null;
 let loaded = false;
 let revision = 0;
@@ -588,6 +672,8 @@ export type PublicVacancy = {
   summary: string;
   closingDate: string;
   consentText: string;
+  /** The optional "keep my CV for other roles" wording. */
+  cvBankConsentText: string;
   /** Why applications are not open, if they are not. */
   closedReason: string | null;
 };
@@ -616,6 +702,7 @@ export function getPublicVacancy(token: string): PublicVacancy | null {
     summary: v.summary,
     closingDate: v.closingDate,
     consentText: v.consentText.replace("{organisation}", organisationName),
+    cvBankConsentText: CV_BANK_CONSENT.replace("{organisation}", organisationName).replace("{months}", String(CV_BANK_MONTHS)),
     closedReason,
   };
 }
