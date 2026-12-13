@@ -6,7 +6,7 @@ import { ConversationView } from "../components/coaching/conversation-view";
 import { RoleplayView } from "../components/coaching/roleplay-view";
 import { mockClient, renderWithAi } from "../testing";
 
-// Video coach trial: Simli speaks what the AI coach wrote; everything else is unchanged.
+// Video coach trial: Simli or HeyGen speaks what the AI coach wrote; everything else is unchanged.
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 
@@ -40,19 +40,62 @@ vi.mock("simli-client", () => ({
   },
 }));
 
+const heygen = vi.hoisted(() => ({
+  handlers: {} as Record<string, () => void>,
+  messages: [] as Record<string, unknown>[],
+  token: "",
+  config: null as unknown,
+  started: 0,
+  stopped: 0,
+  attached: 0,
+}));
+vi.mock("@heygen/liveavatar-web-sdk", () => ({
+  SessionEvent: { SESSION_STREAM_READY: "session.stream_ready", SESSION_DISCONNECTED: "session.disconnected" },
+  AgentEventsEnum: { AVATAR_SPEAK_STARTED: "avatar.speak_started", AVATAR_SPEAK_ENDED: "avatar.speak_ended" },
+  LiveAvatarSession: class {
+    protected _sessionEventSocket: { readyState: number; send: (message: string) => void } | null = null;
+    private ids = 0;
+    constructor(token: string, config: unknown) {
+      heygen.token = token;
+      heygen.config = config;
+    }
+    on(event: string, handler: () => void) {
+      heygen.handlers[event] = handler;
+    }
+    async start() {
+      heygen.started += 1;
+      this._sessionEventSocket = { readyState: WebSocket.OPEN, send: (m) => heygen.messages.push(JSON.parse(m) as Record<string, unknown>) };
+      heygen.handlers["session.stream_ready"]?.();
+    }
+    async stop() {
+      heygen.stopped += 1;
+    }
+    attach() {
+      heygen.attached += 1;
+    }
+    protected generateEventId() {
+      this.ids += 1;
+      return `e${this.ids}`;
+    }
+  },
+}));
+
 let available = true;
+let provider: "simli" | "heygen" | undefined;
 let spoken: string[] = [];
 const route = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
   if (String(url).endsWith("/speech")) {
     spoken.push((JSON.parse(String(init?.body)) as { text: string }).text);
     return new Response(new Uint8Array(13_001));
   }
-  return init?.method === "POST" ? Response.json({ token: "t1" }) : Response.json({ available, voice: "Google Cloud" });
+  return init?.method === "POST" ? Response.json({ token: "t1", provider }) : Response.json({ available, provider, voice: "Google Cloud" });
 });
 
 beforeEach(() => {
   Object.assign(simli, { handlers: {}, sent: [], started: 0, stopped: 0, cleared: 0, fail: false });
+  Object.assign(heygen, { handlers: {}, messages: [], token: "", config: null, started: 0, stopped: 0, attached: 0 });
   available = true;
+  provider = undefined;
   spoken = [];
   vi.stubGlobal("fetch", route);
 });
@@ -136,5 +179,48 @@ describe("Video coach", () => {
     const before = simli.stopped;
     unmount();
     expect(simli.stopped).toBe(before + 1);
+  });
+});
+
+describe("Video coach with HeyGen", () => {
+  beforeEach(() => {
+    provider = "heygen";
+  });
+
+  it("names HeyGen, starts without the microphone and shows the video", async () => {
+    await open();
+    expect(await screen.findByText(/and that audio to HeyGen to make the video/)).toBeTruthy();
+    await userEvent.click(await screen.findByRole("button", { name: "Start video coach" }));
+    expect(await screen.findByRole("button", { name: "Stop video coach" })).toBeTruthy();
+    expect(heygen).toMatchObject({ token: "t1", started: 1, attached: 1, config: { voiceChat: { autoStart: false } } });
+    expect(simli.started).toBe(0);
+  });
+
+  it("streams the coach's reply as one utterance of 24 kHz chunks, then ends it", async () => {
+    await open();
+    await userEvent.click(await screen.findByRole("button", { name: "Start video coach" }));
+    await screen.findByRole("button", { name: "Stop video coach" });
+    await userEvent.type(screen.getByLabelText("Message"), "I want to publish our API standard{Enter}");
+    await waitFor(() => expect(heygen.messages.map((m) => m.type)).toEqual(["agent.speak", "agent.speak_end"]));
+    const [speak, end] = heygen.messages;
+    expect(speak).toMatchObject({ event_id: "e1" });
+    expect(end).toEqual({ type: "agent.speak_end", event_id: "e1" });
+    // 13,001 bytes from the server: whole samples only, as base64.
+    expect(atob(speak!.audio as string)).toHaveLength(13_000);
+  });
+
+  it("interrupts only while the avatar is talking, and ends the session on stop and when HeyGen ends it", async () => {
+    await open();
+    await userEvent.click(await screen.findByRole("button", { name: "Start video coach" }));
+    await screen.findByRole("button", { name: "Stop video coach" });
+    heygen.handlers["avatar.speak_started"]!();
+    await userEvent.type(screen.getByLabelText("Message"), "Tell me more{Enter}");
+    await waitFor(() => expect(heygen.messages.map((m) => m.type)).toEqual(["agent.interrupt", "agent.speak", "agent.speak_end"]));
+    await userEvent.click(screen.getByRole("button", { name: "Stop video coach" }));
+    expect(heygen.stopped).toBe(1);
+    await userEvent.click(screen.getByRole("button", { name: "Start video coach" }));
+    await screen.findByRole("button", { name: "Stop video coach" });
+    heygen.handlers["session.disconnected"]!();
+    expect(await screen.findByText(/session ended/)).toBeTruthy();
   });
 });

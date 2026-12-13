@@ -1,10 +1,11 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getMockUser } from "@/config/mock-users";
 import { resetLibrary } from "@/features/assessment-library/services/central-library";
 import { getAssessmentVersion, resetOrgLibrary } from "@/features/assessment-library/services/org-library";
+import { heygen, resetHeygen, stubAvatarRoutes } from "@/features/ai/__tests__/fake-heygen";
 import { mockClient, renderWithAi } from "@/features/ai/testing";
 
 import { CandidateInterviewView } from "../components/candidate-interview-view";
@@ -40,6 +41,8 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/talent/candidates",
   useSearchParams: () => new URLSearchParams(),
 }));
+
+vi.mock("@heygen/liveavatar-web-sdk", () => import("@/features/ai/__tests__/fake-heygen"));
 
 const session = vi.hoisted(() => ({ userId: "user-priya", organisationId: "org-gec" }));
 vi.mock("@/stores/session-store", async () => {
@@ -87,6 +90,7 @@ beforeEach(() => {
   resetRecruitment();
   session.userId = "user-priya";
 });
+afterEach(() => vi.unstubAllGlobals());
 
 describe("Interview invitation", () => {
   it("is only for candidates who met the approved assessment threshold", () => {
@@ -202,6 +206,36 @@ describe("Candidate interview page", () => {
 
     expect(await screen.findByText("Interview complete")).toBeTruthy();
     expect(interviewFor(GEC, APP)!.answers.q01?.text).toBe("I met the buyer and agreed a recovery plan.");
+  });
+});
+
+describe("Candidate video interviewer", () => {
+  it("reads the questions on video, repeats them on request, and never sends the answers", async () => {
+    resetHeygen();
+    const spoken = stubAvatarRoutes();
+    passAssessment();
+    const token = inviteToInterview(GEC, APP, HRBP);
+    giveConsent(token, "text", "Typing chosen.");
+    startInterview(token);
+    const { unmount } = render(<CandidateInterviewView token={token} />);
+    const panel = await screen.findByRole("region", { name: "Video interviewer" });
+    expect(panel.textContent).toMatch(/The interview questions are sent to Google Cloud to make the voice, and that audio to HeyGen/);
+    expect(panel.textContent).toMatch(/Your own messages, answers and camera are not sent to them/);
+    await userEvent.click(within(panel).getByRole("button", { name: "Start video interviewer" }));
+    await screen.findByRole("button", { name: "Stop video interviewer" });
+    const questions = getCandidateInterview(token)!.questions;
+    await waitFor(() => expect(spoken).toEqual([questions[0]!.text]));
+
+    await userEvent.click(screen.getByRole("button", { name: /Repeat question \(2 left\)/ }));
+    await waitFor(() => expect(spoken).toEqual([questions[0]!.text, questions[0]!.text]));
+    await userEvent.type(screen.getByLabelText("Your answer"), "I agreed a recovery plan.");
+    await userEvent.click(screen.getByRole("button", { name: "Next question" }));
+    await waitFor(() => expect(spoken.at(-1)).toBe(questions[1]!.text));
+    expect(spoken.join(" ")).not.toContain("recovery plan");
+    expect(heygen.messages.filter((m) => m.type === "agent.speak_end")).toHaveLength(3);
+
+    unmount();
+    expect(heygen.stopped).toBe(1); // leaving the page ends the session
   });
 });
 

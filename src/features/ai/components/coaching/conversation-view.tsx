@@ -132,6 +132,7 @@ function ConversationPanel({
         <VideoCoachPanel
           name={AI_COACH.name}
           voice={video.voice}
+          provider={video.provider}
           status={video.status}
           error={video.error}
           videoRef={video.videoRef}

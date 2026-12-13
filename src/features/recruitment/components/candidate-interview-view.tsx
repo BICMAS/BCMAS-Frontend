@@ -15,7 +15,9 @@ import {
 } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { CoachStage, type CoachPresence } from "@/features/ai/components/coaching/coach-stage";
-import { useCoachSpeech, useSpeechInput } from "@/features/ai/components/coaching/coach-voice";
+import { useSpeechInput } from "@/features/ai/components/coaching/coach-voice";
+import { useAvatarVoice } from "@/features/ai/components/coaching/use-avatar-voice";
+import { VideoCoachPanel } from "@/features/ai/components/coaching/video-coach-panel";
 import { cn } from "@/lib/utils";
 
 import {
@@ -326,7 +328,9 @@ function Interview({
 }) {
   const index = Math.min(view.position, view.questions.length - 1);
   const question = view.questions[index]!;
-  const speech = useCoachSpeech();
+  const voice = useAvatarVoice();
+  const { speech, video, videoOn } = voice;
+  const stopVideo = video.stop;
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [confirming, setConfirming] = useState(false);
   const [problem, setProblem] = useState(false);
@@ -347,31 +351,51 @@ function Interview({
     save(question.id, next);
   });
 
-  // The interviewer reads each new question aloud once (when voice is on).
+  // The interviewer reads each new question aloud once (when voice is on), and again on video when it starts.
   useEffect(() => {
-    if (paused || !speech.enabled || spokenFor.current === question.id) return;
-    spokenFor.current = question.id;
-    speech.speak(question.text);
-  }, [paused, question.id, question.text, speech]);
+    const heard = `${question.id}|${videoOn ? "video" : "voice"}`;
+    if (paused || !voice.canSpeak || spokenFor.current === heard) return;
+    spokenFor.current = heard;
+    void voice.say(question.text);
+  }, [paused, question.id, question.text, voice, videoOn]);
 
-  // Nothing is asked or heard while the interview is paused.
+  // Nothing is asked or heard while the interview is paused; the video ends so it stops using minutes.
   useEffect(() => {
     if (!paused) return;
     if (speech.speaking) speech.stop();
     if (mic.listening) mic.stop();
   }, [paused, speech, mic]);
+  useEffect(() => {
+    if (paused) stopVideo();
+  }, [paused, stopVideo]);
 
-  const presence: CoachPresence = mic.listening ? "listening" : speech.speaking ? "speaking" : "ready";
+  const presence: CoachPresence = mic.listening ? "listening" : voice.speaking ? "speaking" : "ready";
 
   function go(to: number) {
     save(question.id, text);
-    speech.stop();
+    voice.stop();
     run(() => setInterviewPosition(token, to));
   }
 
   return (
     <div hidden={paused} className="mt-6 space-y-5">
       <CoachStage name={AI_INTERVIEWER.name} role={`${AI_INTERVIEWER.role} · ${view.vacancyTitle}`} presence={presence} voice={speech} />
+      {video.available ? (
+        <VideoCoachPanel
+          name={AI_INTERVIEWER.name}
+          label="video interviewer"
+          spoken="The interview questions are"
+          echoes={false}
+          voice={video.voice}
+          provider={video.provider}
+          status={video.status}
+          error={video.error}
+          videoRef={video.videoRef}
+          audioRef={video.audioRef}
+          start={video.start}
+          stop={video.stop}
+        />
+      ) : null}
       <div>
         <p className="text-xs font-semibold text-slate-500">
           Question {index + 1} of {view.questions.length} · {question.competency}
@@ -389,7 +413,7 @@ function Interview({
           className="mt-2"
           disabled={repeats >= MAX_REPEATS}
           onClick={() => {
-            if (run(() => repeatQuestion(token, question.id)) && speech.supported) speech.speak(question.text);
+            if (run(() => repeatQuestion(token, question.id)) && (speech.supported || videoOn)) void voice.say(question.text, true);
           }}
         >
           <RotateCcwIcon aria-hidden />
@@ -415,7 +439,7 @@ function Interview({
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
           {mic.supported ? (
             <Button type="button" variant="secondary" size="sm" aria-pressed={mic.listening} onClick={() => {
-              speech.stop();
+              voice.stop();
               if (mic.listening) mic.stop();
               else mic.start();
             }}>
@@ -467,7 +491,7 @@ function Interview({
               Keep going
             </Button>
             <Button type="button" variant="accent" onClick={() => {
-              speech.stop();
+              voice.stop();
               if (run(() => submitInterview(token))) setConfirming(false);
             }}>
               End Interview

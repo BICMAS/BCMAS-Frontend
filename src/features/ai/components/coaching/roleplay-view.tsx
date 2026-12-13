@@ -141,6 +141,7 @@ function RoleplayPanel({ initial, onChange }: { initial: CoachSession; onChange:
         <VideoCoachPanel
           name={initial.persona.name}
           voice={video.voice}
+          provider={video.provider}
           status={video.status}
           error={video.error}
           videoRef={video.videoRef}
