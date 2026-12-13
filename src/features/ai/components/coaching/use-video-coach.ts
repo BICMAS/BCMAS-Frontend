@@ -6,18 +6,30 @@ import { type AvatarDriver, type AvatarProvider, createAvatarDriver } from "./av
 
 export type VideoCoachStatus = "off" | "connecting" | "on";
 
-const MESSAGE = {
-  limit: "The video coach has reached its trial limit. Please try again later.",
-  start: "The video coach could not start. Your coach is still here in text.",
-  ended: "The video coach session ended. You can start it again.",
-  voice: "The video coach could not speak that reply. You can read it below.",
+/** What each screen calls the video avatar, and what stays available without it. */
+export type VideoRole = "coach" | "interviewer";
+
+const MESSAGES = {
+  coach: {
+    limit: "The video coach has reached its trial limit. Please try again later.",
+    start: "The video coach could not start. Your coach is still here in text.",
+    ended: "The video coach session ended. You can start it again.",
+    voice: "The video coach could not speak that reply. You can read it below.",
+  },
+  interviewer: {
+    limit: "The video interviewer has reached its trial limit. Please try again later.",
+    start: "The video interviewer could not start. You can carry on with the questions on screen.",
+    ended: "The video interviewer session ended. You can start it again; your answers are kept.",
+    voice: "The video interviewer could not read that question. You can read it on screen.",
+  },
 } as const;
 
 /**
  * The video coach (trial; Simli or HeyGen LiveAvatar, chosen on the server). It only speaks replies
  * the AI coach has already written. Provider details live in avatar-drivers.ts.
  */
-export function useVideoCoach() {
+export function useVideoCoach(role: VideoRole = "coach") {
+  const MESSAGE = MESSAGES[role];
   const [available, setAvailable] = useState(false);
   /** Who makes the voice, named in the on-screen note. */
   const [voice, setVoice] = useState<string | null>(null);
@@ -109,7 +121,7 @@ export function useVideoCoach() {
       setStatus("off");
       setError(e instanceof Error && e.message === "limit" ? MESSAGE.limit : MESSAGE.start);
     }
-  }, [release]);
+  }, [release, MESSAGE]);
 
   /** Stops the current sentence, keeping the session. */
   const interrupt = useCallback(() => {
@@ -167,7 +179,7 @@ export function useVideoCoach() {
     } finally {
       if (speech.current === controller) speech.current = null;
     }
-  }, []);
+  }, [MESSAGE]);
 
   return { available, voice, provider, status, speaking, error, videoRef, audioRef, start, stop, speak, interrupt };
 }
