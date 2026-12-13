@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getMockUser } from "@/config/mock-users";
+import { heygen, resetHeygen, stubAvatarRoutes } from "@/features/ai/__tests__/fake-heygen";
 import { resetLibrary } from "@/features/assessment-library/services/central-library";
 import { getAssessmentVersion, resetOrgLibrary } from "@/features/assessment-library/services/org-library";
 
@@ -30,6 +31,8 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/talent/candidates",
   useSearchParams: () => new URLSearchParams(),
 }));
+
+vi.mock("@heygen/liveavatar-web-sdk", () => import("@/features/ai/__tests__/fake-heygen"));
 
 const GEC = "org-gec";
 const HRBP = getMockUser("user-priya").name;
@@ -79,6 +82,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   Reflect.deleteProperty(navigator, "mediaDevices");
+  vi.unstubAllGlobals();
 });
 
 describe("Camera rules", () => {
@@ -244,6 +248,23 @@ describe("Candidate pages", () => {
     expect(screen.queryByRole("region", { name: "Question 1" })).toBeNull();
     act(() => void track.dispatchEvent(new Event("unmute")));
     expect((screen.getByLabelText("Your answer") as HTMLTextAreaElement).value).toBe("Half an answer");
+  });
+
+  it("interview: ends the video interviewer while the camera is off", async () => {
+    resetHeygen();
+    stubAvatarRoutes();
+    const token = inviteInterview();
+    render(<CandidateInterviewView token={token} />);
+    await userEvent.click(screen.getByRole("checkbox", { name: /I agree to take part/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Continue to equipment check" }));
+    await turnOn();
+    await userEvent.click(screen.getByRole("button", { name: "Start Interview" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Start video interviewer" }));
+    await screen.findByRole("button", { name: "Stop video interviewer" });
+    act(() => void track.dispatchEvent(new Event("mute")));
+    await waitFor(() => expect(heygen.stopped).toBe(1));
+    act(() => void track.dispatchEvent(new Event("unmute")));
+    expect(await screen.findByRole("button", { name: "Start video interviewer" })).toBeTruthy();
   });
 
   it("shows nothing about the camera when it is off for the vacancy", () => {

@@ -7,7 +7,9 @@ import { useEffect, useRef, useState } from "react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { CoachStage, type CoachPresence } from "@/features/ai/components/coaching/coach-stage";
-import { useCoachSpeech, useSpeechInput } from "@/features/ai/components/coaching/coach-voice";
+import { useSpeechInput } from "@/features/ai/components/coaching/coach-voice";
+import { useAvatarVoice } from "@/features/ai/components/coaching/use-avatar-voice";
+import { VideoCoachPanel } from "@/features/ai/components/coaching/video-coach-panel";
 import { cn } from "@/lib/utils";
 import type { MockUser } from "@/types/user";
 
@@ -155,7 +157,9 @@ function Session({ user, assessment: a, routeId }: { user: MockUser; assessment:
   const [note, setNote] = useState(talk.closingNote);
   const [elapsed, setElapsed] = useState(talk.elapsedSeconds);
   const elapsedRef = useRef(elapsed);
-  const speech = useCoachSpeech();
+  const voice = useAvatarVoice();
+  const { speech, video, videoOn } = voice;
+  const stopVideo = video.stop;
   const spokenFor = useRef<string | null>(null);
   const planned = talk.plannedMinutes * 60;
   const timeUp = elapsed >= planned;
@@ -196,21 +200,27 @@ function Session({ user, assessment: a, routeId }: { user: MockUser; assessment:
     }
   }, [talk.mode, mic.supported, user, a.id]);
 
-  // Each question is read aloud once when voice is on.
+  // Each question is read aloud once when voice is on, and again on video when the video interviewer starts.
   useEffect(() => {
-    if (wrapUp || !speech.enabled || spokenFor.current === turn.question) return;
-    spokenFor.current = turn.question;
-    speech.speak(turn.question);
-  }, [wrapUp, speech, turn.question]);
+    const heard = `${turn.question}|${videoOn ? "video" : "voice"}`;
+    if (wrapUp || !voice.canSpeak || spokenFor.current === heard) return;
+    spokenFor.current = heard;
+    void voice.say(turn.question);
+  }, [wrapUp, voice, videoOn, turn.question]);
+
+  // The video interviewer is for the questions; it ends at the wrap-up so it stops using minutes.
+  useEffect(() => {
+    if (wrapUp) stopVideo();
+  }, [wrapUp, stopVideo]);
 
   const go = (to: number) => {
-    speech.stop();
+    voice.stop();
     if (mic.listening) mic.stop();
     if (!wrapUp && !save(index)) return;
     setIndex(to);
   };
 
-  const presence: CoachPresence = mic.listening ? "listening" : speech.speaking ? "speaking" : "ready";
+  const presence: CoachPresence = mic.listening ? "listening" : voice.speaking ? "speaking" : "ready";
   const unanswered = a.items.filter((i) => !turns.some((t) => t.skillId === i.skillId && t.kind === "core" && answerOf(t).trim()));
   const timer = (
     <p className={cn("text-xs font-semibold", timeUp ? "text-warning-soft-foreground" : "text-slate-500")} aria-live="polite">
@@ -280,6 +290,22 @@ function Session({ user, assessment: a, routeId }: { user: MockUser; assessment:
   return (
     <div className="mx-auto max-w-3xl space-y-5">
       <CoachStage name={AI_AVATAR.name} role={`${AI_AVATAR.role} · ${skill.name}`} presence={presence} voice={speech} />
+      {video.available ? (
+        <VideoCoachPanel
+          name={AI_AVATAR.name}
+          label="video interviewer"
+          spoken="The interview questions are"
+          echoes={false}
+          voice={video.voice}
+          provider={video.provider}
+          status={video.status}
+          error={video.error}
+          videoRef={video.videoRef}
+          audioRef={video.audioRef}
+          start={video.start}
+          stop={video.stop}
+        />
+      ) : null}
       <div>
         <div className="flex flex-wrap justify-between gap-2">
           <p className="text-xs font-semibold text-slate-500">
@@ -293,8 +319,8 @@ function Session({ user, assessment: a, routeId }: { user: MockUser; assessment:
       </div>
       <section aria-label={`${skill.name}, ${turn.kind === "core" ? "main question" : "follow-up"}`} className="space-y-3 rounded-2xl border border-border-slate bg-white p-6">
         <p className="text-base font-semibold text-navy">{turn.question}</p>
-        {speech.enabled ? (
-          <Button type="button" variant="ghost" size="sm" onClick={() => speech.speak(turn.question)}>
+        {voice.canSpeak ? (
+          <Button type="button" variant="ghost" size="sm" onClick={() => void voice.say(turn.question)}>
             <RotateCcwIcon aria-hidden />
             Repeat question
           </Button>
@@ -311,7 +337,7 @@ function Session({ user, assessment: a, routeId }: { user: MockUser; assessment:
               size="sm"
               aria-pressed={mic.listening}
               onClick={() => {
-                speech.stop();
+                voice.stop();
                 if (mic.listening) mic.stop();
                 else mic.start();
               }}

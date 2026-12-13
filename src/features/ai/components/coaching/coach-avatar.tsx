@@ -10,7 +10,7 @@ import type { Viseme } from "./coach-voice";
 export const AI_COACH = {
   name: "Amara",
   role: "Your AI development coach",
-  /** A still of the video coach's face. Replace it when SIMLI_FACE_ID changes. */
+  /** A still of the video coach's face. Replace it when SIMLI_FACE_ID or LIVEAVATAR_AVATAR_ID changes. */
   imageUrl: "/coach/amara.jpg",
 } as const;
 

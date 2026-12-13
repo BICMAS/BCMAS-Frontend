@@ -1,8 +1,9 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getMockUser } from "@/config/mock-users";
+import { heygen, resetHeygen, stubAvatarRoutes } from "@/features/ai/__tests__/fake-heygen";
 import type { MockUser } from "@/types/user";
 
 import { AvatarInterviewView } from "../components/ai-assessment";
@@ -39,6 +40,7 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/",
   useSearchParams: () => new URLSearchParams(),
 }));
+vi.mock("@heygen/liveavatar-web-sdk", () => import("@/features/ai/__tests__/fake-heygen"));
 let current: MockUser | null = null;
 vi.mock("@/features/talent/use-hydrated-user", () => ({ useHydratedUser: () => current }));
 
@@ -76,7 +78,10 @@ beforeEach(() => {
   resetCapability();
   current = JAMES;
 });
-afterEach(() => void vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 describe("AI Avatar interview", () => {
   it("asks one role-grounded main question per skill, without reading out the rubric", () => {
@@ -253,6 +258,42 @@ describe("Screens", () => {
     await userEvent.click(screen.getByRole("button", { name: "Submit interview" }));
     expect(mine().interview).toMatchObject({ status: "submitted", closingNote: "Nothing else." });
     expect(screen.getByText("You have finished the AI interview")).toBeTruthy();
+  });
+
+  it("employee: the video interviewer reads each question on video, never the answers, and ends at the wrap-up", async () => {
+    resetHeygen();
+    const spoken = stubAvatarRoutes();
+    submitSelf();
+    startInterview(JAMES, JAMES_ID, { mode: "text", consent: true });
+    render(<AvatarInterviewView assessmentId="cycle-h2" />);
+    const panel = await screen.findByRole("region", { name: "Video interviewer" });
+    expect(panel.textContent).toMatch(/The interview questions are sent to Google Cloud to make the voice, and that audio to HeyGen to make the video/);
+    expect(panel.textContent).not.toMatch(/repeat things you said/);
+    await userEvent.click(within(panel).getByRole("button", { name: "Start video interviewer" }));
+    await screen.findByRole("button", { name: "Stop video interviewer" });
+    const turns = mine().interview!.turns;
+    await waitFor(() => expect(spoken).toEqual([turns[0]!.question]));
+    expect(heygen.messages.map((m) => m.type)).toEqual(["agent.speak", "agent.speak_end"]);
+
+    await userEvent.click(screen.getByRole("button", { name: "Repeat question" }));
+    await waitFor(() => expect(spoken).toHaveLength(2));
+    const first = mine().items[0]!;
+    const main = screen.getByRole("region", { name: `${first.name}, main question` });
+    await userEvent.type(within(main).getByLabelText("Your answer"), "I like my team.");
+    await userEvent.click(within(main).getByRole("button", { name: "Next" }));
+    const next = mine().interview!.turns[1]!.question;
+    await waitFor(() => expect(spoken.at(-1)).toBe(next));
+    expect(spoken.join(" ")).not.toContain("I like my team.");
+
+    // Everything else answered: the last question's button wraps up, which ends the video session.
+    act(() => mine().interview!.turns.forEach((t, i) => (i > 1 && !t.answer.trim() ? saveInterviewAnswer(JAMES, JAMES_ID, i, "We measured it.") : null)));
+    while (!screen.queryByRole("button", { name: "Wrap up" })) {
+      const button = screen.queryByRole("button", { name: "Next" }) ?? screen.getByRole("button", { name: "Skip" });
+      await userEvent.click(button);
+    }
+    await userEvent.click(screen.getByRole("button", { name: "Wrap up" }));
+    expect(await screen.findByRole("heading", { name: "Wrap-up" })).toBeTruthy();
+    await waitFor(() => expect(heygen.stopped).toBe(1));
   });
 
   it("employee: after release, sees required, BCMS-recommended and manager-verified levels separately", () => {

@@ -1,15 +1,18 @@
 import { windowsSpeech } from "./windows-voice";
 
 /**
- * Server-only support for the video coach trial (Simli video + a separate voice service).
+ * Server-only support for the video coach trial (a video avatar + a separate voice service).
  *
  * Flow: the AI service writes the coach's reply as before. The server turns it into speech with
- * Windows, Deepgram, Google or Azure, the browser passes that audio to Simli, and Simli returns the talking
- * video. Simli never sees the employee's messages and never writes a reply.
+ * Windows, Deepgram, Google or Azure, the browser passes that audio to the avatar provider (Simli or
+ * HeyGen LiveAvatar), and the provider returns the talking video. The provider never sees the
+ * employee's messages and never writes a reply. HeyGen runs in LITE mode for this reason.
  *
  * Settings (server only, in .env.local; never NEXT_PUBLIC_*):
- *   AVATAR_PROVIDER=simli        off when missing
- *   SIMLI_API_KEY, SIMLI_FACE_ID (optional; a Simli preset face by default)
+ *   AVATAR_PROVIDER=simli or heygen        off when missing
+ *   Simli:  SIMLI_API_KEY, SIMLI_FACE_ID (optional; a Simli preset face by default)
+ *   HeyGen: LIVEAVATAR_API_KEY, LIVEAVATAR_AVATAR_ID, LIVEAVATAR_SANDBOX=true (free test sessions of
+ *           about a minute with HeyGen's test avatar, which is then used whatever LIVEAVATAR_AVATAR_ID says)
  *   AVATAR_VOICE=windows, deepgram, google or azure. When missing: Deepgram if it has a key,
  *     otherwise the voice built into Windows (no key; only when the server runs on Windows).
  *   DEEPGRAM_API_KEY, DEEPGRAM_VOICE (optional)
@@ -21,17 +24,22 @@ import { windowsSpeech } from "./windows-voice";
  * check the real session, the tenant's AI Coaching feature and a per-person limit.
  */
 
-export type AvatarConfig = {
-  simliKey: string;
-  faceId: string;
-  speech: SpeechConfig;
-};
+export type AvatarConfig =
+  | { provider: "simli"; simliKey: string; faceId: string; speech: SpeechConfig }
+  | { provider: "heygen"; apiKey: string; avatarId: string; sandbox: boolean; speech: SpeechConfig };
 
-export type SpeechConfig =
+export type AvatarProvider = AvatarConfig["provider"];
+
+/** Simli takes 16 kHz audio; HeyGen LiveAvatar takes 24 kHz. Always 16-bit mono PCM. */
+export type SampleRate = 16_000 | 24_000;
+export const SAMPLE_RATE: Record<AvatarProvider, SampleRate> = { simli: 16_000, heygen: 24_000 };
+
+export type SpeechConfig = { sampleRate: SampleRate } & (
   | { provider: "windows" }
   | { provider: "deepgram"; key: string; voice: string }
   | { provider: "google"; key: string; voice: string }
-  | { provider: "azure"; key: string; region: string; voice: string };
+  | { provider: "azure"; key: string; region: string; voice: string }
+);
 
 /** Named on screen, so employees know who makes the voice. */
 export const VOICE_LABEL = { windows: "the Windows voice on the app's computer", deepgram: "Deepgram", google: "Google Cloud", azure: "Microsoft Azure" } as const;
@@ -40,6 +48,9 @@ type Env = Record<string, string | undefined>;
 
 /** Simli's documented default preset face. */
 const DEFAULT_FACE = "14c60d62-6ebf-424d-b626-1f4f91c33b04";
+/** HeyGen's sandbox avatar ("Wayne"), the only one sandbox sessions can use. */
+export const HEYGEN_SANDBOX_AVATAR = "dd73ea75-1218-4ef3-92ce-606d5f7fbc0a";
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DEFAULT_VOICE = { deepgram: "aura-2-pandora-en", google: "en-GB-Neural2-A", azure: "en-NG-EzinneNeural" } as const;
 
 export const MAX_SPEECH_CHARS = 2000;
@@ -50,28 +61,37 @@ const LIMIT_PER_HOUR = { session: 20, speech: 120 } as const;
 
 /** Null when the trial is off or a setting is missing or malformed. */
 export function avatarConfig(env: Env = process.env, platform: string = process.platform): AvatarConfig | null {
-  if (env.NODE_ENV === "production" || env.AVATAR_PROVIDER !== "simli") return null;
-  const speech = speechConfig(env, platform);
-  if (!env.SIMLI_API_KEY || !speech) return null;
-  return { simliKey: env.SIMLI_API_KEY, faceId: env.SIMLI_FACE_ID || DEFAULT_FACE, speech };
+  if (env.NODE_ENV === "production") return null;
+  const provider = env.AVATAR_PROVIDER;
+  if (provider !== "simli" && provider !== "heygen") return null;
+  const speech = speechConfig(env, platform, SAMPLE_RATE[provider]);
+  if (!speech) return null;
+  if (provider === "simli") {
+    return env.SIMLI_API_KEY ? { provider, simliKey: env.SIMLI_API_KEY, faceId: env.SIMLI_FACE_ID || DEFAULT_FACE, speech } : null;
+  }
+  const sandbox = env.LIVEAVATAR_SANDBOX === "true";
+  // Sandbox sessions only work with HeyGen's test avatar.
+  const avatarId = sandbox ? HEYGEN_SANDBOX_AVATAR : env.LIVEAVATAR_AVATAR_ID;
+  if (!env.LIVEAVATAR_API_KEY || !avatarId || !UUID.test(avatarId)) return null;
+  return { provider, apiKey: env.LIVEAVATAR_API_KEY, avatarId, sandbox, speech };
 }
 
-function speechConfig(env: Env, platform: string): SpeechConfig | null {
+function speechConfig(env: Env, platform: string, sampleRate: SampleRate): SpeechConfig | null {
   const provider = env.AVATAR_VOICE || (env.DEEPGRAM_API_KEY ? "deepgram" : "windows");
-  if (provider === "windows") return platform === "win32" ? { provider } : null;
+  if (provider === "windows") return platform === "win32" ? { provider, sampleRate } : null;
   if (provider === "deepgram") {
     const voice = env.DEEPGRAM_VOICE || DEFAULT_VOICE.deepgram;
-    return env.DEEPGRAM_API_KEY && /^aura(-2)?-[a-z]+-en$/.test(voice) ? { provider, key: env.DEEPGRAM_API_KEY, voice } : null;
+    return env.DEEPGRAM_API_KEY && /^aura(-2)?-[a-z]+-en$/.test(voice) ? { provider, key: env.DEEPGRAM_API_KEY, voice, sampleRate } : null;
   }
   if (provider !== "google" && provider !== "azure") return null;
   const voice = (provider === "google" ? env.GOOGLE_TTS_VOICE : env.AZURE_SPEECH_VOICE) || DEFAULT_VOICE[provider];
   if (!/^[a-z]{2,3}-[A-Z]{2}-[A-Za-z0-9-]+$/.test(voice)) return null;
   if (provider === "google") {
-    return env.GOOGLE_TTS_API_KEY ? { provider, key: env.GOOGLE_TTS_API_KEY, voice } : null;
+    return env.GOOGLE_TTS_API_KEY ? { provider, key: env.GOOGLE_TTS_API_KEY, voice, sampleRate } : null;
   }
   // The region becomes part of a URL, so accept only its known shape.
   const region = env.AZURE_SPEECH_REGION;
-  return env.AZURE_SPEECH_KEY && region && /^[a-z0-9]+$/.test(region) ? { provider, key: env.AZURE_SPEECH_KEY, region, voice } : null;
+  return env.AZURE_SPEECH_KEY && region && /^[a-z0-9]+$/.test(region) ? { provider, key: env.AZURE_SPEECH_KEY, region, voice, sampleRate } : null;
 }
 
 /** Only pages of this app may call the paid routes. */
@@ -113,7 +133,12 @@ export function speechMarkup(text: string, voice: string) {
   return `<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="${language}"><voice name="${voice}">${safe}</voice></speak>`;
 }
 
-export async function createSimliSession(config: AvatarConfig, fetchImpl: typeof fetch = fetch): Promise<string | null> {
+/** A short-lived token for one avatar session, from whichever provider is set. */
+export function createAvatarSession(config: AvatarConfig, fetchImpl: typeof fetch = fetch): Promise<string | null> {
+  return config.provider === "simli" ? createSimliSession(config, fetchImpl) : createHeygenSession(config, fetchImpl);
+}
+
+export async function createSimliSession(config: Extract<AvatarConfig, { provider: "simli" }>, fetchImpl: typeof fetch = fetch): Promise<string | null> {
   const response = await fetchImpl("https://api.simli.ai/compose/token", {
     method: "POST",
     headers: { "x-simli-api-key": config.simliKey, "content-type": "application/json" },
@@ -130,14 +155,30 @@ export async function createSimliSession(config: AvatarConfig, fetchImpl: typeof
   return typeof body.session_token === "string" ? body.session_token : null;
 }
 
-/** Speech as raw 16 kHz, 16-bit mono PCM: the format Simli takes. */
+/**
+ * A HeyGen LiveAvatar session token, in LITE mode: HeyGen only animates the avatar, with audio we send.
+ * The browser starts the session with it (it can start only this one session); the API key stays here.
+ */
+export async function createHeygenSession(config: Extract<AvatarConfig, { provider: "heygen" }>, fetchImpl: typeof fetch = fetch): Promise<string | null> {
+  const response = await fetchImpl("https://api.liveavatar.com/v1/sessions/token", {
+    method: "POST",
+    headers: { "x-api-key": config.apiKey, "content-type": "application/json" },
+    body: JSON.stringify({ mode: "LITE", avatar_id: config.avatarId, is_sandbox: config.sandbox, max_session_duration: MAX_SESSION_SECONDS }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!response.ok) return null;
+  const body = (await response.json()) as { data?: { session_token?: unknown } | null };
+  return typeof body.data?.session_token === "string" ? body.data.session_token : null;
+}
+
+/** Speech as raw 16-bit mono PCM at the avatar provider's sample rate (config.sampleRate). */
 export function synthesise(
   config: SpeechConfig,
   text: string,
   signal?: AbortSignal,
   fetchImpl: typeof fetch = fetch,
 ): Promise<ReadableStream<Uint8Array> | null> {
-  if (config.provider === "windows") return windowsSpeech(text, timeLimit(signal));
+  if (config.provider === "windows") return windowsSpeech(text, timeLimit(signal), config.sampleRate);
   if (config.provider === "deepgram") return deepgramSpeech(config, text, signal, fetchImpl);
   return config.provider === "google" ? googleSpeech(config, text, signal, fetchImpl) : azureSpeech(config, text, signal, fetchImpl);
 }
@@ -151,7 +192,7 @@ async function azureSpeech(config: Extract<SpeechConfig, { provider: "azure" }>,
     headers: {
       "Ocp-Apim-Subscription-Key": config.key,
       "content-type": "application/ssml+xml",
-      "X-Microsoft-OutputFormat": "raw-16khz-16bit-mono-pcm",
+      "X-Microsoft-OutputFormat": `raw-${config.sampleRate / 1000}khz-16bit-mono-pcm`,
       "User-Agent": "coach-avatar",
     },
     body: speechMarkup(text, config.voice),
@@ -195,7 +236,7 @@ async function googlePiece(config: Extract<SpeechConfig, { provider: "google" }>
     body: JSON.stringify({
       input: { text },
       voice: { languageCode: config.voice.split("-").slice(0, 2).join("-"), name: config.voice },
-      audioConfig: { audioEncoding: "LINEAR16", sampleRateHertz: 16_000 },
+      audioConfig: { audioEncoding: "LINEAR16", sampleRateHertz: config.sampleRate },
     }),
     signal: timeLimit(signal),
   });
@@ -275,7 +316,7 @@ async function deepgramSpeech(config: Extract<SpeechConfig, { provider: "deepgra
   const query = new URLSearchParams({
     model: config.voice,
     encoding: "linear16",
-    sample_rate: "16000",
+    sample_rate: String(config.sampleRate),
     container: "none",
     // Coaching text must not be used to improve Deepgram's models.
     mip_opt_out: "true",

@@ -1,12 +1,10 @@
 "use client";
 
-import type { SimliClient } from "simli-client";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-export type VideoCoachStatus = "off" | "connecting" | "on";
+import { type AvatarDriver, type AvatarProvider, createAvatarDriver } from "./avatar-drivers";
 
-/** Simli plays about 188 ms per chunk of this size. Always whole 16-bit samples. */
-const CHUNK_BYTES = 6000;
+export type VideoCoachStatus = "off" | "connecting" | "on";
 
 const MESSAGE = {
   limit: "The video coach has reached its trial limit. Please try again later.",
@@ -16,30 +14,33 @@ const MESSAGE = {
 } as const;
 
 /**
- * The video coach (Simli trial). It only speaks replies the AI coach has already written.
- * Another avatar provider can replace this hook by keeping the same return shape.
+ * The video coach (trial; Simli or HeyGen LiveAvatar, chosen on the server). It only speaks replies
+ * the AI coach has already written. Provider details live in avatar-drivers.ts.
  */
 export function useVideoCoach() {
   const [available, setAvailable] = useState(false);
   /** Who makes the voice, named in the on-screen note. */
   const [voice, setVoice] = useState<string | null>(null);
+  /** Who makes the video, named in the same note. */
+  const [provider, setProvider] = useState<AvatarProvider | null>(null);
   const [status, setStatus] = useState<VideoCoachStatus>("off");
   const [speaking, setSpeaking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
-  const client = useRef<SimliClient | null>(null);
+  const client = useRef<AvatarDriver | null>(null);
   const attempt = useRef(0);
   const speech = useRef<AbortController | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     fetch("/api/avatar/session")
-      .then((r) => (r.ok ? (r.json() as Promise<{ available?: boolean; voice?: string | null }>) : null))
+      .then((r) => (r.ok ? (r.json() as Promise<{ available?: boolean; voice?: string | null; provider?: AvatarProvider | null }>) : null))
       .then((body) => {
         if (cancelled) return;
         setAvailable(body?.available === true);
         setVoice(body?.voice ?? null);
+        setProvider(body?.provider ?? null);
       })
       .catch(() => {
         /* Not available: the coach portrait stays. */
@@ -86,20 +87,19 @@ export function useVideoCoach() {
     try {
       const response = await fetch("/api/avatar/session", { method: "POST" });
       if (!response.ok) throw new Error(response.status === 429 ? "limit" : "start");
-      const { token } = (await response.json()) as { token: string };
-      const { SimliClient: Client, LogLevel } = await import("simli-client");
-      if (!isCurrent()) return;
-      const next = new Client(token, video, audio, null, LogLevel.ERROR);
-      client.current = next;
-      next.on("speaking", () => isCurrent() && setSpeaking(true));
-      next.on("silent", () => isCurrent() && setSpeaking(false));
-      next.on("stop", () => {
-        if (!isCurrent()) return;
-        release();
-        setStatus("off");
-        setSpeaking(false);
-        setError(MESSAGE.ended);
+      const { token, provider } = (await response.json()) as { token: string; provider?: AvatarProvider };
+      const next = await createAvatarDriver(provider ?? "simli", token, { video, audio }, {
+        onSpeaking: (on) => isCurrent() && setSpeaking(on),
+        onEnded: () => {
+          if (!isCurrent()) return;
+          release();
+          setStatus("off");
+          setSpeaking(false);
+          setError(MESSAGE.ended);
+        },
       });
+      if (!isCurrent()) return;
+      client.current = next;
       await next.start();
       if (isCurrent()) setStatus("on");
       else void next.stop().catch(() => {});
@@ -115,7 +115,7 @@ export function useVideoCoach() {
   const interrupt = useCallback(() => {
     speech.current?.abort();
     speech.current = null;
-    client.current?.ClearBuffer();
+    client.current?.clear();
     setSpeaking(false);
   }, []);
 
@@ -124,13 +124,13 @@ export function useVideoCoach() {
     const live = client.current;
     if (!live || !text.trim()) return false;
     speech.current?.abort();
-    live.ClearBuffer();
+    live.clear();
     const controller = new AbortController();
     speech.current = controller;
     let sent = false;
     const send = (bytes: Uint8Array) => {
       if (client.current !== live || controller.signal.aborted) return;
-      live.sendAudioData(bytes);
+      live.send(bytes);
       sent = true;
     };
     try {
@@ -150,13 +150,14 @@ export function useVideoCoach() {
           joined.set(pending);
           joined.set(value, pending.length);
           let at = 0;
-          for (; joined.length - at >= CHUNK_BYTES; at += CHUNK_BYTES) send(joined.slice(at, at + CHUNK_BYTES));
+          for (; joined.length - at >= live.chunkBytes; at += live.chunkBytes) send(joined.slice(at, at + live.chunkBytes));
           pending = joined.slice(at);
         }
         if (done) break;
       }
       const whole = pending.length - (pending.length % 2);
       if (whole) send(pending.slice(0, whole));
+      if (sent && client.current === live && !controller.signal.aborted) live.end();
       return sent;
     } catch {
       // Interrupted on purpose is not a failure.
@@ -168,7 +169,7 @@ export function useVideoCoach() {
     }
   }, []);
 
-  return { available, voice, status, speaking, error, videoRef, audioRef, start, stop, speak, interrupt };
+  return { available, voice, provider, status, speaking, error, videoRef, audioRef, start, stop, speak, interrupt };
 }
 
 export type VideoCoach = ReturnType<typeof useVideoCoach>;
