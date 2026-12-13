@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getMockUser } from "@/config/mock-users";
 import { resetLibrary } from "@/features/assessment-library/services/central-library";
 import { getAssessmentVersion, resetOrgLibrary } from "@/features/assessment-library/services/org-library";
-import { heygen, resetHeygen, stubAvatarRoutes } from "@/features/ai/__tests__/fake-heygen";
+import { heygen, resetHeygen, sessionRequests, stubAvatarRoutes } from "@/features/ai/__tests__/fake-heygen";
 import { mockClient, renderWithAi } from "@/features/ai/testing";
 
 import { CandidateInterviewView } from "../components/candidate-interview-view";
@@ -223,6 +223,7 @@ describe("Candidate video interviewer", () => {
     expect(panel.textContent).toMatch(/Your own messages, answers and camera are not sent to them/);
     await userEvent.click(within(panel).getByRole("button", { name: "Start video interviewer" }));
     await screen.findByRole("button", { name: "Stop video interviewer" });
+    expect(sessionRequests).toEqual([{ purpose: "interview", minutes: getCandidateInterview(token)!.durationMinutes }]);
     const questions = getCandidateInterview(token)!.questions;
     await waitFor(() => expect(spoken).toEqual([questions[0]!.text]));
 

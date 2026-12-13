@@ -28,7 +28,8 @@ const MESSAGES = {
  * The video coach (trial; Simli or HeyGen LiveAvatar, chosen on the server). It only speaks replies
  * the AI coach has already written. Provider details live in avatar-drivers.ts.
  */
-export function useVideoCoach(role: VideoRole = "coach") {
+/** `minutes`: an interview's planned length, so its session is long enough (the coach's is 10 minutes). */
+export function useVideoCoach(role: VideoRole = "coach", minutes?: number) {
   const MESSAGE = MESSAGES[role];
   const [available, setAvailable] = useState(false);
   /** Who makes the voice, named in the on-screen note. */
@@ -97,7 +98,11 @@ export function useVideoCoach(role: VideoRole = "coach") {
     setError(null);
     setStatus("connecting");
     try {
-      const response = await fetch("/api/avatar/session", { method: "POST" });
+      const response = await fetch("/api/avatar/session", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(role === "interviewer" ? { purpose: "interview", minutes } : { purpose: "coach" }),
+      });
       if (!response.ok) throw new Error(response.status === 429 ? "limit" : "start");
       const { token, provider } = (await response.json()) as { token: string; provider?: AvatarProvider };
       const next = await createAvatarDriver(provider ?? "simli", token, { video, audio }, {
@@ -121,7 +126,7 @@ export function useVideoCoach(role: VideoRole = "coach") {
       setStatus("off");
       setError(e instanceof Error && e.message === "limit" ? MESSAGE.limit : MESSAGE.start);
     }
-  }, [release, MESSAGE]);
+  }, [release, MESSAGE, role, minutes]);
 
   /** Stops the current sentence, keeping the session. */
   const interrupt = useCallback(() => {
