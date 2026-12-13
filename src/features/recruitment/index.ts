@@ -10,3 +10,5 @@ export { CandidateReportView, HiringReviewListView, ShortlistView } from "./comp
 export { RecruitmentInsightsView } from "./components/recruitment-insights-view";
 export { RecruitmentOverviewView } from "./components/recruitment-overview-view";
 export { BrowserOnly } from "./components/browser-only";
+export { CvBankView } from "./components/cv-bank-view";
+export { WithdrawCvView } from "./components/withdraw-cv-view";

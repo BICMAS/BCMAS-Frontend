@@ -1,4 +1,5 @@
 import {
+  ArchiveIcon,
   BotIcon,
   Building2Icon,
   ChartPieIcon,
@@ -391,6 +392,13 @@ export const navigationByPortal: Record<UserPortal, NavigationConfig> = {
                 href: "/talent/candidates",
                 icon: UsersIcon,
                 matchPrefix: "/talent/candidates",
+              },
+              {
+                id: "talent-cv-bank",
+                label: "CV Bank",
+                href: "/talent/cv-bank",
+                icon: ArchiveIcon,
+                matchPrefix: "/talent/cv-bank",
               },
               {
                 id: "talent-library",

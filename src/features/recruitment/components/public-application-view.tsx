@@ -17,6 +17,7 @@ import {
   validateApplication,
   type ApplicationInput,
 } from "../services/vacancies";
+import { addApplicationToBank } from "../services/cv-bank";
 import { extractCvText, rememberCvFile } from "../services/cv-text";
 import { formatDate } from "./recruitment-shared";
 
@@ -36,9 +37,10 @@ export function PublicApplicationView({ token }: { token: string }) {
   const [cvText, setCvText] = useState<string | null>(null);
   const [reading, setReading] = useState(false);
   const [consent, setConsent] = useState(false);
+  const [keepCv, setKeepCv] = useState(false);
   const [errors, setErrors] = useState<Errors>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
-  const [result, setResult] = useState<{ reference: string; email: string } | null>(null);
+  const [result, setResult] = useState<{ reference: string; email: string; banked: boolean } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   if (!vacancy) {
@@ -73,7 +75,18 @@ export function PublicApplicationView({ token }: { token: string }) {
     try {
       const { reference, applicationId } = submitApplication(token, input);
       if (cvFile) rememberCvFile(applicationId, cvFile);
-      setResult({ reference, email: form.email.trim().toLowerCase() });
+      // Optional and separate from the application: a CV bank problem must not lose the application.
+      let banked = false;
+      if (keepCv) {
+        try {
+          const entryId = addApplicationToBank(applicationId);
+          if (cvFile) rememberCvFile(entryId, cvFile);
+          banked = true;
+        } catch {
+          /* The application stands; the confirmation below says the CV was not kept. */
+        }
+      }
+      setResult({ reference, email: form.email.trim().toLowerCase(), banked });
       setStep("done");
     } catch (error) {
       setSubmitError(error instanceof RecruitmentError ? error.message : "Something went wrong. Please try again.");
@@ -112,6 +125,13 @@ export function PublicApplicationView({ token }: { token: string }) {
           <p className="text-sm">
             We have sent a confirmation to {result.email}. We will email you there about the next steps.
           </p>
+          {keepCv ? (
+            <p className="text-sm">
+              {result.banked
+                ? "Your CV is also in our CV bank for other roles. The email we sent has a link to remove it at any time."
+                : "We could not add your CV to our CV bank, but your application was received."}
+            </p>
+          ) : null}
         </div>
       ) : vacancy.closedReason ? (
         <p className="mt-6 rounded-xl bg-warning-soft p-4 text-sm text-warning-soft-foreground">{vacancy.closedReason}</p>
@@ -212,6 +232,15 @@ export function PublicApplicationView({ token }: { token: string }) {
                 {errors.consent}
               </p>
             ) : null}
+          </div>
+
+          <div className="rounded-lg border border-border-slate p-3">
+            <p className="text-xs font-bold text-navy">Other roles (optional)</p>
+            <p className="mt-1 text-xs leading-relaxed text-slate-600">{vacancy.cvBankConsentText}</p>
+            <label className="mt-2 flex items-start gap-2 text-sm text-navy">
+              <Checkbox checked={keepCv} onCheckedChange={(v) => setKeepCv(v === true)} aria-label="Keep my CV for other roles" />
+              Keep my CV for other roles. This does not affect this application.
+            </label>
           </div>
 
           {submitError ? (
