@@ -40,7 +40,7 @@ export function useVideoCoach(role: VideoRole = "coach", minutes?: number, coach
   const [voice, setVoice] = useState<string | null>(null);
   /** Who makes the video, named in the same note. */
   const [provider, setProvider] = useState<AvatarProvider | null>(null);
-  /** Whether a female and a male coach are both set up. */
+  /** Whether a female and a male coach both have their own video face and voice. */
   const [coachChoice, setCoachChoice] = useState(false);
   const [status, setStatus] = useState<VideoCoachStatus>("off");
   const [speaking, setSpeaking] = useState(false);

@@ -53,7 +53,9 @@ function ConversationPanel({
   const [listening, setListening] = useState(false);
   const preference = useCoachPreference();
   const video = useVideoCoach("coach", undefined, preference.coach);
-  const coach = COACHES[video.coachChoice ? preference.coach : "female"];
+  const coach = COACHES[preference.coach];
+  // With a single video face set up, it is the female coach's, so only she can appear on video.
+  const hasVideo = video.available && (video.coachChoice || preference.coach === "female");
   const videoOn = video.status === "on";
   const { interrupt: interruptVideo, speak: speakOnVideo, stop: stopVideo } = video;
   const stopSpeech = speech.stop;
@@ -131,7 +133,9 @@ function ConversationPanel({
         }
       />
       <CoachStage name={coach.name} role={coach.role} imageUrl={coach.imageUrl} presence={presence} voice={speech} />
-      {video.available && !ended ? (
+      {/* Not during a video session: its face and voice are fixed until it stops. */}
+      {!ended && video.status === "off" ? <CoachPicker coach={preference.coach} onChoose={preference.choose} /> : null}
+      {hasVideo && !ended ? (
         <VideoCoachPanel
           name={coach.name}
           voice={video.voice}
@@ -142,7 +146,6 @@ function ConversationPanel({
           audioRef={video.audioRef}
           start={video.start}
           stop={video.stop}
-          picker={video.coachChoice ? <CoachPicker coach={preference.coach} onChoose={preference.choose} /> : null}
         />
       ) : null}
       <ChatThread

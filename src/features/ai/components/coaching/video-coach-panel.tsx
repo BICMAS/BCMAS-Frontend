@@ -1,7 +1,6 @@
 "use client";
 
 import { VideoIcon, VideoOffIcon } from "lucide-react";
-import type { ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -23,7 +22,6 @@ export function VideoCoachPanel({
   audioRef,
   start,
   stop,
-  picker,
 }: Pick<VideoCoach, "voice" | "provider" | "status" | "error" | "videoRef" | "audioRef" | "start" | "stop"> & {
   name: string;
   /** What the feature is called on the buttons, e.g. "video interviewer". */
@@ -32,8 +30,6 @@ export function VideoCoachPanel({
   spoken?: string;
   /** Whether what is spoken can repeat the person's own words (the coach's replies can). */
   echoes?: boolean;
-  /** Lets the person choose who appears; shown only while the video is off. */
-  picker?: ReactNode;
 }) {
   const on = status === "on";
   return (
@@ -50,7 +46,6 @@ export function VideoCoachPanel({
           messages, answers and camera are not sent to them.
         </p>
       ) : null}
-      {status === "off" ? picker : null}
       <div className="flex flex-wrap items-center gap-3">
         <Button type="button" variant={on ? "secondary" : "default"} size="sm" onClick={() => (status === "off" ? void start() : stop())}>
           {status === "off" ? <VideoIcon aria-hidden /> : <VideoOffIcon aria-hidden />}

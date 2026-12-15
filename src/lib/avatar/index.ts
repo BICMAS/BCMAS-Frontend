@@ -14,7 +14,7 @@
  *   AVATAR_VOICE=elevenlabs or google. When missing: ElevenLabs if it has a key, otherwise Google.
  *   ELEVENLABS_API_KEY, ELEVENLABS_VOICE_ID (optional)
  *   GOOGLE_TTS_API_KEY, GOOGLE_TTS_VOICE (optional)
- *   A choice of coach in AI coaching (optional): set the face and voice settings in use (SIMLI_FACE_ID or
+ *   Video for both the female and the male coach in AI coaching (optional): set the face and voice settings in use (SIMLI_FACE_ID or
  *     LIVEAVATAR_AVATAR_ID, and ELEVENLABS_VOICE_ID or GOOGLE_TTS_VOICE) with both _FEMALE and _MALE at
  *     the end. All four are needed. Interviews always use the settings without an ending.
  *
@@ -140,7 +140,7 @@ function ownConfig(base: AvatarConfig, coach: Coach, env: Env): AvatarConfig | n
   return ownFace && ownVoice ? avatarConfig({ ...env, [face]: ownFace, [voice]: ownVoice }) : null;
 }
 
-/** Whether employees can choose between a female and a male coach: both need a face and a voice. */
+/** Whether both the female and the male coach can appear on video: each needs a face and a voice. */
 export function offersCoachChoice(env: Env = process.env): boolean {
   const base = avatarConfig(env);
   // HeyGen's sandbox has a single test avatar, so there is nothing to choose.

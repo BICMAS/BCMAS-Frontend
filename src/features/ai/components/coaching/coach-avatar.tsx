@@ -17,7 +17,7 @@ export const AI_COACH = {
 export type CoachId = "female" | "male";
 export type CoachProfile = { name: string; role: string; imageUrl: string | null };
 
-/** The coaches an employee can choose between when both are set up on the server. */
+/** The coaches an employee can choose between, with or without video. */
 export const COACHES: Record<CoachId, CoachProfile> = {
   female: AI_COACH,
   // Illustrated until there is a still of the male video face (SIMLI_FACE_ID_MALE) in public/coach.
