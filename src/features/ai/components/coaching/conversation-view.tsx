@@ -12,7 +12,8 @@ import { newClientId } from "../../api";
 import { useAiAction, useAiQuery } from "../../hooks/use-ai-query";
 import { ChatComposer, ChatThread } from "../shared/chat";
 import { AiDataRegion, AiDisclaimer, AiInlineError, StatusBadge } from "../shared/ai-states";
-import { AI_COACH, CoachAvatar } from "./coach-avatar";
+import { COACHES, CoachAvatar } from "./coach-avatar";
+import { CoachPicker, useCoachPreference } from "./coach-choice";
 import { CoachStage, type CoachPresence } from "./coach-stage";
 import { useCoachSpeech } from "./coach-voice";
 import { useVideoCoach } from "./use-video-coach";
@@ -50,7 +51,9 @@ function ConversationPanel({
   const ended = initial.status === "ended";
   const speech = useCoachSpeech();
   const [listening, setListening] = useState(false);
-  const video = useVideoCoach();
+  const preference = useCoachPreference();
+  const video = useVideoCoach("coach", undefined, preference.coach);
+  const coach = COACHES[video.coachChoice ? preference.coach : "female"];
   const videoOn = video.status === "on";
   const { interrupt: interruptVideo, speak: speakOnVideo, stop: stopVideo } = video;
   const stopSpeech = speech.stop;
@@ -127,10 +130,10 @@ function ConversationPanel({
           </>
         }
       />
-      <CoachStage name={AI_COACH.name} role={AI_COACH.role} imageUrl={AI_COACH.imageUrl} presence={presence} voice={speech} />
+      <CoachStage name={coach.name} role={coach.role} imageUrl={coach.imageUrl} presence={presence} voice={speech} />
       {video.available && !ended ? (
         <VideoCoachPanel
-          name={AI_COACH.name}
+          name={coach.name}
           voice={video.voice}
           provider={video.provider}
           status={video.status}
@@ -139,13 +142,14 @@ function ConversationPanel({
           audioRef={video.audioRef}
           start={video.start}
           stop={video.stop}
+          picker={video.coachChoice ? <CoachPicker coach={preference.coach} onChoose={preference.choose} /> : null}
         />
       ) : null}
       <ChatThread
         messages={initial.messages}
         streaming={streaming}
-        assistantLabel={AI_COACH.name}
-        assistantAvatar={<CoachAvatar name={AI_COACH.name} imageUrl={AI_COACH.imageUrl} size={32} />}
+        assistantLabel={coach.name}
+        assistantAvatar={<CoachAvatar name={coach.name} imageUrl={coach.imageUrl} size={32} />}
         onListen={speech.supported || videoOn ? (text) => void say(text, true) : undefined}
       />
       {lastTurn && !ended ? (

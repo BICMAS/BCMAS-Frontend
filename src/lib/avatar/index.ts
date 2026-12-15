@@ -1,10 +1,8 @@
-import { windowsSpeech } from "./windows-voice";
-
 /**
  * Server-only support for the video coach trial (a video avatar + a separate voice service).
  *
  * Flow: the AI service writes the coach's reply as before. The server turns it into speech with
- * Windows, Deepgram, Google or Azure, the browser passes that audio to the avatar provider (Simli or
+ * ElevenLabs or Google, the browser passes that audio to the avatar provider (Simli or
  * HeyGen LiveAvatar), and the provider returns the talking video. The provider never sees the
  * employee's messages and never writes a reply. HeyGen runs in LITE mode for this reason.
  *
@@ -13,11 +11,12 @@ import { windowsSpeech } from "./windows-voice";
  *   Simli:  SIMLI_API_KEY, SIMLI_FACE_ID (optional; a Simli preset face by default)
  *   HeyGen: LIVEAVATAR_API_KEY, LIVEAVATAR_AVATAR_ID, LIVEAVATAR_SANDBOX=true (free test sessions of
  *           about a minute with HeyGen's test avatar, which is then used whatever LIVEAVATAR_AVATAR_ID says)
- *   AVATAR_VOICE=windows, deepgram, google or azure. When missing: Deepgram if it has a key,
- *     otherwise the voice built into Windows (no key; only when the server runs on Windows).
- *   DEEPGRAM_API_KEY, DEEPGRAM_VOICE (optional)
+ *   AVATAR_VOICE=elevenlabs or google. When missing: ElevenLabs if it has a key, otherwise Google.
+ *   ELEVENLABS_API_KEY, ELEVENLABS_VOICE_ID (optional)
  *   GOOGLE_TTS_API_KEY, GOOGLE_TTS_VOICE (optional)
- *   AZURE_SPEECH_KEY, AZURE_SPEECH_REGION, AZURE_SPEECH_VOICE (optional)
+ *   A choice of coach in AI coaching (optional): set the face and voice settings in use (SIMLI_FACE_ID or
+ *     LIVEAVATAR_AVATAR_ID, and ELEVENLABS_VOICE_ID or GOOGLE_TTS_VOICE) with both _FEMALE and _MALE at
+ *     the end. All four are needed. Interviews always use the settings without an ending.
  *
  * TRIAL: off in production. Both services cost money per use, and the app has no verified sign-in
  * yet, so nothing could stop a stranger spending the credit. Turn it on there only once the routes
@@ -35,14 +34,12 @@ export type SampleRate = 16_000 | 24_000;
 export const SAMPLE_RATE: Record<AvatarProvider, SampleRate> = { simli: 16_000, heygen: 24_000 };
 
 export type SpeechConfig = { sampleRate: SampleRate } & (
-  | { provider: "windows" }
-  | { provider: "deepgram"; key: string; voice: string }
+  | { provider: "elevenlabs"; key: string; voice: string }
   | { provider: "google"; key: string; voice: string }
-  | { provider: "azure"; key: string; region: string; voice: string }
 );
 
 /** Named on screen, so employees know who makes the voice. */
-export const VOICE_LABEL = { windows: "the Windows voice on the app's computer", deepgram: "Deepgram", google: "Google Cloud", azure: "Microsoft Azure" } as const;
+export const VOICE_LABEL = { elevenlabs: "ElevenLabs", google: "Google Cloud" } as const;
 
 type Env = Record<string, string | undefined>;
 
@@ -51,7 +48,10 @@ const DEFAULT_FACE = "14c60d62-6ebf-424d-b626-1f4f91c33b04";
 /** HeyGen's sandbox avatar ("Wayne"), the only one sandbox sessions can use. */
 export const HEYGEN_SANDBOX_AVATAR = "dd73ea75-1218-4ef3-92ce-606d5f7fbc0a";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const DEFAULT_VOICE = { deepgram: "aura-2-pandora-en", google: "en-GB-Neural2-A", azure: "en-NG-EzinneNeural" } as const;
+/** ElevenLabs' low-latency model, so the avatar starts speaking quickly. */
+const ELEVENLABS_MODEL = "eleven_flash_v2_5";
+/** ElevenLabs voices are chosen by id; this is the one its documentation uses. */
+const DEFAULT_VOICE = { elevenlabs: "JBFqnCBsd6RMkjVDRZzb", google: "en-GB-Neural2-A" } as const;
 
 export const MAX_SPEECH_CHARS = 2000;
 /** Short sessions: we have not confirmed whether silence is billed. The coach's limit, and the fallback. */
@@ -61,7 +61,10 @@ export const MAX_INTERVIEW_SECONDS = 45 * 60;
 /** Room for an interview that runs over its planned time. */
 const INTERVIEW_EXTRA_MINUTES = 10;
 
-export type SessionRequest = { purpose: "coach" } | { purpose: "interview"; minutes?: number };
+/** The coaches an employee can choose between. */
+export type Coach = "female" | "male";
+
+export type SessionRequest = { purpose: "coach"; coach?: Coach } | { purpose: "interview"; minutes?: number };
 
 /**
  * How long a session may last. An interview gets its planned minutes plus 10, up to 45 minutes,
@@ -73,10 +76,15 @@ export function sessionSeconds(request: SessionRequest): number {
   return Math.min(MAX_INTERVIEW_SECONDS, (planned + INTERVIEW_EXTRA_MINUTES) * 60);
 }
 
-/** Reads { purpose, minutes } from a request body; anything else means the coach. */
+/** A known coach, or undefined. */
+export function coachFrom(value: unknown): Coach | undefined {
+  return value === "female" || value === "male" ? value : undefined;
+}
+
+/** Reads { purpose, minutes, coach } from a request body; anything else means the coach. */
 export function sessionRequest(body: unknown): SessionRequest {
-  const value = (body ?? {}) as { purpose?: unknown; minutes?: unknown };
-  if (value.purpose !== "interview") return { purpose: "coach" };
+  const value = (body ?? {}) as { purpose?: unknown; minutes?: unknown; coach?: unknown };
+  if (value.purpose !== "interview") return { purpose: "coach", coach: coachFrom(value.coach) };
   const minutes = value.minutes;
   return typeof minutes === "number" && Number.isInteger(minutes) && minutes > 0 && minutes <= 180
     ? { purpose: "interview", minutes }
@@ -86,11 +94,11 @@ export const MAX_IDLE_SECONDS = 120;
 const LIMIT_PER_HOUR = { session: 20, speech: 120 } as const;
 
 /** Null when the trial is off or a setting is missing or malformed. */
-export function avatarConfig(env: Env = process.env, platform: string = process.platform): AvatarConfig | null {
+export function avatarConfig(env: Env = process.env): AvatarConfig | null {
   if (env.NODE_ENV === "production") return null;
   const provider = env.AVATAR_PROVIDER;
   if (provider !== "simli" && provider !== "heygen") return null;
-  const speech = speechConfig(env, platform, SAMPLE_RATE[provider]);
+  const speech = speechConfig(env, SAMPLE_RATE[provider]);
   if (!speech) return null;
   if (provider === "simli") {
     return env.SIMLI_API_KEY ? { provider, simliKey: env.SIMLI_API_KEY, faceId: env.SIMLI_FACE_ID || DEFAULT_FACE, speech } : null;
@@ -102,22 +110,48 @@ export function avatarConfig(env: Env = process.env, platform: string = process.
   return { provider, apiKey: env.LIVEAVATAR_API_KEY, avatarId, sandbox, speech };
 }
 
-function speechConfig(env: Env, platform: string, sampleRate: SampleRate): SpeechConfig | null {
-  const provider = env.AVATAR_VOICE || (env.DEEPGRAM_API_KEY ? "deepgram" : "windows");
-  if (provider === "windows") return platform === "win32" ? { provider, sampleRate } : null;
-  if (provider === "deepgram") {
-    const voice = env.DEEPGRAM_VOICE || DEFAULT_VOICE.deepgram;
-    return env.DEEPGRAM_API_KEY && /^aura(-2)?-[a-z]+-en$/.test(voice) ? { provider, key: env.DEEPGRAM_API_KEY, voice, sampleRate } : null;
+function speechConfig(env: Env, sampleRate: SampleRate): SpeechConfig | null {
+  const provider = env.AVATAR_VOICE || (env.ELEVENLABS_API_KEY ? "elevenlabs" : "google");
+  if (provider === "elevenlabs") {
+    // The voice id becomes part of a URL, so accept only its known shape.
+    const voice = env.ELEVENLABS_VOICE_ID || DEFAULT_VOICE.elevenlabs;
+    return env.ELEVENLABS_API_KEY && /^[A-Za-z0-9]+$/.test(voice) ? { provider, key: env.ELEVENLABS_API_KEY, voice, sampleRate } : null;
   }
-  if (provider !== "google" && provider !== "azure") return null;
-  const voice = (provider === "google" ? env.GOOGLE_TTS_VOICE : env.AZURE_SPEECH_VOICE) || DEFAULT_VOICE[provider];
-  if (!/^[a-z]{2,3}-[A-Z]{2}-[A-Za-z0-9-]+$/.test(voice)) return null;
-  if (provider === "google") {
-    return env.GOOGLE_TTS_API_KEY ? { provider, key: env.GOOGLE_TTS_API_KEY, voice, sampleRate } : null;
-  }
-  // The region becomes part of a URL, so accept only its known shape.
-  const region = env.AZURE_SPEECH_REGION;
-  return env.AZURE_SPEECH_KEY && region && /^[a-z0-9]+$/.test(region) ? { provider, key: env.AZURE_SPEECH_KEY, region, voice, sampleRate } : null;
+  if (provider !== "google") return null;
+  const voice = env.GOOGLE_TTS_VOICE || DEFAULT_VOICE.google;
+  return env.GOOGLE_TTS_API_KEY && /^[a-z]{2,3}-[A-Z]{2}-[A-Za-z0-9-]+$/.test(voice)
+    ? { provider, key: env.GOOGLE_TTS_API_KEY, voice, sampleRate }
+    : null;
+}
+
+const CHOICE_SETTING = {
+  simli: "SIMLI_FACE_ID",
+  heygen: "LIVEAVATAR_AVATAR_ID",
+  elevenlabs: "ELEVENLABS_VOICE_ID",
+  google: "GOOGLE_TTS_VOICE",
+} as const;
+
+/** The settings with one coach's own face and voice; null when either is missing or malformed. */
+function ownConfig(base: AvatarConfig, coach: Coach, env: Env): AvatarConfig | null {
+  const face = CHOICE_SETTING[base.provider];
+  const voice = CHOICE_SETTING[base.speech.provider];
+  const ending = coach.toUpperCase();
+  const [ownFace, ownVoice] = [env[`${face}_${ending}`], env[`${voice}_${ending}`]];
+  return ownFace && ownVoice ? avatarConfig({ ...env, [face]: ownFace, [voice]: ownVoice }) : null;
+}
+
+/** Whether employees can choose between a female and a male coach: both need a face and a voice. */
+export function offersCoachChoice(env: Env = process.env): boolean {
+  const base = avatarConfig(env);
+  // HeyGen's sandbox has a single test avatar, so there is nothing to choose.
+  if (!base || (base.provider === "heygen" && base.sandbox)) return false;
+  return ownConfig(base, "female", env) !== null && ownConfig(base, "male", env) !== null;
+}
+
+/** The settings for the chosen coach, or the shared ones when there is no choice. */
+export function coachConfig(coach: Coach | undefined, env: Env = process.env): AvatarConfig | null {
+  const base = avatarConfig(env);
+  return base && coach && offersCoachChoice(env) ? ownConfig(base, coach, env) : base;
 }
 
 /** Only pages of this app may call the paid routes. */
@@ -146,17 +180,6 @@ export function takeAllowance(kind: keyof typeof LIMIT_PER_HOUR, now = Date.now(
 export function resetAllowance() {
   used.session = [];
   used.speech = [];
-}
-
-const ESCAPE: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" };
-
-export function speechMarkup(text: string, voice: string) {
-  const safe = text
-    // Characters XML does not allow.
-    .replace(/[^\u0009\u000A\u000D -퟿-�]/g, " ")
-    .replace(/[&<>"']/g, (c) => ESCAPE[c]!);
-  const language = voice.split("-").slice(0, 2).join("-");
-  return `<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="${language}"><voice name="${voice}">${safe}</voice></speak>`;
 }
 
 /**
@@ -223,24 +246,17 @@ export function synthesise(
   signal?: AbortSignal,
   fetchImpl: typeof fetch = fetch,
 ): Promise<ReadableStream<Uint8Array> | null> {
-  if (config.provider === "windows") return windowsSpeech(text, timeLimit(signal), config.sampleRate);
-  if (config.provider === "deepgram") return deepgramSpeech(config, text, signal, fetchImpl);
-  return config.provider === "google" ? googleSpeech(config, text, signal, fetchImpl) : azureSpeech(config, text, signal, fetchImpl);
+  return config.provider === "elevenlabs" ? elevenLabsSpeech(config, text, signal, fetchImpl) : googleSpeech(config, text, signal, fetchImpl);
 }
 
 const timeLimit = (signal?: AbortSignal) =>
   signal ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000);
 
-async function azureSpeech(config: Extract<SpeechConfig, { provider: "azure" }>, text: string, signal: AbortSignal | undefined, fetchImpl: typeof fetch) {
-  const response = await fetchImpl(`https://${config.region}.tts.speech.microsoft.com/cognitiveservices/v1`, {
+async function elevenLabsSpeech(config: Extract<SpeechConfig, { provider: "elevenlabs" }>, text: string, signal: AbortSignal | undefined, fetchImpl: typeof fetch) {
+  const response = await fetchImpl(`https://api.elevenlabs.io/v1/text-to-speech/${config.voice}/stream?output_format=pcm_${config.sampleRate}`, {
     method: "POST",
-    headers: {
-      "Ocp-Apim-Subscription-Key": config.key,
-      "content-type": "application/ssml+xml",
-      "X-Microsoft-OutputFormat": `raw-${config.sampleRate / 1000}khz-16bit-mono-pcm`,
-      "User-Agent": "coach-avatar",
-    },
-    body: speechMarkup(text, config.voice),
+    headers: { "xi-api-key": config.key, "content-type": "application/json" },
+    body: JSON.stringify({ text, model_id: ELEVENLABS_MODEL }),
     signal: timeLimit(signal),
   });
   return response.ok ? response.body : null;
@@ -316,61 +332,4 @@ async function googleSpeech(config: Extract<SpeechConfig, { provider: "google" }
       cancelled = true;
     },
   });
-}
-
-/** Where the samples start in a WAV stream; null when more bytes are needed, 0 when there is no header. */
-export function wavDataStart(bytes: Uint8Array): number | null {
-  const tag = (at: number) => String.fromCharCode(...bytes.subarray(at, at + 4));
-  if (bytes.length >= 4 && tag(0) !== "RIFF") return 0;
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  for (let at = 12; at + 8 <= bytes.length; ) {
-    if (tag(at) === "data") return at + 8;
-    const size = view.getUint32(at + 4, true);
-    at += 8 + size + (size % 2);
-  }
-  return null;
-}
-
-/** A header longer than this is not one we understand. */
-const MAX_HEADER = 4096;
-
-/** Raw samples, whether or not the stream starts with a WAV header. */
-export function samplesOnly(stream: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> {
-  let held: Uint8Array | null = new Uint8Array(0);
-  return stream.pipeThrough(
-    new TransformStream<Uint8Array, Uint8Array>({
-      transform(chunk, controller) {
-        if (!held) return controller.enqueue(chunk);
-        const joined = new Uint8Array(held.length + chunk.length);
-        joined.set(held);
-        joined.set(chunk, held.length);
-        const start = wavDataStart(joined);
-        if (start === null) {
-          if (joined.length > MAX_HEADER) return controller.error(new Error("Unexpected audio"));
-          held = joined;
-          return;
-        }
-        held = null;
-        if (joined.length > start) controller.enqueue(joined.slice(start));
-      },
-    }),
-  );
-}
-
-async function deepgramSpeech(config: Extract<SpeechConfig, { provider: "deepgram" }>, text: string, signal: AbortSignal | undefined, fetchImpl: typeof fetch) {
-  const query = new URLSearchParams({
-    model: config.voice,
-    encoding: "linear16",
-    sample_rate: String(config.sampleRate),
-    container: "none",
-    // Coaching text must not be used to improve Deepgram's models.
-    mip_opt_out: "true",
-  });
-  const response = await fetchImpl(`https://api.deepgram.com/v1/speak?${query}`, {
-    method: "POST",
-    headers: { authorization: `Token ${config.key}`, "content-type": "application/json" },
-    body: JSON.stringify({ text }),
-    signal: timeLimit(signal),
-  });
-  return response.ok && response.body ? samplesOnly(response.body) : null;
 }

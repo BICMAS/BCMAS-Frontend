@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import type { CoachId } from "./coach-avatar";
 import { type AvatarDriver, type AvatarProvider, createAvatarDriver } from "./avatar-drivers";
 
 export type VideoCoachStatus = "off" | "connecting" | "on";
@@ -28,14 +29,19 @@ const MESSAGES = {
  * The video coach (trial; Simli or HeyGen LiveAvatar, chosen on the server). It only speaks replies
  * the AI coach has already written. Provider details live in avatar-drivers.ts.
  */
-/** `minutes`: an interview's planned length, so its session is long enough (the coach's is 10 minutes). */
-export function useVideoCoach(role: VideoRole = "coach", minutes?: number) {
+/**
+ * `minutes`: an interview's planned length, so its session is long enough (the coach's is 10 minutes).
+ * `coach`: the female or male coach; used only when the server offers the choice (`coachChoice`).
+ */
+export function useVideoCoach(role: VideoRole = "coach", minutes?: number, coach?: CoachId) {
   const MESSAGE = MESSAGES[role];
   const [available, setAvailable] = useState(false);
   /** Who makes the voice, named in the on-screen note. */
   const [voice, setVoice] = useState<string | null>(null);
   /** Who makes the video, named in the same note. */
   const [provider, setProvider] = useState<AvatarProvider | null>(null);
+  /** Whether a female and a male coach are both set up. */
+  const [coachChoice, setCoachChoice] = useState(false);
   const [status, setStatus] = useState<VideoCoachStatus>("off");
   const [speaking, setSpeaking] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -44,16 +50,19 @@ export function useVideoCoach(role: VideoRole = "coach", minutes?: number) {
   const client = useRef<AvatarDriver | null>(null);
   const attempt = useRef(0);
   const speech = useRef<AbortController | null>(null);
+  /** The coach the running session was started with, so the voice always matches the face. */
+  const sessionCoach = useRef<CoachId | undefined>(undefined);
 
   useEffect(() => {
     let cancelled = false;
     fetch("/api/avatar/session")
-      .then((r) => (r.ok ? (r.json() as Promise<{ available?: boolean; voice?: string | null; provider?: AvatarProvider | null }>) : null))
+      .then((r) => (r.ok ? (r.json() as Promise<{ available?: boolean; voice?: string | null; provider?: AvatarProvider | null; coachChoice?: boolean }>) : null))
       .then((body) => {
         if (cancelled) return;
         setAvailable(body?.available === true);
         setVoice(body?.voice ?? null);
         setProvider(body?.provider ?? null);
+        setCoachChoice(body?.coachChoice === true);
       })
       .catch(() => {
         /* Not available: the coach portrait stays. */
@@ -95,13 +104,14 @@ export function useVideoCoach(role: VideoRole = "coach", minutes?: number) {
     release();
     const id = attempt.current;
     const isCurrent = () => attempt.current === id;
+    sessionCoach.current = coachChoice ? coach : undefined;
     setError(null);
     setStatus("connecting");
     try {
       const response = await fetch("/api/avatar/session", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(role === "interviewer" ? { purpose: "interview", minutes } : { purpose: "coach" }),
+        body: JSON.stringify(role === "interviewer" ? { purpose: "interview", minutes } : { purpose: "coach", coach: sessionCoach.current }),
       });
       if (!response.ok) throw new Error(response.status === 429 ? "limit" : "start");
       const { token, provider } = (await response.json()) as { token: string; provider?: AvatarProvider };
@@ -126,7 +136,7 @@ export function useVideoCoach(role: VideoRole = "coach", minutes?: number) {
       setStatus("off");
       setError(e instanceof Error && e.message === "limit" ? MESSAGE.limit : MESSAGE.start);
     }
-  }, [release, MESSAGE, role, minutes]);
+  }, [release, MESSAGE, role, minutes, coach, coachChoice]);
 
   /** Stops the current sentence, keeping the session. */
   const interrupt = useCallback(() => {
@@ -154,7 +164,7 @@ export function useVideoCoach(role: VideoRole = "coach", minutes?: number) {
       const response = await fetch("/api/avatar/speech", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ text }),
+        body: JSON.stringify({ text, coach: sessionCoach.current }),
         signal: controller.signal,
       });
       if (!response.ok || !response.body) throw new Error("voice");
@@ -186,7 +196,7 @@ export function useVideoCoach(role: VideoRole = "coach", minutes?: number) {
     }
   }, [MESSAGE]);
 
-  return { available, voice, provider, status, speaking, error, videoRef, audioRef, start, stop, speak, interrupt };
+  return { available, coachChoice, voice, provider, status, speaking, error, videoRef, audioRef, start, stop, speak, interrupt };
 }
 
 export type VideoCoach = ReturnType<typeof useVideoCoach>;

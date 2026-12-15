@@ -6,11 +6,10 @@ vi.mock("next/server", () => ({ connection: async () => {} }));
 import { GET as availability, POST as startSession } from "@/app/api/avatar/session/route";
 import { POST as speak } from "@/app/api/avatar/speech/route";
 
-import { avatarConfig, createAvatarSession, createHeygenSession, createSimliSession, HEYGEN_SANDBOX_AVATAR, isSameOrigin, sessionRequest, sessionSeconds, resetAllowance, samplesOnly, speechMarkup, splitForSpeech, synthesise, wavSamples } from "./index";
+import { avatarConfig, coachConfig, createAvatarSession, createHeygenSession, createSimliSession, HEYGEN_SANDBOX_AVATAR, isSameOrigin, offersCoachChoice, sessionRequest, sessionSeconds, resetAllowance, splitForSpeech, synthesise, wavSamples } from "./index";
 
 const ENV = { NODE_ENV: "development", AVATAR_PROVIDER: "simli", SIMLI_API_KEY: "simli-secret", AVATAR_VOICE: "google", GOOGLE_TTS_API_KEY: "google-secret" };
-const DEEPGRAM = { ...ENV, AVATAR_VOICE: undefined, DEEPGRAM_API_KEY: "deepgram-secret" };
-const AZURE = { ...ENV, AVATAR_VOICE: "azure", AZURE_SPEECH_KEY: "azure-secret", AZURE_SPEECH_REGION: "westeurope" };
+const ELEVENLABS = { ...ENV, AVATAR_VOICE: undefined, ELEVENLABS_API_KEY: "elevenlabs-secret" };
 const AVATAR_ID = "0c1d2e3f-4a5b-4c6d-8e7f-901234567890";
 const HEYGEN = { ...ENV, AVATAR_PROVIDER: "heygen", SIMLI_API_KEY: undefined, LIVEAVATAR_API_KEY: "heygen-secret", LIVEAVATAR_AVATAR_ID: AVATAR_ID };
 
@@ -44,21 +43,18 @@ afterEach(() => {
 describe("Avatar settings", () => {
   it("is off in production, without a provider, or with missing or odd settings", () => {
     expect(avatarConfig(ENV)).toMatchObject({ speech: { provider: "google", voice: "en-GB-Neural2-A" } });
-    expect(avatarConfig(AZURE)).toMatchObject({ speech: { provider: "azure", voice: "en-NG-EzinneNeural" } });
     expect(avatarConfig({ ...ENV, AVATAR_VOICE: "other" })).toBeNull();
-    expect(avatarConfig(DEEPGRAM)).toMatchObject({ speech: { provider: "deepgram", voice: "aura-2-pandora-en" } });
-    expect(avatarConfig({ ...DEEPGRAM, DEEPGRAM_VOICE: "aura-2-draco-en" })).toMatchObject({ speech: { voice: "aura-2-draco-en" } });
-    expect(avatarConfig({ ...DEEPGRAM, DEEPGRAM_VOICE: "x&model=y" })).toBeNull();
-    expect(avatarConfig({ ...DEEPGRAM, AVATAR_VOICE: "deepgram", DEEPGRAM_API_KEY: "" })).toBeNull();
-    expect(avatarConfig({ ...DEEPGRAM, DEEPGRAM_API_KEY: "" }, "win32")).toMatchObject({ speech: { provider: "windows" } });
-    expect(avatarConfig({ ...DEEPGRAM, DEEPGRAM_API_KEY: "" }, "linux")).toBeNull();
+    expect(avatarConfig({ ...ENV, AVATAR_VOICE: undefined })).toMatchObject({ speech: { provider: "google" } });
+    expect(avatarConfig({ ...ENV, GOOGLE_TTS_VOICE: "x" })).toBeNull();
+    expect(avatarConfig(ELEVENLABS)).toMatchObject({ speech: { provider: "elevenlabs", voice: "JBFqnCBsd6RMkjVDRZzb" } });
+    expect(avatarConfig({ ...ELEVENLABS, AVATAR_VOICE: "google" })).toMatchObject({ speech: { provider: "google" } });
+    expect(avatarConfig({ ...ELEVENLABS, ELEVENLABS_VOICE_ID: "abc123XYZ" })).toMatchObject({ speech: { voice: "abc123XYZ" } });
+    expect(avatarConfig({ ...ELEVENLABS, ELEVENLABS_VOICE_ID: "../voices?x=y" })).toBeNull();
+    expect(avatarConfig({ ...ELEVENLABS, AVATAR_VOICE: "elevenlabs", ELEVENLABS_API_KEY: "" })).toBeNull();
     expect(avatarConfig({ ...ENV, GOOGLE_TTS_API_KEY: "" })).toBeNull();
-    expect(avatarConfig({ ...AZURE, AZURE_SPEECH_KEY: "" })).toBeNull();
     expect(avatarConfig({ ...ENV, NODE_ENV: "production" })).toBeNull();
     expect(avatarConfig({ ...ENV, AVATAR_PROVIDER: undefined })).toBeNull();
     expect(avatarConfig({ ...ENV, SIMLI_API_KEY: "" })).toBeNull();
-    expect(avatarConfig({ ...AZURE, AZURE_SPEECH_REGION: "evil.example/" })).toBeNull();
-    expect(avatarConfig({ ...AZURE, AZURE_SPEECH_VOICE: 'x"><y' })).toBeNull();
   });
 
   it("accepts only this app's own pages", () => {
@@ -66,17 +62,10 @@ describe("Avatar settings", () => {
     expect(isSameOrigin(request("/x", undefined, "http://evil"))).toBe(false);
     expect(isSameOrigin(new Request("http://app/x"))).toBe(false);
   });
-
-  it("escapes the reply in the speech request", () => {
-    const xml = speechMarkup('Tom & <break time="9s"/> \u0000ok', "en-NG-EzinneNeural");
-    expect(xml).toContain("Tom &amp; &lt;break time=&quot;9s&quot;/&gt;");
-    expect(xml).not.toContain("\u0000");
-    expect(xml).toContain('xml:lang="en-NG"');
-  });
 });
 
 describe("Providers", () => {
-  it("asks Simli for a short session and Azure for the audio format Simli takes", async () => {
+  it("asks Simli for a short session", async () => {
     const config = avatarConfig(ENV)!;
     if (config.provider !== "simli") throw new Error("expected Simli");
     const simli = vi.fn(async () => Response.json({ session_token: "t1" }));
@@ -84,11 +73,6 @@ describe("Providers", () => {
     const [url, init] = simli.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe("https://api.simli.ai/compose/token");
     expect(JSON.parse(String(init.body))).toMatchObject({ maxSessionLength: 600, maxIdleTime: 120 });
-    const azure = vi.fn(async () => new Response("pcm"));
-    await synthesise(avatarConfig(AZURE)!.speech, "Hello", undefined, azure as unknown as typeof fetch);
-    const [azureUrl, azureInit] = azure.mock.calls[0] as unknown as [string, RequestInit];
-    expect(azureUrl).toBe("https://westeurope.tts.speech.microsoft.com/cognitiveservices/v1");
-    expect(new Headers(azureInit.headers).get("X-Microsoft-OutputFormat")).toBe("raw-16khz-16bit-mono-pcm");
   });
 });
 
@@ -121,13 +105,9 @@ describe("HeyGen LiveAvatar", () => {
   });
 
   it("makes every voice at 24 kHz", async () => {
-    const deepgram = vi.fn(async () => new Response(new Uint8Array([1, 1])));
-    await synthesise(avatarConfig({ ...HEYGEN, AVATAR_VOICE: undefined, DEEPGRAM_API_KEY: "d" })!.speech, "Hi", undefined, deepgram as unknown as typeof fetch);
-    expect(new URL((deepgram.mock.calls[0] as unknown as [string])[0]).searchParams.get("sample_rate")).toBe("24000");
-    const azure = vi.fn(async () => new Response("pcm"));
-    await synthesise(avatarConfig({ ...HEYGEN, ...AZURE, AVATAR_PROVIDER: "heygen" })!.speech, "Hi", undefined, azure as unknown as typeof fetch);
-    const azureInit = (azure.mock.calls[0] as unknown as [string, RequestInit])[1];
-    expect(new Headers(azureInit.headers).get("X-Microsoft-OutputFormat")).toBe("raw-24khz-16bit-mono-pcm");
+    const elevenlabs = vi.fn(async () => new Response(new Uint8Array([1, 1])));
+    await synthesise(avatarConfig({ ...HEYGEN, AVATAR_VOICE: "elevenlabs", ELEVENLABS_API_KEY: "e" })!.speech, "Hi", undefined, elevenlabs as unknown as typeof fetch);
+    expect(new URL((elevenlabs.mock.calls[0] as unknown as [string])[0]).searchParams.get("output_format")).toBe("pcm_24000");
     const google = vi.fn(async (_url: string, init: RequestInit) => {
       expect(JSON.parse(String(init.body)).audioConfig.sampleRateHertz).toBe(24_000);
       return Response.json({ audioContent: Buffer.from([2, 2]).toString("base64") });
@@ -138,7 +118,7 @@ describe("HeyGen LiveAvatar", () => {
 
   it("hands out a HeyGen token through the same route, never the key", async () => {
     for (const [k, v] of Object.entries(HEYGEN)) vi.stubEnv(k, v ?? "");
-    expect(await (await availability()).json()).toEqual({ available: true, provider: "heygen", voice: "Google Cloud" });
+    expect(await (await availability()).json()).toEqual({ available: true, provider: "heygen", voice: "Google Cloud", coachChoice: false });
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ code: 100, data: { session_id: "s", session_token: "t2" } })));
     const text = await (await startSession(request("/api/avatar/session"))).text();
     expect(JSON.parse(text)).toEqual({ token: "t2", provider: "heygen" });
@@ -199,55 +179,20 @@ describe("Session length", () => {
   });
 });
 
-describe("Deepgram voice", () => {
-  const chunks = (...parts: number[][]) =>
-    new ReadableStream<Uint8Array>({
-      start(controller) {
-        parts.forEach((p) => controller.enqueue(new Uint8Array(p)));
-        controller.close();
-      },
-    });
-  const read = async (stream: ReadableStream<Uint8Array> | null) => [...new Uint8Array(await new Response(stream).arrayBuffer())];
-
-  it("asks for 16 kHz samples, opts out of model improvement and keeps the key in a header", async () => {
-    const deepgram = vi.fn(async () => new Response(new Uint8Array([7, 7, 7, 7])));
-    const stream = await synthesise(avatarConfig(DEEPGRAM)!.speech, "Hello", undefined, deepgram as unknown as typeof fetch);
-    expect(await read(stream)).toEqual([7, 7, 7, 7]);
-    const [url, init] = deepgram.mock.calls[0] as unknown as [string, RequestInit];
-    const { origin, pathname, searchParams } = new URL(url);
-    expect(origin + pathname).toBe("https://api.deepgram.com/v1/speak");
-    expect(Object.fromEntries(searchParams)).toEqual({
-      model: "aura-2-pandora-en",
-      encoding: "linear16",
-      sample_rate: "16000",
-      container: "none",
-      mip_opt_out: "true",
-    });
-    expect(new Headers(init.headers).get("authorization")).toBe("Token deepgram-secret");
-    expect(url).not.toContain("secret");
+describe("ElevenLabs voice", () => {
+  it("streams 16 kHz samples and keeps the key in a header", async () => {
+    const elevenlabs = vi.fn(async () => new Response(new Uint8Array([7, 7, 7, 7])));
+    const stream = await synthesise(avatarConfig(ELEVENLABS)!.speech, "Hello", undefined, elevenlabs as unknown as typeof fetch);
+    expect([...new Uint8Array(await new Response(stream).arrayBuffer())]).toEqual([7, 7, 7, 7]);
+    const [url, init] = elevenlabs.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("https://api.elevenlabs.io/v1/text-to-speech/JBFqnCBsd6RMkjVDRZzb/stream?output_format=pcm_16000");
+    expect(new Headers(init.headers).get("xi-api-key")).toBe("elevenlabs-secret");
+    expect(JSON.parse(String(init.body))).toEqual({ text: "Hello", model_id: "eleven_flash_v2_5" });
   });
 
-  it("removes a WAV header wherever the stream is cut, and keeps headerless audio", async () => {
-    const file = [...wav([1, 2, 3, 4, 5, 6])];
-    for (const cut of [1, 3, 4, 20, 43, 44, 45, 48]) {
-      expect(await read(samplesOnly(chunks(file.slice(0, cut), file.slice(cut))))).toEqual([1, 2, 3, 4, 5, 6]);
-    }
-    expect(await read(samplesOnly(chunks([9, 8], [7, 6, 5, 4])))).toEqual([9, 8, 7, 6, 5, 4]);
-  });
-
-  it("returns nothing when Deepgram refuses", async () => {
-    const bad = vi.fn(async () => Response.json({ err_code: "INVALID_AUTH" }, { status: 401 }));
-    expect(await synthesise(avatarConfig(DEEPGRAM)!.speech, "Hi", undefined, bad as unknown as typeof fetch)).toBeNull();
-  });
-});
-
-describe.runIf(process.platform === "win32")("Windows voice", () => {
-  it("speaks quotes and symbols as text, as raw samples", { timeout: 40_000 }, async () => {
-    const stream = await synthesise({ provider: "windows", sampleRate: 16_000 }, 'Well done. "$(exit 1)"; <break/> & naïve');
-    const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
-    expect(bytes.length).toBeGreaterThan(16_000);
-    expect(bytes.length % 2).toBe(0);
-    expect(String.fromCharCode(...bytes.subarray(0, 4))).not.toBe("RIFF");
+  it("returns nothing when ElevenLabs refuses", async () => {
+    const bad = vi.fn(async () => Response.json({ detail: "invalid key" }, { status: 401 }));
+    expect(await synthesise(avatarConfig(ELEVENLABS)!.speech, "Hi", undefined, bad as unknown as typeof fetch)).toBeNull();
   });
 });
 
@@ -293,7 +238,7 @@ describe("Google voice", () => {
 describe("Routes", () => {
   it("says who makes the voice, without keys", async () => {
     const response = await availability();
-    expect(await response.json()).toEqual({ available: true, provider: "simli", voice: "Google Cloud" });
+    expect(await response.json()).toEqual({ available: true, provider: "simli", voice: "Google Cloud", coachChoice: false });
   });
 
   it("returns only the session token, never a key", async () => {
@@ -305,7 +250,7 @@ describe("Routes", () => {
   });
 
   it("refuses other origins, production and provider errors", async () => {
-    const provider = vi.fn(async () => new Response("bad key azure-secret", { status: 401 }));
+    const provider = vi.fn(async () => new Response("bad key google-secret", { status: 401 }));
     vi.stubGlobal("fetch", provider);
     expect((await startSession(request("/api/avatar/session", undefined, "http://evil"))).status).toBe(403);
     expect((await speak(request("/api/avatar/speech", { text: "Hi" }, "http://evil"))).status).toBe(403);
@@ -323,5 +268,52 @@ describe("Routes", () => {
     expect((await speak(request("/api/avatar/speech", { text: "x".repeat(2001) }))).status).toBe(400);
     for (let i = 0; i < 20; i += 1) expect((await startSession(request("/api/avatar/session"))).status).toBe(200);
     expect((await startSession(request("/api/avatar/session"))).status).toBe(429);
+  });
+});
+
+describe("Choice of coach", () => {
+  const CHOICE = {
+    ...ELEVENLABS,
+    SIMLI_FACE_ID_FEMALE: "face-f",
+    SIMLI_FACE_ID_MALE: "face-m",
+    ELEVENLABS_VOICE_ID_FEMALE: "voicef",
+    ELEVENLABS_VOICE_ID_MALE: "voicem",
+  };
+
+  it("is offered only when both coaches have a face and a voice", () => {
+    expect(offersCoachChoice(CHOICE)).toBe(true);
+    expect(offersCoachChoice(ENV)).toBe(false);
+    for (const missing of ["SIMLI_FACE_ID_FEMALE", "SIMLI_FACE_ID_MALE", "ELEVENLABS_VOICE_ID_FEMALE", "ELEVENLABS_VOICE_ID_MALE"]) {
+      expect(offersCoachChoice({ ...CHOICE, [missing]: "" })).toBe(false);
+    }
+    expect(offersCoachChoice({ ...CHOICE, ELEVENLABS_VOICE_ID_MALE: "../x" })).toBe(false);
+    expect(offersCoachChoice({ ...CHOICE, NODE_ENV: "production" })).toBe(false);
+  });
+
+  it("works with HeyGen and Google, but not with HeyGen's single test avatar", () => {
+    const heygen = { ...HEYGEN, LIVEAVATAR_AVATAR_ID_FEMALE: AVATAR_ID, LIVEAVATAR_AVATAR_ID_MALE: HEYGEN_SANDBOX_AVATAR, GOOGLE_TTS_VOICE_FEMALE: "en-GB-Neural2-A", GOOGLE_TTS_VOICE_MALE: "en-GB-Neural2-B" };
+    expect(coachConfig("male", heygen)).toMatchObject({ avatarId: HEYGEN_SANDBOX_AVATAR, speech: { voice: "en-GB-Neural2-B" } });
+    expect(offersCoachChoice({ ...heygen, LIVEAVATAR_SANDBOX: "true" })).toBe(false);
+  });
+
+  it("matches the face and voice to the coach, and otherwise uses the shared settings", () => {
+    expect(coachConfig("female", CHOICE)).toMatchObject({ faceId: "face-f", speech: { voice: "voicef" } });
+    expect(coachConfig("male", CHOICE)).toMatchObject({ faceId: "face-m", speech: { voice: "voicem" } });
+    expect(coachConfig(undefined, CHOICE)).toEqual(avatarConfig(CHOICE));
+    expect(coachConfig("male", ELEVENLABS)).toEqual(avatarConfig(ELEVENLABS));
+  });
+
+  it("uses the choice in the routes for coaching, never for interviews or unknown values", async () => {
+    for (const [k, v] of Object.entries({ ...CHOICE, AVATAR_VOICE: "elevenlabs" })) vi.stubEnv(k, v ?? "");
+    vi.stubEnv("SIMLI_FACE_ID", "face-shared");
+    expect(await (await availability()).json()).toMatchObject({ coachChoice: true });
+    const provider = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(async () => Response.json({ session_token: "t" }));
+    vi.stubGlobal("fetch", provider);
+    await startSession(request("/api/avatar/session", { purpose: "coach", coach: "male" }));
+    await startSession(request("/api/avatar/session", { purpose: "interview", coach: "male" }));
+    await startSession(request("/api/avatar/session", { purpose: "coach", coach: "other" }));
+    expect(provider.mock.calls.map(([, init]) => JSON.parse(String(init.body)).faceId)).toEqual(["face-m", "face-shared", "face-shared"]);
+    await speak(request("/api/avatar/speech", { text: "Hi", coach: "male" }));
+    expect(provider.mock.calls.at(-1)![0]).toContain("/voicem/stream");
   });
 });

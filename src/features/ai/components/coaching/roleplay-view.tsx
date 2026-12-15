@@ -44,8 +44,9 @@ function RoleplayPanel({ initial, onChange }: { initial: CoachSession; onChange:
   const active = initial.status === "active";
   const speech = useCoachSpeech({ pitch: 0.95 });
   const [listening, setListening] = useState(false);
-  const video = useVideoCoach();
-  // There is one video face, so only characters who share its portrait can appear on video.
+  // Only characters who share the female coach's portrait can appear on video, so they always use her
+  // face and voice, whichever coach the employee chose.
+  const video = useVideoCoach("coach", undefined, "female");
   const hasVideo = video.available && initial.persona.avatar_url === AI_COACH.imageUrl;
   const videoOn = video.status === "on";
   const { interrupt: interruptVideo, speak: speakOnVideo, stop: stopVideo } = video;

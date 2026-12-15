@@ -2,6 +2,7 @@ import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { CoachWelcome } from "../components/coaching/coaching-dashboard";
 import { ConversationView } from "../components/coaching/conversation-view";
 import { RoleplayView } from "../components/coaching/roleplay-view";
 import { mockClient, renderWithAi } from "../testing";
@@ -81,6 +82,7 @@ vi.mock("@heygen/liveavatar-web-sdk", () => ({
 }));
 
 let available = true;
+let coachChoice = false;
 let provider: "simli" | "heygen" | undefined;
 let spoken: string[] = [];
 const route = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
@@ -88,13 +90,16 @@ const route = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
     spoken.push((JSON.parse(String(init?.body)) as { text: string }).text);
     return new Response(new Uint8Array(13_001));
   }
-  return init?.method === "POST" ? Response.json({ token: "t1", provider }) : Response.json({ available, provider, voice: "Google Cloud" });
+  return init?.method === "POST" ? Response.json({ token: "t1", provider }) : Response.json({ available, provider, voice: "Google Cloud", coachChoice });
 });
 
 beforeEach(() => {
   Object.assign(simli, { handlers: {}, sent: [], started: 0, stopped: 0, cleared: 0, fail: false });
   Object.assign(heygen, { handlers: {}, messages: [], token: "", config: null, started: 0, stopped: 0, attached: 0 });
   available = true;
+  coachChoice = false;
+  window.localStorage.clear();
+  route.mockClear();
   provider = undefined;
   spoken = [];
   vi.stubGlobal("fetch", route);
@@ -179,6 +184,54 @@ describe("Video coach", () => {
     const before = simli.stopped;
     unmount();
     expect(simli.stopped).toBe(before + 1);
+  });
+});
+
+describe("Choice of coach", () => {
+  const bodies = (path: string) =>
+    route.mock.calls.filter(([url, init]) => String(url).endsWith(path) && init?.method === "POST").map(([, init]) => JSON.parse(String(init!.body)) as { coach?: string });
+
+  it("is hidden when only one coach is set up, even if a male coach was chosen before", async () => {
+    window.localStorage.setItem("bcms-coach", "male");
+    await open();
+    await userEvent.click(await screen.findByRole("button", { name: "Start video coach" }));
+    expect(screen.queryByRole("radiogroup", { name: "Choose your coach" })).toBeNull();
+    expect(screen.getByRole("region", { name: /Amara, Your AI development coach/ })).toBeTruthy();
+    expect(bodies("/session")).toEqual([{ purpose: "coach" }]);
+  });
+
+  it("changes the name, face and voice, and cannot be changed during a session", async () => {
+    coachChoice = true;
+    await open();
+    await userEvent.click(await screen.findByRole("radio", { name: "David (male)" }));
+    expect(screen.getByRole("region", { name: /David, Your AI development coach/ })).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Start video coach" }));
+    await screen.findByRole("button", { name: "Stop video coach" });
+    expect(bodies("/session")).toEqual([{ purpose: "coach", coach: "male" }]);
+    expect(screen.queryByRole("radiogroup", { name: "Choose your coach" })).toBeNull();
+    await userEvent.type(screen.getByLabelText("Message"), "Hello{Enter}");
+    await waitFor(() => expect(bodies("/speech")).toMatchObject([{ coach: "male" }]));
+  });
+
+  it("can be made on the coaching home page and is remembered in the conversation", async () => {
+    coachChoice = true;
+    const home = renderWithAi(<CoachWelcome firstName="Ada" />, mockClient());
+    await userEvent.click(await screen.findByRole("radio", { name: "David (male)" }));
+    expect(screen.getByText(/Hi Ada, I'm David/)).toBeTruthy();
+    home.unmount();
+    await open();
+    expect(await screen.findByRole("region", { name: /David, Your AI development coach/ })).toBeTruthy();
+  });
+
+  it("keeps a role-play character's own face and voice", async () => {
+    coachChoice = true;
+    window.localStorage.setItem("bcms-coach", "male");
+    const client = mockClient();
+    const scenario = (await client.listScenarios()).find((s) => s.persona.name === "Dana Okafor")!;
+    const session = await client.startSession(scenario.scenario_id);
+    renderWithAi(<RoleplayView sessionId={session.session_id} />, client);
+    await userEvent.click(await screen.findByRole("button", { name: "Start video coach" }));
+    await waitFor(() => expect(bodies("/session")).toEqual([{ purpose: "coach", coach: "female" }]));
   });
 });
 
