@@ -10,9 +10,19 @@ import type { Viseme } from "./coach-voice";
 export const AI_COACH = {
   name: "Amara",
   role: "Your AI development coach",
-  /** A still of the video coach's face. Replace it when SIMLI_FACE_ID or LIVEAVATAR_AVATAR_ID changes. */
+  /** A still of the video coach's face. Replace it when SIMLI_FACE_ID(_FEMALE) or LIVEAVATAR_AVATAR_ID(_FEMALE) changes. */
   imageUrl: "/coach/amara.jpg",
 } as const;
+
+export type CoachId = "female" | "male";
+export type CoachProfile = { name: string; role: string; imageUrl: string | null };
+
+/** The coaches an employee can choose between when both are set up on the server. */
+export const COACHES: Record<CoachId, CoachProfile> = {
+  female: AI_COACH,
+  // Illustrated until there is a still of the male video face (SIMLI_FACE_ID_MALE) in public/coach.
+  male: { name: "David", role: AI_COACH.role, imageUrl: null },
+};
 
 const SKIN = ["#8d5524", "#c68642", "#e0ac69", "#f1c27d", "#a0662f", "#6b4423"];
 const HAIR = ["#1f1a17", "#3b2a20", "#5a3825", "#2c2c2c", "#7a4b2a"];
