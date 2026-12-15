@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils";
 import { useAiAction, useAiQuery } from "../../hooks/use-ai-query";
 import { AiDataRegion, AiDisclaimer, AiInlineError } from "../shared/ai-states";
 import { AI_COACH, COACHES, CoachAvatar } from "./coach-avatar";
-import { CoachPicker, useCoachChoiceOffered, useCoachPreference } from "./coach-choice";
+import { CoachPicker, useCoachPreference } from "./coach-choice";
 
 const TREND_SIZE = 5;
 const INSIGHT_LIMIT = 5;
@@ -37,9 +37,8 @@ export function trendPoints(sessions: CoachSessionSummary[]) {
 
 /** The coach greets the employee by name, so the page opens like a conversation. */
 export function CoachWelcome({ firstName }: { firstName?: string }) {
-  const offered = useCoachChoiceOffered();
   const preference = useCoachPreference();
-  const coach = COACHES[offered ? preference.coach : "female"];
+  const coach = COACHES[preference.coach];
   return (
     <section className="flex flex-col items-center gap-4 rounded-2xl border border-border-slate bg-white p-6 shadow-sm sm:flex-row">
       <CoachAvatar name={coach.name} imageUrl={coach.imageUrl} size={72} />
@@ -52,12 +51,9 @@ export function CoachWelcome({ firstName }: { firstName?: string }) {
           conversation in role-play. Turn on my voice in a session to hear me speak, and use the microphone to
           reply out loud.
         </p>
-        {offered ? (
-          <div className="mt-3 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 sm:justify-start">
-            <span className="text-sm font-bold text-navy">Choose your coach</span>
-            <CoachPicker coach={preference.coach} onChoose={preference.choose} />
-          </div>
-        ) : null}
+        <div className="mt-3 flex justify-center sm:justify-start">
+          <CoachPicker coach={preference.coach} onChoose={preference.choose} />
+        </div>
       </div>
     </section>
   );

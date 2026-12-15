@@ -98,7 +98,7 @@ beforeEach(() => {
   Object.assign(heygen, { handlers: {}, messages: [], token: "", config: null, started: 0, stopped: 0, attached: 0 });
   available = true;
   coachChoice = false;
-  window.localStorage.clear();
+  window.localStorage.setItem("bcms-coach", "female"); // a choice outlives a test, also in memory
   route.mockClear();
   provider = undefined;
   spoken = [];
@@ -191,12 +191,26 @@ describe("Choice of coach", () => {
   const bodies = (path: string) =>
     route.mock.calls.filter(([url, init]) => String(url).endsWith(path) && init?.method === "POST").map(([, init]) => JSON.parse(String(init!.body)) as { coach?: string });
 
-  it("is hidden when only one coach is set up, even if a male coach was chosen before", async () => {
-    window.localStorage.setItem("bcms-coach", "male");
+  it("works without video, on the home page and in a conversation", async () => {
+    available = false;
+    const home = renderWithAi(<CoachWelcome firstName="Ada" />, mockClient());
+    await userEvent.click(await screen.findByRole("radio", { name: "David (male)" }));
+    expect(screen.getByText(/Hi Ada, I'm David/)).toBeTruthy();
+    home.unmount();
     await open();
-    await userEvent.click(await screen.findByRole("button", { name: "Start video coach" }));
-    expect(screen.queryByRole("radiogroup", { name: "Choose your coach" })).toBeNull();
+    expect(screen.getByRole("region", { name: /David, Your AI development coach/ })).toBeTruthy();
+    await userEvent.click(screen.getByRole("radio", { name: "Amara (female)" }));
     expect(screen.getByRole("region", { name: /Amara, Your AI development coach/ })).toBeTruthy();
+  });
+
+  it("offers video only with the female coach when a single face is set up", async () => {
+    await open();
+    await screen.findByRole("button", { name: "Start video coach" });
+    await userEvent.click(screen.getByRole("radio", { name: "David (male)" }));
+    expect(screen.queryByRole("button", { name: "Start video coach" })).toBeNull();
+    await userEvent.click(screen.getByRole("radio", { name: "Amara (female)" }));
+    await userEvent.click(screen.getByRole("button", { name: "Start video coach" }));
+    await screen.findByRole("button", { name: "Stop video coach" });
     expect(bodies("/session")).toEqual([{ purpose: "coach" }]);
   });
 
@@ -211,16 +225,6 @@ describe("Choice of coach", () => {
     expect(screen.queryByRole("radiogroup", { name: "Choose your coach" })).toBeNull();
     await userEvent.type(screen.getByLabelText("Message"), "Hello{Enter}");
     await waitFor(() => expect(bodies("/speech")).toMatchObject([{ coach: "male" }]));
-  });
-
-  it("can be made on the coaching home page and is remembered in the conversation", async () => {
-    coachChoice = true;
-    const home = renderWithAi(<CoachWelcome firstName="Ada" />, mockClient());
-    await userEvent.click(await screen.findByRole("radio", { name: "David (male)" }));
-    expect(screen.getByText(/Hi Ada, I'm David/)).toBeTruthy();
-    home.unmount();
-    await open();
-    expect(await screen.findByRole("region", { name: /David, Your AI development coach/ })).toBeTruthy();
   });
 
   it("keeps a role-play character's own face and voice", async () => {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
@@ -48,35 +48,18 @@ export function useCoachPreference() {
   return { coach, choose };
 }
 
-/** Whether the server has both a female and a male coach set up. */
-export function useCoachChoiceOffered() {
-  const [offered, setOffered] = useState(false);
-  useEffect(() => {
-    let cancelled = false;
-    fetch("/api/avatar/session")
-      .then((r) => (r.ok ? (r.json() as Promise<{ coachChoice?: boolean }>) : null))
-      .then((body) => {
-        if (!cancelled) setOffered(body?.coachChoice === true);
-      })
-      .catch(() => {
-        /* Not available: there is one coach. */
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-  return offered;
-}
-
 export function CoachPicker({ coach, onChoose }: { coach: CoachId; onChoose: (coach: CoachId) => void }) {
   return (
-    <RadioGroup aria-label="Choose your coach" value={coach} onValueChange={(value) => onChoose(value as CoachId)} className="flex w-auto flex-wrap gap-4">
-      {(Object.keys(COACHES) as CoachId[]).map((id) => (
-        <Label key={id} className="cursor-pointer text-sm text-navy">
-          <RadioGroupItem value={id} aria-label={`${COACHES[id].name} (${id})`} />
-          {COACHES[id].name} ({id})
-        </Label>
-      ))}
-    </RadioGroup>
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+      <span className="text-sm font-bold text-navy">Choose your coach</span>
+      <RadioGroup aria-label="Choose your coach" value={coach} onValueChange={(value) => onChoose(value as CoachId)} className="flex w-auto flex-wrap gap-4">
+        {(Object.keys(COACHES) as CoachId[]).map((id) => (
+          <Label key={id} className="cursor-pointer text-sm text-navy">
+            <RadioGroupItem value={id} aria-label={`${COACHES[id].name} (${id})`} />
+            {COACHES[id].name} ({id})
+          </Label>
+        ))}
+      </RadioGroup>
+    </div>
   );
 }
