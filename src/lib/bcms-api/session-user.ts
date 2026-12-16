@@ -8,4 +8,8 @@ export type SessionUser = MockUser & {
   organisationName: string;
   /** Codes of the features switched on for their organisation, e.g. "ld_library". Null when BCMS does not say. */
   features?: string[] | null;
+  /** What their access role allows, e.g. "employees.manage". Missing when BCMS does not say. */
+  permissions?: string[];
+  /** Their employee record, when their account is linked to one. */
+  employeeId?: string;
 };

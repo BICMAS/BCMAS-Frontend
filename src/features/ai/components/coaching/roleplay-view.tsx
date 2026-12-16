@@ -17,6 +17,7 @@ import { AI_COACH, CoachAvatar } from "./coach-avatar";
 import { CoachStage, type CoachPresence } from "./coach-stage";
 import { useCoachSpeech } from "./coach-voice";
 import { useVideoCoach } from "./use-video-coach";
+import { VideoMinutes } from "./video-minutes";
 import { VideoCoachPanel } from "./video-coach-panel";
 
 export function RoleplayView({ sessionId }: { sessionId: string }) {
@@ -139,17 +140,21 @@ function RoleplayPanel({ initial, onChange }: { initial: CoachSession; onChange:
         voice={speech}
       />
       {hasVideo && active ? (
-        <VideoCoachPanel
-          name={initial.persona.name}
-          voice={video.voice}
-          provider={video.provider}
-          status={video.status}
-          error={video.error}
-          videoRef={video.videoRef}
-          audioRef={video.audioRef}
-          start={video.start}
-          stop={video.stop}
-        />
+        <>
+          <VideoCoachPanel
+            name={initial.persona.name}
+            voice={video.voice}
+            provider={video.provider}
+            status={video.status}
+            error={video.error}
+            videoRef={video.videoRef}
+            audioRef={video.audioRef}
+            start={video.start}
+            stop={video.stop}
+          />
+          {/* Counted again after each session. */}
+          <VideoMinutes key={video.status} provider={video.provider} />
+        </>
       ) : null}
       <ChatThread
         messages={initial.messages}

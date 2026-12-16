@@ -17,6 +17,7 @@ import { CoachPicker, useCoachPreference } from "./coach-choice";
 import { CoachStage, type CoachPresence } from "./coach-stage";
 import { useCoachSpeech } from "./coach-voice";
 import { useVideoCoach } from "./use-video-coach";
+import { VideoMinutes } from "./video-minutes";
 import { VideoCoachPanel } from "./video-coach-panel";
 
 export function ConversationView({ conversationId }: { conversationId: string }) {
@@ -136,17 +137,21 @@ function ConversationPanel({
       {/* Not during a video session: its face and voice are fixed until it stops. */}
       {!ended && video.status === "off" ? <CoachPicker coach={preference.coach} onChoose={preference.choose} /> : null}
       {hasVideo && !ended ? (
-        <VideoCoachPanel
-          name={coach.name}
-          voice={video.voice}
-          provider={video.provider}
-          status={video.status}
-          error={video.error}
-          videoRef={video.videoRef}
-          audioRef={video.audioRef}
-          start={video.start}
-          stop={video.stop}
-        />
+        <>
+          <VideoCoachPanel
+            name={coach.name}
+            voice={video.voice}
+            provider={video.provider}
+            status={video.status}
+            error={video.error}
+            videoRef={video.videoRef}
+            audioRef={video.audioRef}
+            start={video.start}
+            stop={video.stop}
+          />
+          {/* Counted again after each session. */}
+          <VideoMinutes key={video.status} provider={video.provider} />
+        </>
       ) : null}
       <ChatThread
         messages={initial.messages}

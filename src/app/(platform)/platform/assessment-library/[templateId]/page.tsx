@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 
+import { LiveSwitch } from "@/components/bcms/live-switch";
+import { LiveTemplate } from "@/features/assessment-library/components/live-templates";
 import { TemplateDetailsView } from "@/features/assessment-library";
 import { PageSuspense } from "@/components/shared/page-suspense";
 
@@ -22,5 +24,5 @@ export default function Page(props: PageProps) {
 
 async function PageContent({ params }: PageProps) {
   const { templateId } = await params;
-  return <TemplateDetailsView templateId={templateId} />;
+  return <LiveSwitch live={<LiveTemplate templateId={templateId} />} sample={<TemplateDetailsView templateId={templateId} />} />;
 }

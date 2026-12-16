@@ -75,4 +75,39 @@ describe("Access roles in User Management", () => {
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('A role named "HR Manager" already exists in this organisation'));
     expect(screen.getByRole("dialog")).toBeTruthy();
   }, 15_000);
+
+  it("edits and deletes a role, but never the built-in one or one in use", async () => {
+    const HR = { id: "r1", name: "HR Manager", description: null, permissions: ["users.view"], isSystem: false, userCount: 0 };
+    const BUSY = { ...HR, id: "r2", name: "Recruiter", userCount: 3 };
+    const changes: [string, string, unknown][] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method) {
+          changes.push([init.method, url, init.body ? JSON.parse(String(init.body)) : null]);
+          return init.method === "DELETE" ? new Response(null, { status: 204 }) : reply({ role: { ...HR, name: "People Manager" } });
+        }
+        return url.endsWith("/permissions") ? reply({ permissions: PERMISSIONS }) : reply({ roles: [ADMIN, HR, BUSY] });
+      }),
+    );
+    render(<AccessRolesPanel />);
+    await userEvent.click(await screen.findByRole("button", { name: "Edit HR Manager" }));
+    expect(screen.queryByRole("button", { name: "Edit Organisation Admin" })).toBeNull();
+    const edit = within(await screen.findByRole("dialog"));
+    await userEvent.clear(edit.getByLabelText("Name"));
+    await userEvent.type(edit.getByLabelText("Name"), "People Manager");
+    await userEvent.click(await edit.findByRole("checkbox", { name: /users\.manage/ }));
+    await userEvent.click(edit.getByRole("button", { name: "Save role" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await userEvent.click(screen.getByRole("button", { name: "Delete Recruiter" }));
+    expect(within(await screen.findByRole("dialog")).getByRole<HTMLButtonElement>("button", { name: "Delete role" }).disabled).toBe(true);
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await userEvent.click(screen.getByRole("button", { name: "Delete HR Manager" }));
+    await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete role" }));
+    await waitFor(() => expect(changes).toHaveLength(2));
+    expect(changes).toEqual([
+      ["PATCH", "/api/bcms/v1/roles/r1", { name: "People Manager", description: null, permissions: ["users.view", "users.manage"] }],
+      ["DELETE", "/api/bcms/v1/roles/r1", null],
+    ]);
+  });
 });

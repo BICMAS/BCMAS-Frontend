@@ -17,6 +17,9 @@ import {
   type AccessRoleField,
 } from "@/features/accounts/services/access-roles";
 import type { BcmsAccessRole, BcmsPermission } from "@/lib/bcms-api";
+import { FormDialog } from "@/components/bcms/dialogs";
+import { bcmsSend } from "@/lib/bcms-client";
+import { useBcmsAction, useCan } from "@/lib/bcms-client/hooks";
 
 type Loaded<T> = { state: "loading" } | { state: "loaded"; value: T } | { state: "failed"; message: string };
 
@@ -27,6 +30,10 @@ type Loaded<T> = { state: "loading" } | { state: "loaded"; value: T } | { state:
 export function AccessRolesPanel() {
   const [roles, setRoles] = useState<Loaded<BcmsAccessRole[]>>({ state: "loading" });
   const [creating, setCreating] = useState(false);
+  const [editing, setEditing] = useState<BcmsAccessRole | null>(null);
+  const [deleting, setDeleting] = useState<BcmsAccessRole | null>(null);
+  const canManage = useCan("roles.manage");
+  const { busy, run } = useBcmsAction();
 
   const load = useCallback(async () => {
     const result = await listBcmsAccessRoles();
@@ -66,9 +73,11 @@ export function AccessRolesPanel() {
           >
             <RefreshCwIcon aria-hidden /> Refresh
           </Button>
-          <Button type="button" size="sm" onClick={() => setCreating(true)}>
-            <PlusIcon aria-hidden /> Create access role
-          </Button>
+          {canManage ? (
+            <Button type="button" size="sm" onClick={() => setCreating(true)}>
+              <PlusIcon aria-hidden /> Create access role
+            </Button>
+          ) : null}
         </div>
       </div>
 
@@ -91,10 +100,22 @@ export function AccessRolesPanel() {
                   </p>
                   {role.description ? <p className="text-xs text-slate-500">{role.description}</p> : null}
                 </div>
+                <div className="flex flex-wrap items-center gap-2 sm:justify-end">
                 <p className="text-xs text-slate-500">
                   {role.isSystem ? "Every permission" : role.permissions.length ? role.permissions.join(", ") : "No permissions"}
                   {role.userCount !== null ? ` · ${role.userCount} ${role.userCount === 1 ? "person" : "people"}` : ""}
                 </p>
+                  {canManage && !role.isSystem ? (
+                    <>
+                      <Button type="button" size="sm" variant="secondary" aria-label={`Edit ${role.name}`} onClick={() => setEditing(role)}>
+                        Edit
+                      </Button>
+                      <Button type="button" size="sm" variant="destructive" aria-label={`Delete ${role.name}`} onClick={() => setDeleting(role)}>
+                        Delete
+                      </Button>
+                    </>
+                  ) : null}
+                </div>
               </li>
             ))}
           </ul>
@@ -102,25 +123,56 @@ export function AccessRolesPanel() {
       ) : null}
 
       {creating ? (
-        <CreateAccessRoleDialog
+        <AccessRoleDialog
           onClose={() => setCreating(false)}
-          onCreated={(role) => {
+          onSaved={(role) => {
             setCreating(false);
             setRoles((current) => (current.state === "loaded" ? { state: "loaded", value: [...current.value, role] } : current));
             void load();
           }}
         />
       ) : null}
+      {editing ? (
+        <AccessRoleDialog
+          role={editing}
+          onClose={() => setEditing(null)}
+          onSaved={() => {
+            setEditing(null);
+            void load();
+          }}
+        />
+      ) : null}
+      {deleting ? (
+        <FormDialog
+          title={`Delete ${deleting.name}?`}
+          description={
+            deleting.userCount
+              ? `${deleting.userCount} ${deleting.userCount === 1 ? "person has" : "people have"} this role. Give them another role first.`
+              : "Nobody has this role. It cannot be brought back."
+          }
+          submitLabel="Delete role"
+          destructive
+          busy={busy}
+          disabled={Boolean(deleting.userCount)}
+          onClose={() => setDeleting(null)}
+          onSubmit={() =>
+            void run(() => bcmsSend("DELETE", `/roles/${deleting.id}`), "Access role deleted").then((reply) => {
+              if (reply.ok) setDeleting(null);
+              void load();
+            })
+          }
+        />
+      ) : null}
     </section>
   );
 }
 
-/** `POST /roles`: a name, an optional description, and the permissions it grants. */
-function CreateAccessRoleDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (role: BcmsAccessRole) => void }) {
+/** `POST /roles`, or `PATCH /roles/{id}` for an existing one: a name, an optional description, and the permissions it grants. */
+function AccessRoleDialog({ role, onClose, onSaved }: { role?: BcmsAccessRole; onClose: () => void; onSaved: (role: BcmsAccessRole) => void }) {
   const [permissions, setPermissions] = useState<Loaded<BcmsPermission[]>>({ state: "loading" });
-  const [name, setName] = useState("");
-  const [description, setDescription] = useState("");
-  const [chosen, setChosen] = useState<string[]>([]);
+  const [name, setName] = useState(role?.name ?? "");
+  const [description, setDescription] = useState(role?.description ?? "");
+  const [chosen, setChosen] = useState<string[]>(role?.permissions ?? []);
   const [errors, setErrors] = useState<Partial<Record<AccessRoleField, string>>>({});
   const [pending, setPending] = useState(false);
 
@@ -144,10 +196,22 @@ function CreateAccessRoleDialog({ onClose, onCreated }: { onClose: () => void; o
     }
     setPending(true);
     try {
-      const result = await createBcmsAccessRole({ name: name.trim(), description: description.trim() || null, permissions: chosen });
+      const input = { name: name.trim(), description: description.trim() || null, permissions: chosen };
+      if (role) {
+        const reply = await bcmsSend<{ role: BcmsAccessRole }>("PATCH", `/roles/${role.id}`, input);
+        if (reply.ok) {
+          toast.success("Access role saved", { description: reply.data.role.name });
+          onSaved(reply.data.role);
+        } else {
+          setErrors(reply.fields);
+          toast.error(reply.message);
+        }
+        return;
+      }
+      const result = await createBcmsAccessRole(input);
       if (result.ok) {
         toast.success("Access role created", { description: result.role.name });
-        onCreated(result.role);
+        onSaved(result.role);
       } else {
         setErrors(result.fields);
         toast.error(result.message);
@@ -162,7 +226,7 @@ function CreateAccessRoleDialog({ onClose, onCreated }: { onClose: () => void; o
       <DialogContent className="sm:max-w-lg">
         <form onSubmit={(e) => void submit(e)} className="space-y-4">
           <DialogHeader>
-            <DialogTitle>Create access role</DialogTitle>
+            <DialogTitle>{role ? `Edit ${role.name}` : "Create access role"}</DialogTitle>
             <DialogDescription>Choose what people with this role may do. You can only grant permissions you hold yourself.</DialogDescription>
           </DialogHeader>
           <Field label="Name" htmlFor="access-role-name" error={errors.name}>
@@ -212,7 +276,7 @@ function CreateAccessRoleDialog({ onClose, onCreated }: { onClose: () => void; o
               Cancel
             </Button>
             <Button type="submit" disabled={pending || permissions.state !== "loaded"}>
-              {pending ? "Creating…" : "Create role"}
+              {role ? (pending ? "Saving…" : "Save role") : pending ? "Creating…" : "Create role"}
             </Button>
           </DialogFooter>
         </form>

@@ -16,12 +16,16 @@ const MESSAGES = {
     start: "The video coach could not start. Your coach is still here in text.",
     ended: "The video coach session ended. You can start it again.",
     voice: "The video coach could not speak that reply. You can read it below.",
+    allowance: "You have used this month's video coach minutes. Your coach is still here in text.",
+    plan: "The video coach is not part of your organisation's plan. Your coach is still here in text.",
   },
   interviewer: {
     limit: "The video interviewer has reached its trial limit. Please try again later.",
     start: "The video interviewer could not start. You can carry on with the questions on screen.",
     ended: "The video interviewer session ended. You can start it again; your answers are kept.",
     voice: "The video interviewer could not read that question. You can read it on screen.",
+    allowance: "The video interviewer has no minutes left. You can carry on with the questions on screen.",
+    plan: "The video interviewer is not available. You can carry on with the questions on screen.",
   },
 } as const;
 
@@ -55,7 +59,7 @@ export function useVideoCoach(role: VideoRole = "coach", minutes?: number, coach
 
   useEffect(() => {
     let cancelled = false;
-    fetch("/api/avatar/session")
+    fetch(role === "interviewer" ? "/api/avatar/session?purpose=interview" : "/api/avatar/session")
       .then((r) => (r.ok ? (r.json() as Promise<{ available?: boolean; voice?: string | null; provider?: AvatarProvider | null; coachChoice?: boolean }>) : null))
       .then((body) => {
         if (cancelled) return;
@@ -70,7 +74,7 @@ export function useVideoCoach(role: VideoRole = "coach", minutes?: number, coach
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [role]);
 
   /** Ends the session without touching React state (safe in cleanup). */
   const release = useCallback(() => {
@@ -113,7 +117,10 @@ export function useVideoCoach(role: VideoRole = "coach", minutes?: number, coach
         headers: { "content-type": "application/json" },
         body: JSON.stringify(role === "interviewer" ? { purpose: "interview", minutes } : { purpose: "coach", coach: sessionCoach.current }),
       });
-      if (!response.ok) throw new Error(response.status === 429 ? "limit" : "start");
+      if (!response.ok) {
+        const reason = ((await response.json().catch(() => null)) as { error?: unknown } | null)?.error;
+        throw new Error(reason === "allowance" || reason === "plan" ? reason : response.status === 429 ? "limit" : "start");
+      }
       const { token, provider } = (await response.json()) as { token: string; provider?: AvatarProvider };
       const next = await createAvatarDriver(provider ?? "simli", token, { video, audio }, {
         onSpeaking: (on) => isCurrent() && setSpeaking(on),
@@ -134,7 +141,8 @@ export function useVideoCoach(role: VideoRole = "coach", minutes?: number, coach
       if (!isCurrent()) return;
       release();
       setStatus("off");
-      setError(e instanceof Error && e.message === "limit" ? MESSAGE.limit : MESSAGE.start);
+      const reason = e instanceof Error ? e.message : "";
+      setError(reason === "limit" || reason === "allowance" || reason === "plan" ? MESSAGE[reason] : MESSAGE.start);
     }
   }, [release, MESSAGE, role, minutes, coach, coachChoice]);
 

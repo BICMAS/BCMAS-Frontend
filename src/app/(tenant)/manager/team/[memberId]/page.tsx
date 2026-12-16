@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 
+import { LiveSwitch } from "@/components/bcms/live-switch";
+import { LiveMemberDetail } from "@/features/manager/components/live-team";
 import { MemberDetailView } from "@/features/manager";
 import { PageSuspense } from "@/components/shared/page-suspense";
 
@@ -22,5 +24,5 @@ export default function Page(props: PageProps) {
 
 async function PageContent({ params }: PageProps) {
   const { memberId } = await params;
-  return <MemberDetailView memberId={memberId} />;
+  return <LiveSwitch live={<LiveMemberDetail memberId={memberId} />} sample={<MemberDetailView memberId={memberId} />} />;
 }

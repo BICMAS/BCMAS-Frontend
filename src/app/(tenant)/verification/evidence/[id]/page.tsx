@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 
+import { LiveSwitch } from "@/components/bcms/live-switch";
+import { LiveAssessment } from "@/features/capability/components/live/live-assessment";
 import { EvidenceReviewView } from "@/features/verification";
 import { PageSuspense } from "@/components/shared/page-suspense";
 
@@ -22,5 +24,5 @@ export default function Page(props: PageProps) {
 
 async function PageContent({ params }: PageProps) {
   const { id } = await params;
-  return <EvidenceReviewView evidenceId={id} />;
+  return <LiveSwitch live={<LiveAssessment assessmentId={id} />} sample={<EvidenceReviewView evidenceId={id} />} />;
 }

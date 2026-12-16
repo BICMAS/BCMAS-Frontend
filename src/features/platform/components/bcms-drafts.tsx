@@ -4,9 +4,12 @@ import { useCallback, useEffect, useState } from "react";
 import { RefreshCwIcon } from "lucide-react";
 import { toast } from "sonner";
 
+import { FormDialog } from "@/components/bcms/dialogs";
 import { Button } from "@/components/ui/button";
 import { getBcmsOrganisation, listBcmsOrganisations } from "@/features/platform/services/bcms-organisations";
 import type { BcmsOrganisation } from "@/lib/bcms-api";
+import { bcmsSend } from "@/lib/bcms-client";
+import { useBcmsAction } from "@/lib/bcms-client/hooks";
 
 type DraftsState =
   | { state: "loading" }
@@ -28,6 +31,8 @@ export function BcmsDrafts({
 }) {
   const [drafts, setDrafts] = useState<DraftsState>({ state: "loading" });
   const [opening, setOpening] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<BcmsOrganisation | null>(null);
+  const { busy, run } = useBcmsAction();
 
   const show = useCallback((result: Awaited<ReturnType<typeof listBcmsOrganisations>>) => {
     setDrafts(result.ok ? { state: "loaded", drafts: result.organisations } : { state: "failed", message: result.message });
@@ -94,6 +99,16 @@ export function BcmsDrafts({
                 {continuingId === draft.id ? (
                   <span className="text-[10px] font-bold tracking-wide text-slate-400 uppercase">In the form below</span>
                 ) : (
+                  <div className="flex gap-4">
+                  <button
+                    type="button"
+                    className="text-[10px] font-bold tracking-wide text-error uppercase disabled:opacity-50"
+                    disabled={opening !== null}
+                    onClick={() => setDeleting(draft)}
+                    aria-label={`Delete ${draft.name}`}
+                  >
+                    Delete
+                  </button>
                   <button
                     type="button"
                     className="text-[10px] font-bold tracking-wide text-navy uppercase disabled:opacity-50"
@@ -103,12 +118,29 @@ export function BcmsDrafts({
                   >
                     {opening === draft.id ? "Opening…" : "Continue"}
                   </button>
+                  </div>
                 )}
               </li>
             ))}
           </ul>
         ) : null}
       </div>
+      {deleting ? (
+        <FormDialog
+          title={`Delete the draft “${deleting.name}”?`}
+          description="Only the draft is deleted. It cannot be brought back."
+          submitLabel="Delete draft"
+          destructive
+          busy={busy}
+          onClose={() => setDeleting(null)}
+          onSubmit={() =>
+            void run(() => bcmsSend("DELETE", `/organisations/${deleting.id}`), "Draft deleted").then((reply) => {
+              if (reply.ok) setDeleting(null);
+              reload();
+            })
+          }
+        />
+      ) : null}
     </section>
   );
 }

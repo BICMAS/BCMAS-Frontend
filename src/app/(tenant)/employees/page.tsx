@@ -1,10 +1,12 @@
 import type { Metadata } from "next";
 
+import { LiveSwitch } from "@/components/bcms/live-switch";
 import {
   EmployeeDirectoryView,
   getEmployeeDirectoryMetrics,
   listEmployees,
 } from "@/features/employees";
+import { LiveEmployeesView } from "@/features/employees/components/live-employees-view";
 
 export const metadata: Metadata = {
   title: "Employee Directory",
@@ -16,6 +18,9 @@ export default async function EmployeesPage() {
     getEmployeeDirectoryMetrics(),
   ]);
   return (
-    <EmployeeDirectoryView initialEmployees={employees} metrics={metrics} />
+    <LiveSwitch
+      live={<LiveEmployeesView />}
+      sample={<EmployeeDirectoryView initialEmployees={employees} metrics={metrics} />}
+    />
   );
 }
