@@ -2,6 +2,9 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
 import { EmployeeProfileView, getEmployee } from "@/features/employees";
+import { LiveEmployeeProfile } from "@/features/employees/components/live-employee-profile";
+import { liveAuthEnabled } from "@/features/authentication/services/live-auth";
+import { LiveSwitch } from "@/components/bcms/live-switch";
 import { PageSuspense } from "@/components/shared/page-suspense";
 
 export const metadata: Metadata = {
@@ -24,6 +27,11 @@ export default function EmployeeProfilePage(props: PageProps) {
 async function EmployeeProfilePageContent({ params }: PageProps) {
   const { employeeId } = await params;
   const employee = await getEmployee(employeeId);
-  if (!employee) notFound();
-  return <EmployeeProfileView employee={employee} />;
+  if (!employee && !liveAuthEnabled()) notFound();
+  return (
+    <LiveSwitch
+      live={<LiveEmployeeProfile employeeId={employeeId} />}
+      sample={employee ? <EmployeeProfileView employee={employee} /> : <p className="text-sm text-slate-500">This employee is not in the sample data.</p>}
+    />
+  );
 }

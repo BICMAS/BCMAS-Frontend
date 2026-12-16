@@ -18,6 +18,9 @@
  *     LIVEAVATAR_AVATAR_ID, and ELEVENLABS_VOICE_ID or GOOGLE_TTS_VOICE) with both _FEMALE and _MALE at
  *     the end. All four are needed. Interviews always use the settings without an ending.
  *
+ * Signed in through BCMS with HeyGen, coaching sessions come from BCMS instead (see bcmsCoachSpeech), and
+ * LIVEAVATAR_* is only needed here for interviews.
+ *
  * TRIAL: off in production. Both services cost money per use, and the app has no verified sign-in
  * yet, so nothing could stop a stranger spending the credit. Turn it on there only once the routes
  * check the real session, the tenant's AI Coaching feature and a per-person limit.
@@ -108,6 +111,17 @@ export function avatarConfig(env: Env = process.env): AvatarConfig | null {
   const avatarId = sandbox ? HEYGEN_SANDBOX_AVATAR : env.LIVEAVATAR_AVATAR_ID;
   if (!env.LIVEAVATAR_API_KEY || !avatarId || !UUID.test(avatarId)) return null;
   return { provider, apiKey: env.LIVEAVATAR_API_KEY, avatarId, sandbox, speech };
+}
+
+/**
+ * The coach's voice when BCMS starts the video session itself: signed in through BCMS
+ * (NEXT_PUBLIC_AUTH_MODE=live) with HeyGen, the only provider BCMS supports. BCMS holds the HeyGen key
+ * and avatar, checks the organisation's plan and counts each person's monthly minutes, so this app only
+ * needs the voice settings. Null otherwise. Its single avatar means no female/male choice on video.
+ */
+export function bcmsCoachSpeech(env: Env = process.env): SpeechConfig | null {
+  if (env.NODE_ENV === "production" || env.NEXT_PUBLIC_AUTH_MODE !== "live" || env.AVATAR_PROVIDER !== "heygen" || !env.BCMS_API_URL) return null;
+  return speechConfig(env, SAMPLE_RATE.heygen);
 }
 
 function speechConfig(env: Env, sampleRate: SampleRate): SpeechConfig | null {

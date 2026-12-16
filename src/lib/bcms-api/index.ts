@@ -161,6 +161,8 @@ export function sessionUserFrom(user: Json): SessionUser | null {
     organisationId,
     organisationName,
     features: org && Array.isArray(org.features) ? org.features.map(text).filter((f): f is string => f !== null) : null,
+    ...(Array.isArray(user.permissions) ? { permissions: user.permissions.map(text).filter((p): p is string => p !== null) } : {}),
+    ...(text(user.employeeId) ? { employeeId: text(user.employeeId)! } : {}),
     unreadNotifications: 0,
   };
 }

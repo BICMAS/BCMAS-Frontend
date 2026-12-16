@@ -96,7 +96,7 @@ describe("GET /job-roles/{id} from BCMS", () => {
   it("shapes the role for the role screens", () => {
     const record = roleRecordFrom(roleFrom(ROLE)!);
     expect(record).toMatchObject({ id: "role_42", departmentName: "Data Platform", employeeCount: 7, status: "published", mappedEmployees: [], profileVersions: [] });
-    expect(record.technicalSkills).toEqual([{ skillId: "sk_sql", name: "SQL", levelLabel: "Advanced", category: "technical" }]);
+    expect(record.technicalSkills).toEqual([{ skillId: "sk_sql", name: "SQL", levelLabel: "Enable", category: "technical" }]);
     expect(record.behaviouralSkills).toEqual(["Stakeholder communication"]);
     expect(roleRecordFrom(roleFrom({ ...ROLE, status: "ARCHIVED" })!).status).toBe("draft");
   });
@@ -182,7 +182,7 @@ describe("A job role as BCMS returns it", () => {
       overview: "Protects the organisation's systems.",
       behaviouralSkills: ["Communication"],
     });
-    expect(record.technicalSkills).toEqual([{ skillId: "s1", name: "Information security", levelLabel: "Level 6", category: "technical" }]);
+    expect(record.technicalSkills).toEqual([{ skillId: "s1", name: "Information security", levelLabel: "Initiate, influence", category: "technical" }]);
   });
 
   it("leaves sample role ids such as role-cyber to the sample roles, without asking BCMS", async () => {

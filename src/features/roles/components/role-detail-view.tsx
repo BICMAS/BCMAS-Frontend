@@ -20,6 +20,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { CreateRoleDialog } from "@/features/roles/components/create-role-dialog";
 import { EssentialSkillsCard } from "@/features/roles/components/essential-skills-card";
+import { LiveRoleEmployees } from "@/features/roles/components/live-role-employees";
 import { RoleDetailsCard } from "@/features/roles/components/role-details-card";
 import { RoleStatusBadge } from "@/features/roles/components/role-status-badge";
 import { useHydratedUser } from "@/features/talent/use-hydrated-user";
@@ -28,7 +29,7 @@ import { cn } from "@/lib/utils";
 
 type RoleDetailViewProps = {
   role: RoleRecord;
-  /** BCMS's departments, when the role is BCMS's. BCMS has no profile builder or history yet, so those are left out. */
+  /** BCMS's departments, when the role is BCMS's. BCMS keeps no profile history, so that is left out. */
   liveDepartments?: ReadonlyArray<{ id: string; name: string }>;
 };
 
@@ -61,10 +62,16 @@ export function RoleDetailView({ role, liveDepartments }: RoleDetailViewProps) {
           <>
             <RoleStatusBadge status={role.status} />
             {live ? (
-              <Button type="button" onClick={() => setEditing(true)}>
-                <PenLineIcon className="size-4" aria-hidden />
-                Edit Role
-              </Button>
+              <>
+                <Button type="button" variant="secondary" onClick={() => setEditing(true)}>
+                  <PenLineIcon className="size-4" aria-hidden />
+                  Edit Role
+                </Button>
+                <Link href={`/roles/${role.id}/profile/setup`} className={cn(buttonVariants())}>
+                  <SparklesIcon className="size-4" aria-hidden />
+                  Skills profile
+                </Link>
+              </>
             ) : (
               <>
                 <Button
@@ -191,6 +198,7 @@ export function RoleDetailView({ role, liveDepartments }: RoleDetailViewProps) {
         </TabsContent>
 
         <TabsContent value="employees" className="mt-6">
+          {live ? <LiveRoleEmployees roleId={role.id} /> : (
           <div className="overflow-hidden rounded-xl border border-border-slate bg-white shadow-sm">
             <div className="flex items-center justify-between border-b border-border-slate bg-slate-50/50 px-6 py-4">
               <h3 className="font-bold text-navy">Mapped Employees</h3>
@@ -252,6 +260,7 @@ export function RoleDetailView({ role, liveDepartments }: RoleDetailViewProps) {
               </Link>
             </div>
           </div>
+          )}
         </TabsContent>
       </Tabs>
       {live ? (

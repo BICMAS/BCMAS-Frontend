@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 
+import { LiveSwitch } from "@/components/bcms/live-switch";
+import { LiveReviewQueue } from "@/features/capability/components/live/live-assessment-lists";
 import { TeamVerificationView } from "@/features/verification";
 
 export const metadata: Metadata = {
@@ -7,5 +9,5 @@ export const metadata: Metadata = {
 };
 
 export default function Page() {
-  return <TeamVerificationView />;
+  return <LiveSwitch live={<LiveReviewQueue />} sample={<TeamVerificationView />} />;
 }

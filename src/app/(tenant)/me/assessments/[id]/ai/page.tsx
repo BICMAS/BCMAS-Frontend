@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 
+import { LiveSwitch } from "@/components/bcms/live-switch";
+import { LiveAssessment } from "@/features/capability/components/live/live-assessment";
 import { AvatarInterviewView } from "@/features/capability/components/ai-assessment";
 import { PageSuspense } from "@/components/shared/page-suspense";
 
@@ -22,5 +24,5 @@ export default function AvatarInterviewPage(props: PageProps) {
 
 async function AvatarInterviewPageContent({ params }: PageProps) {
   const { id } = await params;
-  return <AvatarInterviewView assessmentId={id} />;
+  return <LiveSwitch live={<LiveAssessment assessmentId={id} />} sample={<AvatarInterviewView assessmentId={id} />} />;
 }
