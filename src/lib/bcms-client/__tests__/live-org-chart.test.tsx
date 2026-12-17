@@ -8,7 +8,7 @@ import type { Employee } from "@/lib/bcms-client/types";
 
 import { fakeBcms, refuse, type Call } from "./fake-bcms";
 
-vi.mock("next/navigation", () => ({ usePathname: () => "/org/chart" }));
+vi.mock("next/navigation", () => ({ usePathname: () => "/org/chart", useRouter: () => ({ push: vi.fn() }) }));
 afterEach(() => vi.unstubAllGlobals());
 
 const IT = { id: "d-it", name: "IT" };
@@ -20,7 +20,33 @@ const person = (id: string, fullName: string, managerId: string | null, departme
 const TEAM = [person("cy", "Cy Lee", "bo", HR), person("bo", "Bo Ray", "ada", IT, 1), person("ada", "Ada Obi", null, IT, 1), person("di", "Di Fox", null, HR)];
 const list = (employees: Employee[], total = employees.length) => ({ employees, total, page: 1, pageSize: 200, summary: {} });
 
+const role = (n: number, department: typeof IT) => ({ id: `r${n}`, title: `Role ${n}`, status: "published", isActive: true, department });
+const STRUCTURE = {
+  "GET /org/departments": { departments: [{ ...IT, roleCount: 8, teamSize: 45, healthPercent: 92 }, { ...HR, roleCount: 0, teamSize: 3, healthPercent: 0 }] },
+  "GET /job-roles": { jobRoles: Array.from({ length: 8 }, (_, i) => role(i + 1, IT)) },
+};
+
 describe("Org chart from BCMS", () => {
+  it("shows the departments with their figures and job roles", async () => {
+    fakeBcms(STRUCTURE);
+    render(<LiveOrgChart />);
+    const it = await screen.findByRole("button", { name: /^IT/ });
+    expect(it.textContent).toContain("45 Employees");
+    expect(it.textContent).toContain("92%");
+    expect(screen.getByText("2 departments")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Role 1" }).getAttribute("href")).toBe("/roles/r1");
+    expect(screen.queryByText("Role 8")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Show all in IT" }));
+    expect(screen.getByText("Role 8")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Add Department" }).getAttribute("href")).toBe("/org/departments?action=new");
+  });
+
+  it("says why when the departments cannot be read", async () => {
+    fakeBcms({ ...STRUCTURE, "GET /org/departments": refuse(403, "FORBIDDEN", "You need structure.view") });
+    render(<LiveOrgChart />);
+    expect((await screen.findByRole("alert")).textContent).toContain("You need structure.view");
+  });
+
   it("builds reporting lines and lists people without a place apart", () => {
     const tree = orgTreeFrom(TEAM);
     expect(tree.top.map((p) => [p.employee.id, p.teamSize])).toEqual([["ada", 2]]);
@@ -45,8 +71,10 @@ describe("Org chart from BCMS", () => {
   });
 
   it("opens a branch, and searches with the managers above each match", async () => {
-    fakeBcms({ "GET /employees": list(TEAM) });
+    fakeBcms({ ...STRUCTURE, "GET /employees": list(TEAM) });
     render(<LiveOrgChart />);
+    await screen.findByText("2 departments");
+    await userEvent.click(screen.getByRole("button", { name: "Reporting lines" }));
     expect(await screen.findByRole("link", { name: "Bo Ray" })).toBeTruthy();
     expect(screen.queryByText("Cy Lee")).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "Bo Ray's direct reports" }));
@@ -61,8 +89,10 @@ describe("Org chart from BCMS", () => {
   });
 
   it("says why when the person may not see employees", async () => {
-    fakeBcms({ "GET /employees": refuse(403, "FORBIDDEN", "You need employees.view") });
+    fakeBcms({ ...STRUCTURE, "GET /employees": refuse(403, "FORBIDDEN", "You need employees.view") });
     render(<LiveOrgChart />);
+    await screen.findByText("2 departments");
+    await userEvent.click(screen.getByRole("button", { name: "Reporting lines" }));
     expect((await screen.findByRole("alert")).textContent).toContain("You need employees.view");
   });
 });
