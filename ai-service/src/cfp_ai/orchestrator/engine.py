@@ -41,6 +41,7 @@ from cfp_ai.agents.base import AgentDeps, Capability, RunContext
 from cfp_ai.agents.registry import CapabilityRegistry, authorize_subject
 from cfp_ai.agents.steps import ApprovalDecisionInput, HandoffRequest, StepInput, StepOutput, UpstreamResult
 from cfp_ai.auth.principal import Principal
+from cfp_ai.context.builder import missing_role_profile_message
 from cfp_ai.context.models import CapabilityContext, ContextRequest
 from cfp_ai.errors import AppError
 from cfp_ai.integrations.backend.registry import BackendEndpointRegistry
@@ -544,8 +545,12 @@ class Orchestrator:
                 gap = next((g for g in gaps if g["slice"] in required), None)
                 if gap is None:
                     continue
+                message = None
+                if gap["slice"] == "role_profile" and gap["reason"] == "not_found":
+                    message = missing_role_profile_message(entry["context"].get("subject"))
                 failure = AppError(
                     _GAP_TO_CODE[gap["reason"]],
+                    message,
                     backend_endpoint_ids=[],
                     internal_detail=f"required slice {gap['slice']}",
                 )
