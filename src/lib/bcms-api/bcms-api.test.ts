@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const jar = vi.hoisted(() => ({ set: vi.fn(), delete: vi.fn() }));
+const jar = vi.hoisted(() => ({ get: vi.fn(), set: vi.fn(), delete: vi.fn() }));
 vi.mock("next/headers", () => ({ cookies: async () => jar }));
 
 import { POST as login } from "@/app/api/auth/login/route";

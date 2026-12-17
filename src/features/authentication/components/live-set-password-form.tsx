@@ -30,8 +30,12 @@ let linkToken: string | null | undefined;
 const readLinkToken = () => (linkToken === undefined ? (linkToken = tokenFromAddress()) : linkToken);
 const noSubscription = () => () => {};
 
-/** Sets the person's first password with the BCMS backend, from an invitation link or a typed code. */
-export function LiveSetPasswordForm() {
+/**
+ * Sets the person's password with the BCMS backend, from an invitation or a reset email: its link, or a
+ * typed code. `sentTo` is the address a reset email was just asked for.
+ */
+export function LiveSetPasswordForm({ purpose = "invite", sentTo }: { purpose?: "invite" | "reset"; sentTo?: string }) {
+  const reset = purpose === "reset";
   const router = useRouter();
   const setLiveUser = useSessionStore((s) => s.setLiveUser);
   const token = useSyncExternalStore(noSubscription, readLinkToken, () => null);
@@ -56,7 +60,7 @@ export function LiveSetPasswordForm() {
   }, [token, setValue]);
 
   const onSubmit = handleSubmit(async (values) => {
-    const result = await liveSetPassword(values.token.trim(), values.password);
+    const result = await liveSetPassword(values.token.trim(), values.password, purpose);
     if (!result.ok) {
       if (result.fields?.password) setError("password", { message: result.fields.password });
       if (result.code === "INVALID_TOKEN" || result.fields?.token) {
@@ -83,14 +87,20 @@ export function LiveSetPasswordForm() {
         <div className="mx-auto mb-4 flex size-12 items-center justify-center rounded-xl bg-navy">
           <KeyRoundIcon className="size-5 text-green-lime" aria-hidden />
         </div>
-        <h1 className="text-2xl font-bold text-navy">Set your password</h1>
+        <h1 className="text-2xl font-bold text-navy">{reset ? "Set a new password" : "Set your password"}</h1>
         <p className="mt-2 text-sm text-slate-500">
-          {fromLink ? "Choose a password for your BCMS account." : "Enter the code your administrator gave you, then choose a password."}
+          {fromLink
+            ? "Choose a password for your BCMS account."
+            : sentTo
+              ? `If an account exists for ${sentTo}, an email is on its way. Open its link, or enter its code here.`
+              : reset
+                ? "Enter the code from your reset email, then choose a password."
+                : "Enter the code your administrator gave you, then choose a password."}
         </p>
       </div>
       <form onSubmit={onSubmit} className="space-y-5" noValidate>
         {!fromLink ? (
-          <TextField control={control} name="token" label="Activation code" autoComplete="off" maxLength={2048} className="font-mono" />
+          <TextField control={control} name="token" label={reset ? "Code from your email" : "Activation code"} autoComplete="off" maxLength={2048} className="font-mono" />
         ) : null}
         <div className="space-y-3">
           <PasswordField control={control} name="password" label="New Password" autoComplete="new-password" />

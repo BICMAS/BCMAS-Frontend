@@ -5,6 +5,8 @@
  */
 const PUBLIC_PREFIXES = [
   "/login",
+  "/mfa",
+  "/auth/microsoft/callback",
   "/activate",
   "/set-password",
   "/forgot-password",
@@ -24,6 +26,6 @@ export function isPublicPath(pathname: string) {
 
 /** A same-site path to return to after signing in, or null for anything else. */
 export function safeNextPath(value: string | null | undefined): string | null {
-  if (!value || !value.startsWith("/") || value.startsWith("//") || value.startsWith("/\\")) return null;
+  if (!value || !value.startsWith("/") || /[\\\u0000-\u001f]/.test(value) || value.startsWith("//")) return null;
   return isPublicPath(value.split(/[?#]/)[0]!) ? null : value;
 }
