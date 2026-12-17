@@ -1,5 +1,28 @@
 import { bcmsGet, query, type BcmsReply } from "@/lib/bcms-client";
-import type { Employee, EmployeeList } from "@/lib/bcms-client/types";
+import type { Employee, EmployeeList, JobRoleSummary } from "@/lib/bcms-client/types";
+
+import type { OrgChartNode } from "../types";
+
+export type DepartmentSummary = { id: string; name: string; roleCount: number; teamSize: number; healthPercent: number };
+
+/** The organisation, its departments and their active job roles. BCMS has no level between a department and its roles. */
+export function structureChart(organisation: { id: string; name: string }, departments: DepartmentSummary[], jobRoles: JobRoleSummary[]): OrgChartNode {
+  return {
+    id: organisation.id,
+    name: organisation.name,
+    kind: "root",
+    subtitle: `${departments.length} ${departments.length === 1 ? "department" : "departments"}`,
+    children: departments.map((d) => ({
+      id: d.id,
+      name: d.name,
+      kind: "department",
+      employeeCount: d.teamSize,
+      roleCount: d.roleCount,
+      healthPercent: d.healthPercent,
+      children: jobRoles.filter((r) => r.isActive && r.department?.id === d.id).map((r) => ({ id: r.id, name: r.title, kind: "unit", href: `/roles/${r.id}` })),
+    })),
+  };
+}
 
 /** The most BCMS returns at once. */
 const PAGE_SIZE = 200;

@@ -62,6 +62,8 @@ export type OrgChartNode = {
   employeeCount?: number;
   roleCount?: number;
   healthPercent?: number;
+  /** Where a unit opens. */
+  href?: string;
   children?: OrgChartNode[];
 };
 

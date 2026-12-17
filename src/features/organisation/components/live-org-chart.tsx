@@ -1,23 +1,90 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
-import { ChevronRightIcon } from "lucide-react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { ChevronRightIcon, PlusIcon } from "lucide-react";
 
 import { BcmsProblem, NativeSelect, Panel } from "@/components/bcms/parts";
 import { EmptyState } from "@/components/shared/empty-state";
 import { LoadingSkeleton } from "@/components/shared/loading-skeleton";
 import { PageHeader } from "@/components/shared/page-header";
 import { SearchField } from "@/components/shared/search-field";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import type { BcmsReply } from "@/lib/bcms-client";
-import type { Employee } from "@/lib/bcms-client/types";
+import { useBcms, useCan } from "@/lib/bcms-client/hooks";
+import type { Employee, JobRoleSummary } from "@/lib/bcms-client/types";
 import { cn } from "@/lib/utils";
+import { useSessionStore } from "@/stores/session-store";
 
-import { loadAllEmployees, matchingBranches, orgTreeFrom, type OrgPerson } from "../services/org-tree";
+import { loadAllEmployees, matchingBranches, orgTreeFrom, structureChart, type DepartmentSummary, type OrgPerson } from "../services/org-tree";
+import { OrgChartView } from "./org-chart-view";
+
+type View = "departments" | "reporting";
+
+/** The organisation in BCMS: its departments and roles, or who reports to whom. */
+export function LiveOrgChart() {
+  const [view, setView] = useState<View>("departments");
+  const switcher = (
+    <div role="group" aria-label="Chart view" className="flex rounded-lg border border-border-slate bg-white p-1">
+      {(["departments", "reporting"] as const).map((v) => (
+        <button
+          key={v}
+          type="button"
+          aria-pressed={view === v}
+          onClick={() => setView(v)}
+          className={cn("rounded-md px-4 py-1.5 text-xs font-bold", view === v ? "bg-slate-100 text-navy" : "text-slate-400 hover:text-navy")}
+        >
+          {v === "departments" ? "Departments" : "Reporting lines"}
+        </button>
+      ))}
+    </div>
+  );
+  return view === "departments" ? <StructureChart switcher={switcher} /> : <ReportingLines switcher={switcher} />;
+}
+
+function StructureChart({ switcher }: { switcher: ReactNode }) {
+  const organisation = useSessionStore((s) => s.organisation);
+  const canManage = useCan("structure.manage");
+  const departments = useBcms<{ departments: DepartmentSummary[] }>("/org/departments");
+  const jobRoles = useBcms<{ jobRoles: JobRoleSummary[] }>("/job-roles");
+  const error = departments.error ?? jobRoles.error;
+
+  if (error || !departments.data || !jobRoles.data) {
+    return (
+      <div className="space-y-6">
+        <PageHeader title="Visual Org Chart" actions={switcher} />
+        {error ? (
+          <BcmsProblem
+            error={error}
+            onRetry={() => {
+              departments.reload();
+              jobRoles.reload();
+            }}
+          />
+        ) : (
+          <LoadingSkeleton variant="table" rows={5} />
+        )}
+      </div>
+    );
+  }
+  return (
+    <OrgChartView
+      root={structureChart(organisation, departments.data.departments, jobRoles.data.jobRoles)}
+      controls={switcher}
+      addAction={
+        canManage ? (
+          <Link href="/org/departments?action=new" className={cn(buttonVariants({ variant: "accent" }), "shadow-md")}>
+            <PlusIcon className="size-4" aria-hidden />
+            Add Department
+          </Link>
+        ) : null
+      }
+    />
+  );
+}
 
 /** Who reports to whom, from the line managers of the employees in BCMS. */
-export function LiveOrgChart() {
+function ReportingLines({ switcher }: { switcher: ReactNode }) {
   const [version, setVersion] = useState(0);
   const [reply, setReply] = useState<BcmsReply<Employee[]> | null>(null);
   useEffect(() => {
@@ -32,7 +99,7 @@ export function LiveOrgChart() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Visual Org Chart" description="Who reports to whom, from each employee's line manager." />
+      <PageHeader title="Visual Org Chart" description="Who reports to whom, from each employee's line manager." actions={switcher} />
       {reply === null ? (
         <LoadingSkeleton variant="table" rows={5} />
       ) : reply.ok ? (
