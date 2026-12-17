@@ -223,7 +223,7 @@ function AccessRoleDialog({ role, onClose, onSaved }: { role?: BcmsAccessRole; o
 
   return (
     <Dialog open onOpenChange={(open) => (open ? null : onClose())}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
         <form onSubmit={(e) => void submit(e)} className="space-y-4">
           <DialogHeader>
             <DialogTitle>{role ? `Edit ${role.name}` : "Create access role"}</DialogTitle>
