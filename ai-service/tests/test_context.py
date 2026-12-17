@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import pytest
 
-from cfp_ai.context.builder import ContextBuilder
+from cfp_ai.context.builder import NO_APPROVED_PROFILE, NO_JOB_ROLE, ContextBuilder
 from cfp_ai.context.cache import TtlCache
 from cfp_ai.context.gaps import compute_gaps
 from cfp_ai.context.models import ContextRequest
 from cfp_ai.context.render import render_context
 from cfp_ai.errors import AppError
-from cfp_ai.integrations.backend.dto import CapabilityLevelDTO, RoleRequirementDTO
+from cfp_ai.integrations.backend.dto import CapabilityLevelDTO, EmployeeDTO, RoleRequirementDTO
 from cfp_ai.integrations.backend.mock.client import MockBackendClient
 from cfp_ai.settings import Environment
 from tests.conftest import make_principal
@@ -96,6 +96,46 @@ async def test_required_slice_failure_raises(builder: ContextBuilder) -> None:
             ContextRequest(subject_employee_id="emp-9042", slices=ALL, required=frozenset({"capabilities"})),
         )
     assert err.value.code == "forbidden"
+
+
+async def _required_role_profile_error(backend: MockBackendClient) -> AppError:
+    with pytest.raises(AppError) as err:
+        await ContextBuilder(backend=backend, cache=TtlCache()).build(
+            make_principal("james"),
+            ContextRequest(
+                subject_employee_id="emp-8721",
+                slices=ALL,
+                required=frozenset({"role_profile", "capabilities"}),
+            ),
+        )
+    return err.value
+
+
+async def test_unapproved_role_profile_says_what_is_missing() -> None:
+    backend = MockBackendClient(
+        registry=registry(), environment=Environment.TEST, faults={"BE-023": "not_found"}
+    )
+    error = await _required_role_profile_error(backend)
+    assert (error.code, error.message, error.retryable) == ("not_found", NO_APPROVED_PROFILE, False)
+
+
+async def test_employee_without_a_job_role_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
+    backend = MockBackendClient(registry=registry(), environment=Environment.TEST)
+    employee = await backend.get_employee(make_principal("james"), "emp-8721")
+
+    async def without_role(*_: object) -> EmployeeDTO:
+        return employee.model_copy(update={"role_id": None, "role_profile_version": None})
+
+    monkeypatch.setattr(backend, "get_employee", without_role)
+    error = await _required_role_profile_error(backend)
+    assert (error.code, error.message) == ("not_found", NO_JOB_ROLE)
+
+
+async def test_unreadable_employee_is_not_reported_as_having_no_job_role() -> None:
+    backend = MockBackendClient(
+        registry=registry(), environment=Environment.TEST, faults={"BE-010": "unavailable"}
+    )
+    assert (await _required_role_profile_error(backend)).code == "upstream_unavailable"
 
 
 async def test_unconfirmed_endpoint_recorded_as_backend_unconfirmed() -> None:

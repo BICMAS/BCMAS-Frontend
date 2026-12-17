@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime
 from typing import Any, TypeVar
 
@@ -35,6 +35,17 @@ _REASON: dict[str, ContextGapReason] = {
     "forbidden": "forbidden",
     "not_found": "not_found",
 }
+
+
+NO_JOB_ROLE = "This employee has no job role yet. Assign a job role with an approved skills profile first."
+NO_APPROVED_PROFILE = "The job role has no approved skills profile yet. Approve its skills profile first."
+
+
+def missing_role_profile_message(subject: Mapping[str, Any] | None) -> str | None:
+    """Why a role profile was not found (the backend hides drafts as 404); None if we cannot tell."""
+    if subject is None:
+        return None
+    return NO_APPROVED_PROFILE if subject.get("role_id") else NO_JOB_ROLE
 
 
 class _SliceFailed(Exception):
@@ -128,6 +139,14 @@ class ContextBuilder:
 
         def failed(err: _SliceFailed) -> None:
             if err.slice_name in request.required:
+                subject = values.get("subject")
+                if err.slice_name == "role_profile" and err.reason == "not_found" and subject is not None:
+                    message = (
+                        NO_APPROVED_PROFILE
+                        if request.role_id
+                        else missing_role_profile_message({"role_id": subject.role_id})
+                    )
+                    raise AppError("not_found", message, internal_detail=str(err.cause)) from err
                 if isinstance(err.cause, BackendError):
                     raise err.cause.to_app_error() from err
                 raise AppError("upstream_unavailable", internal_detail=str(err)) from err

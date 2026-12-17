@@ -19,6 +19,7 @@ from cfp_ai.agents.dev_plan import planning
 from cfp_ai.agents.dev_plan.draft_plan import validate_edit
 from cfp_ai.api.app import create_app
 from cfp_ai.container import Container, build_container, fake_responders
+from cfp_ai.context.builder import NO_APPROVED_PROFILE, NO_JOB_ROLE
 from cfp_ai.integrations.backend.mock import data
 from cfp_ai.llm.providers.fake_provider import FakeLlmProvider
 from tests.conftest import auth, make_settings
@@ -391,6 +392,33 @@ def test_gap_insights_endpoint(client: TestClient, token: Any) -> None:
     response = client.get("/v1/dev-plans/gaps/emp-8721", headers=auth(token("michael")))
     assert response.status_code == 200, response.text
     assert client.get("/v1/dev-plans/gaps/emp-8721", headers=auth(token("ama"))).status_code in (403, 404)
+
+
+def test_gap_insights_say_when_the_role_profile_is_not_approved(
+    client: TestClient, token: Any, container: Container
+) -> None:
+    container.backend.faults["BE-023"] = "not_found"  # type: ignore[attr-defined]
+    response = client.get("/v1/dev-plans/gaps/emp-8721", headers=auth(token("james")))
+    assert response.status_code == 404
+    assert response.json()["error"]["message"] == NO_APPROVED_PROFILE
+
+
+def test_gap_insights_say_when_the_employee_has_no_job_role(
+    client: TestClient, token: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    employee = next(e for e in data.EMPLOYEES.values() if e["id"] == "emp-8721")
+    monkeypatch.setitem(employee, "role_id", None)
+    response = client.get("/v1/dev-plans/gaps/emp-8721", headers=auth(token("james")))
+    assert response.status_code == 404
+    assert response.json()["error"]["message"] == NO_JOB_ROLE
+
+
+def test_gap_insights_stay_generic_when_the_employee_cannot_be_read(
+    client: TestClient, token: Any, container: Container
+) -> None:
+    container.backend.faults["BE-010"] = "not_found"  # type: ignore[attr-defined]
+    response = client.get("/v1/dev-plans/gaps/emp-8721", headers=auth(token("james")))
+    assert response.json()["error"]["message"] == "The resource was not found."
 
 
 # ── D4: progress tracking and evidence-driven updates ─────────────────────────
