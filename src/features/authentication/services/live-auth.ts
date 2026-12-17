@@ -7,7 +7,9 @@ export function liveAuthEnabled() {
 
 export type LiveSignInResult =
   | { ok: true; user: SessionUser }
-  | { ok: false; message: string; fields?: Partial<Record<"email" | "password", string>> };
+  /** BCMS sent a code: it is entered on /mfa. */
+  | { ok: false; mfaRequired: true }
+  | { ok: false; mfaRequired?: false; message: string; fields?: Partial<Record<"email" | "password", string>> };
 
 export async function liveSignIn(email: string, password: string): Promise<LiveSignInResult> {
   let response: Response;
@@ -21,9 +23,10 @@ export async function liveSignIn(email: string, password: string): Promise<LiveS
     return { ok: false, message: "Could not reach BCMS. Check your connection and try again." };
   }
   const body = (await response.json().catch(() => null)) as
-    | { user?: SessionUser; error?: { message?: string; fields?: Record<string, string> } }
+    | { user?: SessionUser; mfaRequired?: boolean; error?: { message?: string; fields?: Record<string, string> } }
     | null;
   if (response.ok && body?.user) return { ok: true, user: body.user };
+  if (response.ok && body?.mfaRequired) return { ok: false, mfaRequired: true };
   const fields = body?.error?.fields;
   return {
     ok: false,
@@ -50,11 +53,11 @@ export type LiveSetPasswordResult =
   | { ok: true; user: SessionUser | null }
   | { ok: false; code: string | null; message: string; fields?: Partial<Record<"token" | "password", string>> };
 
-/** Sets the first password from an invitation token or code. `user` is set when the backend also signed them in. */
-export async function liveSetPassword(token: string, password: string): Promise<LiveSetPasswordResult> {
+/** Sets the password from an invitation, or with the token from a reset email. `user` is set when the backend also signed them in. */
+export async function liveSetPassword(token: string, password: string, purpose: "invite" | "reset" = "invite"): Promise<LiveSetPasswordResult> {
   let response: Response;
   try {
-    response = await fetch("/api/auth/set-password", {
+    response = await fetch(purpose === "reset" ? "/api/auth/reset-password" : "/api/auth/set-password", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ token, password }),
@@ -75,7 +78,28 @@ export async function liveSetPassword(token: string, password: string): Promise<
   };
 }
 
-/** Ends the session on this app's server (best effort). */
+type Sent<T> = ({ ok: true } & T) | { ok: false; code: string | null; message: string };
+
+async function post<T>(path: string, body: unknown): Promise<Sent<T>> {
+  let response: Response;
+  try {
+    response = await fetch(`/api/auth/${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  } catch {
+    return { ok: false, code: null, message: "Could not reach BCMS. Check your connection and try again." };
+  }
+  const reply = (await response.json().catch(() => null)) as (T & { error?: { code?: string; message?: string } }) | null;
+  if (response.ok) return { ok: true, ...(reply ?? ({} as T)) };
+  return { ok: false, code: reply?.error?.code ?? null, message: reply?.error?.message ?? "Something went wrong. Try again." };
+}
+
+/** Emails a reset link, when the address has an account. */
+export const liveForgotPassword = (email: string) => post("forgot-password", { email });
+export const liveVerifyMfa = (code: string) => post<{ user: SessionUser }>("mfa/verify", { code });
+export const liveResendMfa = () => post("mfa/resend", {});
+/** Where to sign in with Microsoft. Microsoft sends the person back to /auth/microsoft/callback. */
+export const liveStartMicrosoft = (email: string, next: string | null) => post<{ url: string }>("microsoft/start", { email, next });
+
+/** Ends the session in BCMS and on this app's server (best effort). */
 export async function liveSignOut() {
   await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
 }

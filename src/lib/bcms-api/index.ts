@@ -177,6 +177,8 @@ export type SignInFailure = {
   /** Field problems from the backend's validation (`email`, `password`). */
   fields?: Record<string, string>;
   retryAfterSeconds?: number;
+  /** With `MFA_REQUIRED`: what the code is sent back with. Server only. */
+  mfaToken?: string;
 };
 export type SignInResult = { ok: true; token: string; maxAgeSeconds: number; user: SessionUser } | SignInFailure;
 
@@ -248,13 +250,15 @@ export async function signIn(
   const body = await readJson(response);
   if (!response.ok) return failure(response, body);
   if (!body) return UNAVAILABLE;
+  return sessionFrom(config, body, fetchImpl);
+}
+
+/** The session in a sign-in reply, or that a code is still needed. */
+async function sessionFrom(config: BcmsApiConfig, body: Json, fetchImpl: typeof fetch): Promise<SignInResult> {
+  const mfaToken = pick(body, ["mfaToken"]);
+  if (mfaToken) return { ok: false, status: 401, code: "MFA_REQUIRED", message: "Enter the code we sent you.", mfaToken };
   const token = tokenFrom(body);
-  if (!token) {
-    const mfa = body.mfaRequired ?? body.requiresMfa ?? (isObject(body.data) ? body.data.mfaRequired : undefined);
-    return mfa
-      ? { ok: false, status: 409, code: "MFA_REQUIRED", message: "This account needs a verification code, which this app cannot send to BCMS yet." }
-      : UNAVAILABLE;
-  }
+  if (!token) return UNAVAILABLE;
   let user = userObject(body);
   if (!user || !text(user.email)) user = await currentUser(config, token, fetchImpl);
   const sessionUser = user ? sessionUserFrom(user) : null;
@@ -307,20 +311,22 @@ export type SetPasswordResult =
   | SignInFailure;
 
 /**
- * `POST /auth/set-password` with the invitation token and the person's new password. When the
+ * `POST /auth/set-password` with the invitation token and the person's new password, or
+ * `POST /auth/reset-password` with the token from the reset email. When the
  * reply also signs the person in (a token and a user), the session is returned; otherwise they sign in.
  */
 export async function setPassword(
   config: BcmsApiConfig,
   input: { token: string; password: string; ip: string | null },
   fetchImpl: typeof fetch = fetch,
+  endpoint: "set-password" | "reset-password" = "set-password",
 ): Promise<SetPasswordResult> {
   if (!config.baseUrl) return UNAVAILABLE;
   const headers: Record<string, string> = { "content-type": "application/json", accept: "application/json" };
   if (input.ip) headers["x-forwarded-for"] = input.ip;
   let response: Response;
   try {
-    response = await fetchImpl(`${config.baseUrl}/api/v1/auth/set-password`, {
+    response = await fetchImpl(`${config.baseUrl}/api/v1/auth/${endpoint}`, {
       method: "POST",
       headers,
       body: JSON.stringify({ token: input.token, password: input.password }),
@@ -336,6 +342,104 @@ export async function setPassword(
   const found = body ? userObject(body) : null;
   const user = token && found ? sessionUserFrom(found) : null;
   return { ok: true, session: token && user ? { token, maxAgeSeconds: sessionSeconds(body!), user } : null };
+}
+
+/* ── forgotten password, codes, Microsoft and signing out ──────────────── */
+
+/** Posts to an /auth endpoint that needs no session. Null when BCMS could not be reached. */
+async function postAuth(config: BcmsApiConfig, path: string, body: unknown, ip: string | null, fetchImpl: typeof fetch): Promise<Response | null> {
+  const headers: Record<string, string> = { "content-type": "application/json", accept: "application/json" };
+  if (ip) headers["x-forwarded-for"] = ip;
+  try {
+    return await fetchImpl(`${config.baseUrl}/api/v1/auth/${path}`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+      cache: "no-store",
+    });
+  } catch {
+    return null;
+  }
+}
+
+/** `POST /auth/forgot-password`. BCMS answers the same whether or not the email has an account. */
+export async function forgotPassword(config: BcmsApiConfig, input: { email: string; ip: string | null }, fetchImpl: typeof fetch = fetch): Promise<{ ok: true } | SignInFailure> {
+  const response = config.baseUrl ? await postAuth(config, "forgot-password", { email: input.email }, input.ip, fetchImpl) : null;
+  if (!response) return UNAVAILABLE;
+  return response.ok ? { ok: true } : failure(response, await readJson(response));
+}
+
+/** `POST /auth/mfa/verify`: finishes a sign-in that needs a code. */
+export async function verifyMfa(config: BcmsApiConfig, input: { mfaToken: string; code: string; ip: string | null }, fetchImpl: typeof fetch = fetch): Promise<SignInResult> {
+  const response = config.baseUrl ? await postAuth(config, "mfa/verify", { mfaToken: input.mfaToken, code: input.code }, input.ip, fetchImpl) : null;
+  if (!response) return UNAVAILABLE;
+  const body = await readJson(response);
+  if (!response.ok) return failure(response, body);
+  return body ? sessionFrom(config, body, fetchImpl) : UNAVAILABLE;
+}
+
+/** `POST /auth/mfa/resend`: at most every 30 seconds, 5 times. A reply may carry a new `mfaToken`. */
+export async function resendMfa(config: BcmsApiConfig, input: { mfaToken: string; ip: string | null }, fetchImpl: typeof fetch = fetch): Promise<{ ok: true; mfaToken: string } | SignInFailure> {
+  const response = config.baseUrl ? await postAuth(config, "mfa/resend", { mfaToken: input.mfaToken }, input.ip, fetchImpl) : null;
+  if (!response) return UNAVAILABLE;
+  const body = await readJson(response);
+  if (!response.ok) return failure(response, body);
+  return { ok: true, mfaToken: (body && pick(body, ["mfaToken"])) ?? input.mfaToken };
+}
+
+/**
+ * `GET /auth/microsoft/start`: Microsoft's sign-in page for this person's organisation, and the `state`
+ * that must come back. Only an address at Microsoft is accepted.
+ */
+export async function startMicrosoft(config: BcmsApiConfig, input: { email: string; ip: string | null }, fetchImpl: typeof fetch = fetch): Promise<{ ok: true; url: string; state: string } | SignInFailure> {
+  if (!config.baseUrl) return UNAVAILABLE;
+  let response: Response;
+  try {
+    response = await fetchImpl(`${config.baseUrl}/api/v1/auth/microsoft/start?${new URLSearchParams({ email: input.email, redirect: "true" })}`, {
+      headers: { accept: "application/json", ...(input.ip ? { "x-forwarded-for": input.ip } : {}) },
+      redirect: "manual",
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+      cache: "no-store",
+    });
+  } catch {
+    return UNAVAILABLE;
+  }
+  if (response.status >= 400) return failure(response, await readJson(response));
+  try {
+    const url = new URL(response.headers.get("location") ?? "");
+    const state = url.searchParams.get("state");
+    if (url.protocol === "https:" && url.hostname === "login.microsoftonline.com" && state) return { ok: true, url: url.href, state };
+  } catch {
+    // Not an address: reported below.
+  }
+  return UNAVAILABLE;
+}
+
+/** `POST /auth/microsoft/callback` with what Microsoft sent back: signs the person in. */
+export async function finishMicrosoft(config: BcmsApiConfig, input: { code: string; state: string; ip: string | null }, fetchImpl: typeof fetch = fetch): Promise<SignInResult> {
+  const response = config.baseUrl ? await postAuth(config, "microsoft/callback", { code: input.code, state: input.state }, input.ip, fetchImpl) : null;
+  if (!response) return UNAVAILABLE;
+  const body = await readJson(response);
+  if (!response.ok) return failure(response, body);
+  return body ? sessionFrom(config, body, fetchImpl) : UNAVAILABLE;
+}
+
+/** `POST /auth/logout`: ends this session in BCMS. True when BCMS confirmed it. */
+export async function signOut(config: BcmsApiConfig, token: string, fetchImpl: typeof fetch = fetch): Promise<boolean> {
+  if (!config.baseUrl) return false;
+  try {
+    const response = await fetchImpl(`${config.baseUrl}/api/v1/auth/logout`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({ everywhere: false }),
+      signal: AbortSignal.timeout(5_000),
+      cache: "no-store",
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
 }
 
 /* ── tenants ───────────────────────────────────────────────────────────── */

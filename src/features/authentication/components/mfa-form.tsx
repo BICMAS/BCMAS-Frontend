@@ -9,6 +9,7 @@ import { Controller, useForm } from "react-hook-form";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
+import { getNavigationConfig } from "@/config/navigation";
 import { AuthCard } from "@/features/authentication/components/auth-card";
 import { OtpInputs } from "@/features/authentication/components/otp-inputs";
 import {
@@ -19,10 +20,16 @@ import {
   mockResendMfaCode,
   mockVerifyMfa,
 } from "@/features/authentication/services/mock-auth";
+import { liveAuthEnabled, liveResendMfa, liveVerifyMfa } from "@/features/authentication/services/live-auth";
+import { safeNextPath } from "@/lib/bcms-api/public-paths";
+import { hardNavigate } from "@/lib/hard-navigate";
+import { useSessionStore } from "@/stores/session-store";
 
 export function MfaForm() {
   const router = useRouter();
   const [resending, setResending] = useState(false);
+  const live = liveAuthEnabled();
+  const setLiveUser = useSessionStore((s) => s.setLiveUser);
 
   const form = useForm<MfaInput>({
     resolver: zodResolver(mfaSchema),
@@ -33,6 +40,18 @@ export function MfaForm() {
   const submitting = formState.isSubmitting;
 
   const onSubmit = handleSubmit(async (values) => {
+    if (live) {
+      const result = await liveVerifyMfa(values.code);
+      if (result.ok) {
+        setLiveUser(result.user);
+        const next = safeNextPath(new URLSearchParams(window.location.search).get("next"));
+        return hardNavigate(next ?? getNavigationConfig(result.user.portal).defaultHref);
+      }
+      toast.error(result.message);
+      if (result.code === "MFA_EXPIRED") router.push("/login");
+      else setError("code", { message: result.message });
+      return;
+    }
     const result = await mockVerifyMfa(values.code);
     if (result.status === "error") {
       toast.error(result.message);
@@ -46,6 +65,12 @@ export function MfaForm() {
   const onResend = async () => {
     setResending(true);
     try {
+      if (live) {
+        const result = await liveResendMfa();
+        if (result.ok) toast.success("Code resent");
+        else toast.error(result.message);
+        return;
+      }
       const result = await mockResendMfaCode();
       toast.success(result.message ?? "Code resent");
     } finally {
@@ -73,10 +98,9 @@ export function MfaForm() {
           Two-factor authentication
         </h2>
         <p className="mt-2 text-sm leading-relaxed text-slate-500">
-          Enter the 6-digit code from your authenticator app to secure your
-          sign-in.
+          {live ? "Enter the 6-digit code we sent you to secure your sign-in." : "Enter the 6-digit code from your authenticator app to secure your sign-in."}
         </p>
-        <p className="mt-2 text-[11px] text-slate-400">Demo code: 123456</p>
+        {live ? null : <p className="mt-2 text-[11px] text-slate-400">Demo code: 123456</p>}
       </div>
 
       <form onSubmit={onSubmit} className="space-y-8" noValidate>
@@ -132,8 +156,9 @@ export function MfaForm() {
               className="h-auto p-0 text-xs font-bold text-slate-400 hover:text-navy"
               onClick={() =>
                 toast.message("Use a backup recovery code", {
-                  description:
-                    "Backup codes will be available when MFA is connected to a real provider.",
+                  description: live
+                    ? "BCMS does not offer backup codes yet. Resend the code, or ask your administrator."
+                    : "Backup codes will be available when MFA is connected to a real provider.",
                 })
               }
             >

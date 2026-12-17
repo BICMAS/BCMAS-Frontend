@@ -1,11 +1,14 @@
 import { cookies } from "next/headers";
 
-import { bcmsApiConfig, isSameOrigin } from "@/lib/bcms-api";
+import { bcmsApiConfig, isSameOrigin, signOut } from "@/lib/bcms-api";
 
-/** Removes the session cookie. The backend has no sign-out endpoint yet, so its token lives until it expires. */
+/** Ends the session in BCMS (`POST /api/v1/auth/logout`) and removes its cookie. The cookie goes even when BCMS cannot answer. */
 export async function POST(request: Request) {
   if (!isSameOrigin(request)) return Response.json({ error: { code: "FORBIDDEN", message: "Not allowed." } }, { status: 403 });
+  const config = bcmsApiConfig();
   const store = await cookies();
-  store.delete(bcmsApiConfig().sessionCookie);
+  const token = store.get(config.sessionCookie)?.value;
+  store.delete(config.sessionCookie);
+  if (token) await signOut(config, token);
   return new Response(null, { status: 204 });
 }

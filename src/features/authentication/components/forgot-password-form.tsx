@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { completePasswordReset, DEMO_MFA, EMAIL_CODE_MINUTES, startPasswordReset } from "@/features/accounts/services/accounts";
 import { AuthCard } from "@/features/authentication/components/auth-card";
 import { DemoCodeNote } from "@/features/authentication/components/demo-code-note";
+import { LiveSetPasswordForm } from "@/features/authentication/components/live-set-password-form";
 import { EmailField } from "@/features/authentication/components/email-field";
 import { PasswordField } from "@/features/authentication/components/password-field";
 import { PasswordStrength } from "@/features/authentication/components/password-strength";
@@ -22,12 +23,14 @@ import {
   type ForgotPasswordInput,
   type ResetPasswordInput,
 } from "@/features/authentication/schemas/auth-schemas";
+import { liveAuthEnabled, liveForgotPassword } from "@/features/authentication/services/live-auth";
 
 type Sent = { email: string; demoCode: string | null };
 
-/** A code typed on this page, never a link. */
+/** With live sign-in, BCMS emails a reset link. The sample one is a code typed on this page. */
 export function ForgotPasswordForm() {
   const [sent, setSent] = useState<Sent | null>(null);
+  if (sent && liveAuthEnabled()) return <LiveSetPasswordForm purpose="reset" sentTo={sent.email} />;
   return (
     <AuthCard>
       <Link href="/login" className="mb-6 inline-flex items-center gap-2 text-xs font-bold tracking-widest text-slate-400 uppercase hover:text-navy">
@@ -44,17 +47,25 @@ function EmailStep({ onSent }: { onSent: (sent: Sent) => void }) {
     resolver: zodResolver(forgotPasswordSchema),
     defaultValues: { email: "" },
   });
-  const onSubmit = handleSubmit(async ({ email }) => onSent({ email, ...(await startPasswordReset(email)) }));
+  const live = liveAuthEnabled();
+  const onSubmit = handleSubmit(async ({ email }) => {
+    if (!live) return onSent({ email, ...(await startPasswordReset(email)) });
+    const result = await liveForgotPassword(email.trim());
+    if (!result.ok) return void toast.error(result.message);
+    onSent({ email: email.trim(), demoCode: null });
+  });
   return (
     <>
       <h2 className="text-2xl font-bold text-navy">Reset your password</h2>
       <p className="mt-2 mb-8 text-sm leading-relaxed text-slate-500">
-        Enter your work email and we&apos;ll send you a 6-digit code. Our emails never contain a link to set a password.
+        {live
+          ? "Enter your work email and we'll send you a link to set a new password."
+          : "Enter your work email and we'll send you a 6-digit code. Our emails never contain a link to set a password."}
       </p>
       <form onSubmit={onSubmit} className="space-y-6" noValidate>
         <EmailField control={control} name="email" />
         <Button type="submit" className="h-auto w-full py-3 shadow-md shadow-navy/10" disabled={formState.isSubmitting}>
-          {formState.isSubmitting ? <Loader2Icon className="size-4 animate-spin" aria-label="Please wait" /> : "Send code"}
+          {formState.isSubmitting ? <Loader2Icon className="size-4 animate-spin" aria-label="Please wait" /> : live ? "Send link" : "Send code"}
         </Button>
       </form>
     </>

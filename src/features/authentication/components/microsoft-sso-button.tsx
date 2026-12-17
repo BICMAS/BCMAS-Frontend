@@ -27,9 +27,6 @@ function MicrosoftGlyph() {
   );
 }
 
-/**
- * Microsoft SSO affordance — mock only (no real IdP).
- */
 export function MicrosoftSsoButton({
   loading,
   disabled,

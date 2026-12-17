@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Loader2Icon } from "lucide-react";
 import { Controller, useForm } from "react-hook-form";
@@ -25,11 +25,21 @@ import {
   mockMicrosoftSignIn,
   mockSignIn,
 } from "@/features/authentication/services/mock-auth";
-import { liveAuthEnabled, liveSignIn } from "@/features/authentication/services/live-auth";
+import { liveAuthEnabled, liveSignIn, liveStartMicrosoft } from "@/features/authentication/services/live-auth";
 import { getNavigationConfig } from "@/config/navigation";
 import { safeNextPath } from "@/lib/bcms-api/public-paths";
 import { hardNavigate } from "@/lib/hard-navigate";
 import { useSessionStore } from "@/stores/session-store";
+
+/** Why a Microsoft sign-in came back without signing in (`/login?microsoft=…`). */
+const MICROSOFT_PROBLEMS: Record<string, string> = {
+  cancelled: "Microsoft sign-in was cancelled.",
+  expired: "That Microsoft sign-in has expired. Please try again.",
+  refused: "BCMS could not sign you in with that Microsoft account. Check with your administrator.",
+  unavailable: "Sign-in is unavailable right now. Try again shortly.",
+};
+
+const nextPath = () => safeNextPath(new URLSearchParams(window.location.search).get("next"));
 
 export function LoginForm() {
   const router = useRouter();
@@ -47,12 +57,24 @@ export function LoginForm() {
   });
 
   const { control, handleSubmit, formState, setError } = form;
+
+  useEffect(() => {
+    const problem = MICROSOFT_PROBLEMS[new URLSearchParams(window.location.search).get("microsoft") ?? ""];
+    if (!problem) return;
+    toast.error(problem, { id: "microsoft" });
+    window.history.replaceState(null, "", window.location.pathname);
+  }, []);
   const submitting = formState.isSubmitting;
 
   const onSubmit = handleSubmit(async (values) => {
     if (live) {
       const result = await liveSignIn(values.email.trim(), values.password);
       if (!result.ok) {
+        if (result.mfaRequired) {
+          const next = nextPath();
+          router.push(next ? `/mfa?next=${encodeURIComponent(next)}` : "/mfa");
+          return;
+        }
         if (result.fields?.email) setError("email", { message: result.fields.email });
         if (result.fields?.password) setError("password", { message: result.fields.password });
         toast.error(result.message);
@@ -62,8 +84,7 @@ export function LoginForm() {
       toast.success(`Signed in as ${result.user.name}`);
       // Back to the page that sent them here, when it is one of ours. A full load, not router.push:
       // the router may still hold that page as the signed-out redirect back to /login.
-      const next = safeNextPath(new URLSearchParams(window.location.search).get("next"));
-      hardNavigate(next ?? getNavigationConfig(result.user.portal).defaultHref);
+      hardNavigate(nextPath() ?? getNavigationConfig(result.user.portal).defaultHref);
       return;
     }
     const result = await mockSignIn(values);
@@ -85,7 +106,13 @@ export function LoginForm() {
 
   const onMicrosoft = async () => {
     if (live) {
-      toast.message("Microsoft sign-in is not connected to BCMS yet. Use your email and password.");
+      // BCMS finds the organisation's Microsoft settings from the email.
+      if (!(await form.trigger("email"))) return;
+      setSsoLoading(true);
+      const result = await liveStartMicrosoft(form.getValues("email").trim(), nextPath());
+      if (result.ok) return hardNavigate(result.url);
+      setSsoLoading(false);
+      toast.error(result.message);
       return;
     }
     setSsoLoading(true);
