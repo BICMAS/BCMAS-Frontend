@@ -12,7 +12,7 @@ vi.hoisted(() => {
 });
 
 import { LiveSwitch } from "@/components/bcms/live-switch";
-import { LiveUsersView } from "@/features/accounts/components/live-users-view";
+import { inviteLinkOnThisApp, LiveUsersView } from "@/features/accounts/components/live-users-view";
 import { LiveTemplate } from "@/features/assessment-library/components/live-templates";
 import { LiveRoleProfile } from "@/features/roles/components/live-role-profile";
 import type { SessionUser } from "@/lib/bcms-api/session-user";
@@ -46,8 +46,7 @@ describe("Users from BCMS", () => {
   const ada: BcmsUser = { id: ID, email: PERSON.email, firstName: "Ada", lastName: "Obi", isActive: true, lastLoginAt: null, status: "active", role };
   const sam: BcmsUser = { ...ada, id: OTHER, email: "sam@acme.example", firstName: "Sam", lastName: "Lee", status: "invited" };
 
-  it("invites someone and warns when the email could not be sent", async () => {
-    const bcms = fakeBcms({ "GET /users": { users: [ada] }, "GET /roles": { roles: [role] }, "POST /users": { user: sam, inviteSent: false } });
+  async function inviteSam() {
     render(<LiveUsersView />);
     await userEvent.click(await screen.findByRole("button", { name: /Invite user/ }));
     const dialog = within(await screen.findByRole("dialog"));
@@ -55,9 +54,51 @@ describe("Users from BCMS", () => {
     await userEvent.type(dialog.getByLabelText("Last name"), "Lee");
     await userEvent.type(dialog.getByLabelText("Email"), "sam@acme.example");
     await userEvent.selectOptions(await dialog.findByLabelText("Access role"), OTHER);
-    await userEvent.click(dialog.getByRole("button", { name: "Send invitation" }));
-    await waitFor(() => expect(toast.warning).toHaveBeenCalledWith("The invitation email could not be sent", expect.anything()));
+    await userEvent.click(dialog.getByRole("button", { name: "Create invite link" }));
+  }
+  const bcmsLink = (token: string) => `http://localhost:3000/set-password?token=${token}`;
+  const appLink = (token: string) => `${window.location.origin}/set-password?token=${token}`;
+
+  it("invites someone and shows their set-password link, on this app, to copy", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    const bcms = fakeBcms({
+      "GET /users": { users: [ada] },
+      "GET /roles": { roles: [role] },
+      "POST /users": { user: sam, inviteSent: false, inviteUrl: bcmsLink("tok-1") },
+    });
+    await inviteSam();
     expect(bcms.sent("POST", "/users")[0]!.body).toEqual({ firstName: "Sam", lastName: "Lee", email: "sam@acme.example", roleId: OTHER });
+    const dialog = within(await screen.findByRole("dialog", { name: "Invite link ready" }));
+    expect((dialog.getByLabelText("Set-password link") as HTMLInputElement).value).toBe(appLink("tok-1"));
+    await userEvent.click(dialog.getByRole("button", { name: "Copy invite link" }));
+    expect(writeText).toHaveBeenCalledWith(appLink("tok-1"));
+    expect(toast.warning).not.toHaveBeenCalled();
+  });
+
+  it("gives an invited person a new link from their row", async () => {
+    const bcms = fakeBcms({ "GET /users": { users: [ada, sam] }, [`POST /users/${OTHER}/resend-invite`]: { inviteSent: false, inviteUrl: bcmsLink("tok-2") } });
+    render(<LiveUsersView />);
+    await userEvent.click(await screen.findByRole("button", { name: "Actions for Sam Lee" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Copy invite link" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "New invite link" }));
+    expect((dialog.getByLabelText("Set-password link") as HTMLInputElement).value).toBe(appLink("tok-2"));
+    expect(dialog.getByText(/Earlier links no longer work/)).toBeTruthy();
+    expect(bcms.sent("POST", `/users/${OTHER}/resend-invite`)).toHaveLength(1);
+  });
+
+  it("still reports the email when BCMS sends invitations itself", async () => {
+    fakeBcms({ "GET /users": { users: [ada] }, "GET /roles": { roles: [role] }, "POST /users": { user: sam, inviteSent: false } });
+    await inviteSam();
+    await waitFor(() => expect(toast.warning).toHaveBeenCalledWith("The invitation email could not be sent", expect.anything()));
+    expect(screen.queryByRole("dialog", { name: /invite link/i })).toBeNull();
+  });
+
+  it("only puts BCMS's token on this app's own set-password page", () => {
+    expect(inviteLinkOnThisApp(bcmsLink("a b"), "https://bcmas.example")).toBe("https://bcmas.example/set-password?token=a+b");
+    expect(inviteLinkOnThisApp("https://evil.example/x", "https://bcmas.example")).toBeNull();
+    expect(inviteLinkOnThisApp("not a url", "https://bcmas.example")).toBeNull();
+    expect(inviteLinkOnThisApp(null, "https://bcmas.example")).toBeNull();
   });
 
   it("does not offer to deactivate yourself, and hides changes from people who cannot make them", async () => {
