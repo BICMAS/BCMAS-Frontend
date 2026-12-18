@@ -285,3 +285,11 @@ describe("Removal page", () => {
     expect(screen.getByText("This link is not valid")).toBeTruthy();
   });
 });
+
+describe("CV bank page", () => {
+  it("renders as the app serves it, with no AI connection open", async () => {
+    const { default: Page } = await import("@/app/(tenant)/talent/cv-bank/page");
+    render(<Page />);
+    expect(await screen.findByRole("heading", { name: "CV Bank" })).toBeTruthy();
+  });
+});
