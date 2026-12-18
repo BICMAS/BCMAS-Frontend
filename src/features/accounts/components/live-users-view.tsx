@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { MoreHorizontalIcon, UserPlusIcon } from "lucide-react";
+import { CheckIcon, CopyIcon, MoreHorizontalIcon, UserPlusIcon } from "lucide-react";
 import { toast } from "sonner";
 
 import { FormDialog } from "@/components/bcms/dialogs";
@@ -12,6 +12,7 @@ import { PageHeader } from "@/components/shared/page-header";
 import { SearchField } from "@/components/shared/search-field";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { bcmsSend } from "@/lib/bcms-client";
@@ -35,6 +36,7 @@ export function LiveUsersView() {
   const [page, setPage] = useState(0);
   const [dialog, setDialog] = useState<"invite" | BcmsUser | null>(null);
   const [deactivating, setDeactivating] = useState<BcmsUser | null>(null);
+  const [invite, setInvite] = useState<Invite | null>(null);
 
   async function setActive(user: BcmsUser, isActive: boolean) {
     const reply = await run(() => bcmsSend("PATCH", `/users/${user.id}`, { isActive }), isActive ? `${nameOf(user)} reactivated` : `${nameOf(user)} deactivated`);
@@ -44,8 +46,8 @@ export function LiveUsersView() {
     }
   }
   async function resend(user: BcmsUser) {
-    const reply = await run(() => bcmsSend<{ inviteSent: boolean }>("POST", `/users/${user.id}/resend-invite`));
-    if (reply.ok) announceInvite(reply.data.inviteSent, user.email);
+    const reply = await run(() => bcmsSend<InviteReply>("POST", `/users/${user.id}/resend-invite`));
+    if (reply.ok) showInvite(reply.data, { name: nameOf(user), email: user.email, renewed: true }, setInvite);
   }
 
   const columns: DataTableColumn<BcmsUser>[] = [
@@ -83,7 +85,7 @@ export function LiveUsersView() {
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="min-w-44">
               <DropdownMenuItem onClick={() => setDialog(u)}>Edit</DropdownMenuItem>
-              {u.status === "invited" && u.isActive ? <DropdownMenuItem onClick={() => void resend(u)}>Resend invitation</DropdownMenuItem> : null}
+              {u.status === "invited" && u.isActive ? <DropdownMenuItem onClick={() => void resend(u)}>Copy invite link</DropdownMenuItem> : null}
               {u.email.toLowerCase() === me ? null : u.isActive ? (
                 <DropdownMenuItem onClick={() => setDeactivating(u)}>Deactivate</DropdownMenuItem>
               ) : (
@@ -99,7 +101,7 @@ export function LiveUsersView() {
     <div className="space-y-6">
       <PageHeader
         title="User Management"
-        description="Invite people and choose what they can access. Each person sets their own password from the email they receive."
+        description="Invite people and choose what they can access. Each person sets their own password from the link you send them."
         actions={
           canManage ? (
             <Button type="button" onClick={() => setDialog("invite")}>
@@ -143,12 +145,14 @@ export function LiveUsersView() {
           user={dialog === "invite" ? undefined : dialog}
           isMe={dialog !== "invite" && dialog.email.toLowerCase() === me}
           onClose={() => setDialog(null)}
+          onInvited={setInvite}
           onDone={() => {
             setDialog(null);
             users.reload();
           }}
         />
       ) : null}
+      {invite ? <InviteLinkDialog invite={invite} onClose={() => setInvite(null)} /> : null}
       {deactivating ? (
         <FormDialog
           title={`Deactivate ${nameOf(deactivating)}?`}
@@ -164,13 +168,97 @@ export function LiveUsersView() {
   );
 }
 
-/** The account exists either way; only the email may have failed. */
-function announceInvite(sent: boolean, email: string) {
-  if (sent) toast.success("Invitation sent", { description: email });
-  else toast.warning("The invitation email could not be sent", { description: `Use “Resend invitation” for ${email} to try again.` });
+/** BCMS no longer emails invitations: it returns the set-password link (`inviteUrl`) to pass on. */
+type InviteReply = { inviteSent: boolean; inviteUrl?: string | null };
+type Invite = { name: string; email: string; link: string; renewed: boolean };
+
+/**
+ * The same token on this app's own /set-password page: BCMS builds the link from its APP_URL, which may
+ * not be this app's address. Null when there is no usable link.
+ */
+export function inviteLinkOnThisApp(inviteUrl: string | null | undefined, origin: string): string | null {
+  if (!inviteUrl) return null;
+  try {
+    const token = new URL(inviteUrl).searchParams.get("token");
+    if (!token) return null;
+    const link = new URL("/set-password", origin);
+    link.searchParams.set("token", token);
+    return link.toString();
+  } catch {
+    return null;
+  }
 }
 
-function UserDialog({ user, isMe, onClose, onDone }: { user?: BcmsUser; isMe: boolean; onClose: () => void; onDone: () => void }) {
+/** Shows the link to copy. A BCMS that still emails invitations returns no link: say whether the email went. */
+function showInvite(reply: InviteReply, who: Omit<Invite, "link">, open: (invite: Invite) => void) {
+  const link = inviteLinkOnThisApp(reply.inviteUrl, window.location.origin);
+  if (link) open({ ...who, link });
+  else if (reply.inviteSent) toast.success("Invitation sent", { description: who.email });
+  else toast.warning("The invitation email could not be sent", { description: `Use “Copy invite link” for ${who.email} to try again.` });
+}
+
+/** The set-password link, to copy and send to the person (BCMS does not email it). */
+function InviteLinkDialog({ invite, onClose }: { invite: Invite; onClose: () => void }) {
+  const [copied, setCopied] = useState(false);
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(invite.link);
+      setCopied(true);
+      toast.success("Invite link copied");
+    } catch {
+      toast.error("Could not copy. Select the link and copy it yourself.");
+    }
+  }
+
+  return (
+    <Dialog open onOpenChange={(open) => (open ? null : onClose())}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>{invite.renewed ? "New invite link" : "Invite link ready"}</DialogTitle>
+          <DialogDescription>
+            Copy this link and send it to {invite.name} ({invite.email}). They open it to set their password.
+            {invite.renewed ? " Earlier links no longer work." : ""}
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-2">
+          <label htmlFor="user-invite-link" className="text-xs font-bold tracking-wide text-slate-500 uppercase">
+            Set-password link
+          </label>
+          <div className="flex gap-2">
+            <Input id="user-invite-link" readOnly value={invite.link} onFocus={(e) => e.currentTarget.select()} className="font-mono text-xs" />
+            <Button type="button" variant="outline" onClick={() => void copy()} aria-label="Copy invite link">
+              {copied ? <CheckIcon className="size-4" aria-hidden /> : <CopyIcon className="size-4" aria-hidden />}
+              {copied ? "Copied" : "Copy link"}
+            </Button>
+          </div>
+          <p className="text-xs text-slate-500">
+            Anyone with this link can set this person&apos;s password. Send it only to {invite.email}. It works once; use “Copy invite link” on their row for a new one.
+          </p>
+        </div>
+        <DialogFooter>
+          <Button type="button" onClick={onClose}>
+            Done
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function UserDialog({
+  user,
+  isMe,
+  onClose,
+  onDone,
+  onInvited,
+}: {
+  user?: BcmsUser;
+  isMe: boolean;
+  onClose: () => void;
+  onDone: () => void;
+  onInvited: (invite: Invite) => void;
+}) {
   const roles = useBcms<{ roles: AccessRole[] }>("/roles");
   const { busy, run } = useBcmsAction();
   const [form, setForm] = useState({ firstName: user?.firstName ?? "", lastName: user?.lastName ?? "", email: user?.email ?? "", roleId: user?.role?.id ?? "" });
@@ -193,9 +281,9 @@ function UserDialog({ user, isMe, onClose, onDone }: { user?: BcmsUser; isMe: bo
       else setErrors(reply.fields);
       return;
     }
-    const reply = await run(() => bcmsSend<{ inviteSent: boolean }>("POST", "/users", input));
+    const reply = await run(() => bcmsSend<InviteReply>("POST", "/users", input));
     if (reply.ok) {
-      announceInvite(reply.data.inviteSent, input.email);
+      showInvite(reply.data, { name: `${input.firstName} ${input.lastName}`, email: input.email, renewed: false }, onInvited);
       onDone();
     } else setErrors(reply.fields);
   }
@@ -203,8 +291,8 @@ function UserDialog({ user, isMe, onClose, onDone }: { user?: BcmsUser; isMe: bo
   return (
     <FormDialog
       title={user ? `Edit ${nameOf(user)}` : "Invite user"}
-      description={user ? undefined : "They get an email with a link to set their password."}
-      submitLabel={user ? "Save" : "Send invitation"}
+      description={user ? undefined : "You get a link to copy and send them, so they can set their password."}
+      submitLabel={user ? "Save" : "Create invite link"}
       busy={busy}
       onClose={onClose}
       onSubmit={() => void submit()}
