@@ -22,11 +22,13 @@ import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
-import { getPublishedMaster } from "../services/central-library";
+import { liveLibrary } from "../services/live-library";
 import {
   copyFromMaster,
   discardOrgDraft,
+  findMasterChoice,
   getOrgAssessment,
+  isLibraryLive,
   removeOrgItem,
   retireOrgAssessment,
   saveOrgItem,
@@ -45,7 +47,7 @@ import {
 } from "../services/versioning";
 import { ASSESSMENT_TYPE_LABEL, ORG_VERSION_STATUS_LABEL, type TemplateItem, type TemplateVersion } from "../types";
 import { VersionBadge, fieldSelectClass } from "./library-shared";
-import { OrgLibraryGate, UseTemplateDialog, useOrgLibraryRevision, useRoleOptions } from "./org-shared";
+import { LiveAssessment, OrgLibraryGate, UseTemplateDialog, libraryCommand, useOrgLibraryRevision, useRoleOptions } from "./org-shared";
 import { CompareDialog, PreviewDialog } from "./preview-compare-dialogs";
 import { QuestionDialog, blankItem } from "./question-dialog";
 import { TemplateFormDialog } from "./template-form-dialog";
@@ -64,7 +66,15 @@ import {
 const orgLabel = (status: TemplateVersion["status"]) => ORG_VERSION_STATUS_LABEL[status];
 
 export function OrgAssessmentDetailsView({ assessmentId }: { assessmentId: string }) {
-  return <OrgLibraryGate>{(ctx) => <OrgAssessmentDetails assessmentId={assessmentId} {...ctx} />}</OrgLibraryGate>;
+  return (
+    <OrgLibraryGate>
+      {(ctx) => (
+        <LiveAssessment organisationId={ctx.organisationId} assessmentId={assessmentId}>
+          <OrgAssessmentDetails assessmentId={assessmentId} {...ctx} />
+        </LiveAssessment>
+      )}
+    </OrgLibraryGate>
+  );
 }
 
 function OrgAssessmentDetails({
@@ -108,7 +118,10 @@ function OrgAssessmentDetails({
   const viewed = assessment.versions.find((v) => v.version === selected) ?? current;
   const viewingOpen = open !== null && viewed === open;
   const editable = viewingOpen && open.status === "draft";
-  const masterStillPublished = assessment.source ? getPublishedMaster(assessment.source.templateId) : null;
+  const masterStillPublished = assessment.source ? findMasterChoice(assessment.source.templateId) : null;
+  // From BCMS: one record per assessment, so no version history, comparison, withdrawal or AI builder.
+  const fromBcms = isLibraryLive();
+  const sourceVersion = assessment.source?.version ? ` v${assessment.source.version}` : "";
 
   return (
     <div className="mx-auto max-w-7xl space-y-6">
@@ -124,16 +137,18 @@ function OrgAssessmentDetails({
             {assessment.source ? (
               <>
                 Based on BCMS master{" "}
-                {masterStillPublished ? (
+                {masterStillPublished && !fromBcms ? (
                   <Link
                     href={`/talent/library/bcms/${assessment.source.templateId}`}
                     className="font-semibold text-navy hover:underline"
                   >
-                    {assessment.source.templateName} v{assessment.source.version}
+                    {assessment.source.templateName}
+                    {sourceVersion}
                   </Link>
                 ) : (
                   <span className="font-semibold text-navy">
-                    {assessment.source.templateName} v{assessment.source.version}
+                    {assessment.source.templateName}
+                    {sourceVersion}
                   </span>
                 )}
               </>
@@ -177,10 +192,12 @@ function OrgAssessmentDetails({
                 <PlusIcon aria-hidden />
                 Add Question
               </Button>
-              <Link href={`/talent/library/${id}/builder`} className={buttonVariants({ variant: "secondary" })}>
-                <SparklesIcon aria-hidden />
-                Generate with AI
-              </Link>
+              {fromBcms ? null : (
+                <Link href={`/talent/library/${id}/builder`} className={buttonVariants({ variant: "secondary" })}>
+                  <SparklesIcon aria-hidden />
+                  Generate with AI
+                </Link>
+              )}
             </>
           ) : null}
           {!open && live ? (
@@ -188,6 +205,16 @@ function OrgAssessmentDetails({
               type="button"
               variant="secondary"
               onClick={() => {
+                if (fromBcms) {
+                  let copy = "";
+                  libraryCommand(
+                    async () => (copy = await liveLibrary.copy(id)),
+                    () => {},
+                    "Draft copy created. The approved assessment stays in use until you retire it.",
+                    () => router.push(`/talent/library/${copy}`),
+                  );
+                  return;
+                }
                 if (run(() => startOrgVersion(organisationId, id, actor), "New draft version created. The approved version stays in use.")) {
                   setSelected(null);
                 }
@@ -201,25 +228,32 @@ function OrgAssessmentDetails({
             <EyeIcon aria-hidden />
             Preview
           </Button>
-          <Button type="button" variant="secondary" onClick={() => setComparing(true)}>
-            <GitCompareIcon aria-hidden />
-            Compare Versions
-          </Button>
+          {fromBcms ? null : (
+            <Button type="button" variant="secondary" onClick={() => setComparing(true)}>
+              <GitCompareIcon aria-hidden />
+              Compare Versions
+            </Button>
+          )}
           {editable ? (
             <>
-              <Button type="button" onClick={() => run(() => submitForApproval(organisationId, id, actor), "Submitted for approval.")}>
+              <Button
+                type="button"
+                onClick={() =>
+                  libraryCommand(fromBcms ? () => liveLibrary.submit(id) : null, () => submitForApproval(organisationId, id, actor), "Submitted for approval.")
+                }
+              >
                 <SendIcon aria-hidden />
                 Submit for Approval
               </Button>
               <Button
                 type="button"
                 variant="destructive"
-                onClick={() => {
-                  if (run(() => discardOrgDraft(organisationId, id), "Draft discarded.")) {
-                    if (assessment.versions.length === 1) router.push("/talent/library");
+                onClick={() =>
+                  libraryCommand(fromBcms ? () => liveLibrary.discard(id) : null, () => discardOrgDraft(organisationId, id), "Draft discarded.", () => {
+                    if (fromBcms || assessment.versions.length === 1) router.push("/talent/library");
                     setSelected(null);
-                  }
-                }}
+                  })
+                }
               >
                 <Trash2Icon aria-hidden />
                 Discard Draft
@@ -253,7 +287,7 @@ function OrgAssessmentDetails({
           <p className="text-xs text-slate-500">
             v{open.version} is waiting for approval by an authorised approver
             {open.submittedBy ? ` (submitted by ${open.submittedBy})` : ""}. It cannot be edited while in review.
-            {open.submittedBy !== actor ? " Open Review to approve, return or reject each item." : ""}
+            {open.submittedBy !== actor ? (fromBcms ? " Open Review to approve or return it." : " Open Review to approve, return or reject each item.") : ""}
           </p>
         ) : null}
         {open && !viewingOpen ? (
@@ -282,7 +316,13 @@ function OrgAssessmentDetails({
             reviews={viewed.itemReviews}
             editable={editable}
             onEdit={setQuestion}
-            onRemove={(item) => run(() => removeOrgItem(organisationId, id, item.id, actor), `${item.title} removed.`)}
+            onRemove={(item) =>
+              libraryCommand(
+                fromBcms ? () => liveLibrary.removeQuestion(id, item.id) : null,
+                () => removeOrgItem(organisationId, id, item.id, actor),
+                `${item.title} removed.`,
+              )
+            }
           />
         </TabsContent>
         <TabsContent value="scoring" className="mt-6">
@@ -301,18 +341,28 @@ function OrgAssessmentDetails({
         submitLabel="Save changes"
         initial={open ?? undefined}
         roleField={{ initial: assessment.linkedRole, options: roles }}
-        onSubmit={(settings, linkedRole) => {
-          if (run(() => updateOrgDraft(organisationId, id, settings, linkedRole, actor), "Draft updated.")) setEditing(false);
-        }}
+        onSubmit={(settings, linkedRole) =>
+          libraryCommand(
+            fromBcms ? () => liveLibrary.updateDraft(id, settings) : null,
+            () => updateOrgDraft(organisationId, id, settings, linkedRole, actor),
+            "Draft updated.",
+            () => setEditing(false),
+          )
+        }
       />
       <QuestionDialog
         open={question !== null}
         onOpenChange={(isOpen) => !isOpen && setQuestion(null)}
         item={question}
         competencies={open?.competencies ?? viewed.competencies}
-        onSave={(item) => {
-          if (run(() => saveOrgItem(organisationId, id, item, actor), `${item.title} saved.`)) setQuestion(null);
-        }}
+        onSave={(item) =>
+          libraryCommand(
+            fromBcms ? () => liveLibrary.saveQuestion(id, item) : null,
+            () => saveOrgItem(organisationId, id, item, actor),
+            `${item.title} saved.`,
+            () => setQuestion(null),
+          )
+        }
       />
       <PreviewDialog version={preview} onOpenChange={(isOpen) => !isOpen && setPreview(null)} />
       <CompareDialog open={comparing} onOpenChange={setComparing} versions={assessment.versions} />
@@ -320,9 +370,14 @@ function OrgAssessmentDetails({
         action={reasonAction}
         retireDescription="It can no longer be assigned to new vacancies. Past candidate attempts keep the exact version they used."
         onCancel={() => setReasonAction(null)}
-        onConfirm={(reason) => {
-          if (run(() => retireOrgAssessment(organisationId, id, actor, reason), "Assessment retired.")) setReasonAction(null);
-        }}
+        onConfirm={(reason) =>
+          libraryCommand(
+            fromBcms ? () => liveLibrary.retire(id) : null,
+            () => retireOrgAssessment(organisationId, id, actor, reason),
+            "Assessment retired.",
+            () => setReasonAction(null),
+          )
+        }
       />
     </div>
   );
@@ -338,8 +393,9 @@ function BcmsTemplate({ templateId, organisationId, actor }: { templateId: strin
   const revision = useOrgLibraryRevision();
   const master = useMemo(() => {
     void revision;
-    return getPublishedMaster(templateId);
+    return findMasterChoice(templateId);
   }, [templateId, revision]);
+  const fromBcms = isLibraryLive();
   const [copying, setCopying] = useState(false);
   const [preview, setPreview] = useState<TemplateVersion | null>(null);
 
@@ -366,7 +422,7 @@ function BcmsTemplate({ templateId, organisationId, actor }: { templateId: strin
           {ASSESSMENT_TYPE_LABEL[v.assessmentType]} · {v.roleFamily} · BCMS master template
         </p>
         <div className="mt-2 flex flex-wrap gap-2">
-          <Badge variant="success">v{v.version} Published</Badge>
+          <Badge variant="success">{v.version ? `v${v.version} ` : ""}Published</Badge>
           <Badge variant="secondary">Read-only</Badge>
         </div>
       </div>
@@ -375,10 +431,12 @@ function BcmsTemplate({ templateId, organisationId, actor }: { templateId: strin
           <CopyIcon aria-hidden />
           Use Template
         </Button>
-        <Button type="button" variant="secondary" onClick={() => setPreview(v)}>
-          <EyeIcon aria-hidden />
-          Preview
-        </Button>
+        {fromBcms ? null : (
+          <Button type="button" variant="secondary" onClick={() => setPreview(v)}>
+            <EyeIcon aria-hidden />
+            Preview
+          </Button>
+        )}
       </div>
       <StatTiles version={v} />
       <Tabs defaultValue="overview">
@@ -402,6 +460,19 @@ function BcmsTemplate({ templateId, organisationId, actor }: { templateId: strin
         organisationId={organisationId}
         onOpenChange={setCopying}
         onConfirm={(input) => {
+          if (fromBcms) {
+            let id = "";
+            libraryCommand(
+              async () => (id = await liveLibrary.copyFromMaster(templateId, input.name)),
+              () => {},
+              "Organisation copy created as a draft. The BCMS master is unchanged.",
+              () => {
+                setCopying(false);
+                router.push(`/talent/library/${id}`);
+              },
+            );
+            return;
+          }
           try {
             const id = copyFromMaster(organisationId, templateId, input, actor);
             setCopying(false);

@@ -27,10 +27,12 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import type { UserPortal } from "@/types";
 
+import { liveLibrary } from "../services/live-library";
 import {
   approveOrgVersion,
   canApproveOrgAssessments,
   getOrgAssessment,
+  isLibraryLive,
   returnOrgVersion,
   reviewItem,
 } from "../services/org-library";
@@ -45,12 +47,20 @@ import {
   type TemplateVersion,
 } from "../types";
 import { formatDateTime } from "./library-shared";
-import { OrgLibraryGate, useOrgLibraryRevision } from "./org-shared";
+import { LiveAssessment, OrgLibraryGate, libraryCommand, useOrgLibraryRevision } from "./org-shared";
 import { CompareDialog, PreviewDialog } from "./preview-compare-dialogs";
 import { OverviewTab, ReasonDialog, runCommand as run, type ReasonAction } from "./template-tabs";
 
 export function ReviewView({ assessmentId }: { assessmentId: string }) {
-  return <OrgLibraryGate approvers>{(ctx) => <Review assessmentId={assessmentId} {...ctx} />}</OrgLibraryGate>;
+  return (
+    <OrgLibraryGate approvers>
+      {(ctx) => (
+        <LiveAssessment organisationId={ctx.organisationId} assessmentId={assessmentId}>
+          <Review assessmentId={assessmentId} {...ctx} />
+        </LiveAssessment>
+      )}
+    </OrgLibraryGate>
+  );
 }
 
 type CommentAction = { item: TemplateItem; decision: "returned" | "rejected" } | null;
@@ -107,6 +117,8 @@ function Review({ assessmentId, organisationId, actor, portal }: { assessmentId:
   const canDecide = approver && !ownSubmission;
   const flags = reviewFlags(version);
   const progress = reviewProgress(version);
+  // BCMS approves or returns the whole assessment; it has no item-by-item review.
+  const fromBcms = isLibraryLive();
   const submittedAt = [...version.history].reverse().find((e) => e.action === "Submitted for review")?.at;
   const decide = (item: TemplateItem, decision: ItemReview["decision"], comment = "") =>
     run(
@@ -122,11 +134,13 @@ function Review({ assessmentId, organisationId, actor, portal }: { assessmentId:
       <div>
         <h1 className="text-3xl font-bold tracking-tight text-navy">Assessment Review &amp; Approval</h1>
         <p className="mt-1 text-sm text-slate-500">
-          {version.name} · v{version.version} · {ASSESSMENT_TYPE_LABEL[version.assessmentType]} · submitted by{" "}
-          {version.submittedBy ?? "—"} {submittedAt ? `on ${formatDateTime(submittedAt)}` : ""}
+          {version.name} · v{version.version} · {ASSESSMENT_TYPE_LABEL[version.assessmentType]} · submitted
+          {version.submittedBy ? ` by ${version.submittedBy}` : ""} {submittedAt ? `on ${formatDateTime(submittedAt)}` : ""}
         </p>
         <p className="mt-1 text-xs text-slate-500">
-          Review every item and its scoring. Candidates only receive an assessment after the whole version is approved.
+          {fromBcms
+            ? "Review the questions and their answer keys. Candidates only receive an assessment after it is approved."
+            : "Review every item and its scoring. Candidates only receive an assessment after the whole version is approved."}
         </p>
       </div>
 
@@ -154,6 +168,7 @@ function Review({ assessmentId, organisationId, actor, portal }: { assessmentId:
         ))}
       </div>
 
+      {fromBcms ? null : (
       <div className="rounded-xl border border-border-slate bg-white p-4" aria-label="Review progress">
         <p className="text-sm font-semibold text-navy">
           {progress.approved} of {progress.total} items approved
@@ -168,6 +183,7 @@ function Review({ assessmentId, organisationId, actor, portal }: { assessmentId:
           <div className="bg-red-400" style={{ width: `${(progress.rejected / Math.max(1, progress.total)) * 100}%` }} />
         </div>
       </div>
+      )}
 
       <Tabs value={tab} onValueChange={(v) => setTab(String(v))}>
         <TabsList variant="line">
@@ -192,7 +208,7 @@ function Review({ assessmentId, organisationId, actor, portal }: { assessmentId:
                 item={item}
                 review={version.itemReviews?.[item.id]}
                 flags={flags.filter((f) => f.itemId === item.id)}
-                canDecide={canDecide}
+                canDecide={canDecide && !fromBcms}
                 onApprove={() => decide(item, "approved")}
                 onReturn={() => setCommenting({ item, decision: "returned" })}
                 onReject={() => setCommenting({ item, decision: "rejected" })}
@@ -223,25 +239,30 @@ function Review({ assessmentId, organisationId, actor, portal }: { assessmentId:
               <Undo2Icon aria-hidden />
               Return for Changes
             </Button>
-            <Button type="button" variant="secondary" disabled={!live} onClick={() => setComparing(true)}>
-              <GitCompareIcon aria-hidden />
-              Compare{live ? ` with v${live.version}` : ""}
-            </Button>
+            {fromBcms ? null : (
+              <Button type="button" variant="secondary" disabled={!live} onClick={() => setComparing(true)}>
+                <GitCompareIcon aria-hidden />
+                Compare{live ? ` with v${live.version}` : ""}
+              </Button>
+            )}
             <Button
               type="button"
               variant="accent"
-              disabled={!progress.readyToApprove}
-              onClick={() => {
-                if (run(() => approveOrgVersion(organisationId, assessment.id, actor, portal), "Assessment approved and published. It can now be assigned to vacancies.")) {
-                  router.push(backHref);
-                }
-              }}
+              disabled={!fromBcms && !progress.readyToApprove}
+              onClick={() =>
+                libraryCommand(
+                  fromBcms ? () => liveLibrary.approve(assessment.id) : null,
+                  () => approveOrgVersion(organisationId, assessment.id, actor, portal),
+                  "Assessment approved and published. It can now be assigned to vacancies.",
+                  () => router.push(backHref),
+                )
+              }
             >
               <CheckCircle2Icon aria-hidden />
               Approve and Publish
             </Button>
           </div>
-          {!progress.readyToApprove ? (
+          {!fromBcms && !progress.readyToApprove ? (
             <p className="text-xs text-slate-500">
               {progress.pending
                 ? `Approve every item to publish (${progress.pending} still pending).`
@@ -264,12 +285,17 @@ function Review({ assessmentId, organisationId, actor, portal }: { assessmentId:
         action={reasonAction}
         retireDescription=""
         onCancel={() => setReasonAction(null)}
-        onConfirm={(reason) => {
-          if (run(() => returnOrgVersion(organisationId, assessment.id, actor, reason, portal), "Returned to the author with your comments.")) {
-            setReasonAction(null);
-            router.push(backHref);
-          }
-        }}
+        onConfirm={(reason) =>
+          libraryCommand(
+            fromBcms ? () => liveLibrary.returnForChanges(assessment.id, reason) : null,
+            () => returnOrgVersion(organisationId, assessment.id, actor, reason, portal),
+            "Returned to the author with your comments.",
+            () => {
+              setReasonAction(null);
+              router.push(backHref);
+            },
+          )
+        }
       />
       <PreviewDialog version={preview} onOpenChange={(isOpen) => !isOpen && setPreview(null)} />
       <CompareDialog open={comparing} onOpenChange={setComparing} versions={assessment.versions} />

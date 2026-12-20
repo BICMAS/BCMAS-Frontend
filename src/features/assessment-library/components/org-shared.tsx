@@ -1,8 +1,10 @@
 "use client";
 
+import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { toast } from "sonner";
 
-import type { UserPortal } from "@/types";
-import { useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { BcmsProblem } from "@/components/bcms/parts";
+import { LoadingSkeleton } from "@/components/shared/loading-skeleton";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -14,12 +16,25 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { liveAuthEnabled } from "@/features/authentication/services/live-auth";
 import { listRoleRecords } from "@/features/roles/services/mock-roles";
 import { useHydratedUser } from "@/features/talent/use-hydrated-user";
+import type { BcmsFailure } from "@/lib/bcms-client";
 import { useSessionStore } from "@/stores/session-store";
+import type { UserPortal } from "@/types";
 
 import { libraryRevision, subscribeLibrary } from "../services/central-library";
-import { canApproveOrgAssessments, canManageOrgLibrary, copiesOfMaster, orgLibraryRevision, subscribeOrgLibrary } from "../services/org-library";
+import { loadLiveAssessment, loadLiveLibrary } from "../services/live-library";
+import {
+  canApproveOrgAssessments,
+  canManageOrgLibrary,
+  copiesOfMaster,
+  isLibraryLive,
+  orgLibraryRevision,
+  subscribeOrgLibrary,
+} from "../services/org-library";
+import { LibraryError } from "../services/versioning";
+import { runCommand } from "./template-tabs";
 
 function subscribeBoth(listener: () => void) {
   const a = subscribeOrgLibrary(listener);
@@ -45,11 +60,90 @@ export function OrgLibraryGate({
 }) {
   const user = useHydratedUser();
   const organisationId = useSessionStore((state) => state.organisationId);
+  const signedInToBcms = useSessionStore((state) => state.liveUser !== null && !state.devPersona);
   if (!user) return null;
   if (!canManageOrgLibrary(user.portal) && !(approvers && canApproveOrgAssessments(user.portal))) {
     return <p className="text-sm text-slate-500">The organisation assessment library is for HRBPs.</p>;
   }
-  return <>{children({ organisationId, actor: user.name, portal: user.portal })}</>;
+  const content = children({ organisationId, actor: user.name, portal: user.portal });
+  if (liveAuthEnabled() && signedInToBcms) return <LiveLibrary organisationId={organisationId}>{content}</LiveLibrary>;
+  return <>{content}</>;
+}
+
+/** Loads the organisation's library from BCMS before showing the screen. */
+function LiveLibrary({ organisationId, children }: { organisationId: string; children: ReactNode }) {
+  const state = useLoad(() => loadLiveLibrary(organisationId), organisationId);
+  return <Loaded state={state}>{children}</Loaded>;
+}
+
+/** Loads one assessment's questions from BCMS (the list has none). Shows the screen at once when not live. */
+export function LiveAssessment({ organisationId, assessmentId, children }: { organisationId: string; assessmentId: string; children: ReactNode }) {
+  if (!isLibraryLive()) return <>{children}</>;
+  return (
+    <LoadAssessment organisationId={organisationId} assessmentId={assessmentId}>
+      {children}
+    </LoadAssessment>
+  );
+}
+
+function LoadAssessment({ organisationId, assessmentId, children }: { organisationId: string; assessmentId: string; children: ReactNode }) {
+  const state = useLoad(() => loadLiveAssessment(organisationId, assessmentId), `${organisationId}:${assessmentId}`);
+  return <Loaded state={state}>{children}</Loaded>;
+}
+
+type LoadState = { ready: boolean; error: BcmsFailure | null; retry: () => void };
+
+function useLoad(load: () => Promise<void>, key: string): LoadState {
+  const [state, setState] = useState<{ key: string; attempt: number; error: BcmsFailure | null; ready: boolean } | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let current = true;
+    load().then(
+      () => current && setState({ key, attempt, error: null, ready: true }),
+      (error: unknown) =>
+        current &&
+        setState({
+          key,
+          attempt,
+          ready: false,
+          error:
+            error && typeof error === "object" && "ok" in error
+              ? (error as BcmsFailure)
+              : { ok: false, status: 0, code: "ERROR", message: "Could not load the assessment library. Try again.", fields: {}, details: null },
+        }),
+    );
+    return () => {
+      current = false;
+    };
+    // `load` changes every render; the key says when to load again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, attempt]);
+  const settled = state !== null && state.key === key && state.attempt === attempt;
+  return { ready: settled && state.ready, error: settled ? state.error : null, retry: () => setAttempt((n) => n + 1) };
+}
+
+function Loaded({ state, children }: { state: LoadState; children: ReactNode }) {
+  if (state.error) return <BcmsProblem error={state.error} onRetry={state.retry} />;
+  if (!state.ready) return <LoadingSkeleton rows={4} />;
+  return <>{children}</>;
+}
+
+/**
+ * Runs a library command: the BCMS one when live (`live` is not null), else the sample one.
+ * `after` runs once it succeeded.
+ */
+export function libraryCommand(live: (() => Promise<unknown>) | null, sample: () => void, success: string, after?: () => void) {
+  if (!live) {
+    if (runCommand(sample, success)) after?.();
+    return;
+  }
+  live().then(
+    () => {
+      toast.success(success);
+      after?.();
+    },
+    (error: unknown) => toast.error(error instanceof LibraryError ? error.message : "Something went wrong. Please try again."),
+  );
 }
 
 /** Role titles from the organisation's role profiles, for the "Linked role" field. */
@@ -101,13 +195,15 @@ function UseTemplateForm({
   const [name, setName] = useState(`${master.name.replace(/ – Core$/, "")} – Custom`);
   const [role, setRole] = useState("");
   const existing = copiesOfMaster(organisationId, master.templateId);
+  const live = isLibraryLive();
 
   return (
     <>
       <DialogHeader>
         <DialogTitle>Use template</DialogTitle>
         <DialogDescription>
-          Creates your organisation&apos;s own copy of {master.name} v{master.version} as a draft. You can customise the
+          Creates your organisation&apos;s own copy of {master.name}
+          {master.version ? ` v${master.version}` : ""} as a draft. You can customise the
           copy freely. The BCMS master is never changed.
         </DialogDescription>
       </DialogHeader>
@@ -121,6 +217,7 @@ function UseTemplateForm({
         Name of your copy
         <Input className="mt-1" value={name} maxLength={120} onChange={(e) => setName(e.target.value)} />
       </label>
+      {live ? null : (
       <label className="text-xs font-bold text-navy">
         Linked role (optional)
         <Input
@@ -136,6 +233,7 @@ function UseTemplateForm({
           ))}
         </datalist>
       </label>
+      )}
       <DialogFooter>
         <Button type="button" variant="secondary" onClick={onCancel}>
           Cancel

@@ -18,7 +18,6 @@ import { Textarea } from "@/components/ui/textarea";
 import {
   DIFFICULTIES,
   DIFFICULTY_LABEL,
-  RESPONSE_TYPES,
   RESPONSE_TYPE_LABEL,
   type Difficulty,
   type ItemOption,
@@ -26,6 +25,7 @@ import {
   type RubricLevel,
   type TemplateItem,
 } from "../types";
+import { libraryChoices } from "../services/org-library";
 import { fieldSelectClass } from "./library-shared";
 
 const DEFAULT_RUBRIC: RubricLevel[] = [
@@ -166,7 +166,7 @@ function QuestionForm({
             value={responseType}
             onChange={(e) => setResponseType(e.target.value as ResponseType)}
           >
-            {RESPONSE_TYPES.map((type) => (
+            {libraryChoices().responseTypes.map((type) => (
               <option key={type} value={type}>
                 {RESPONSE_TYPE_LABEL[type]}
               </option>

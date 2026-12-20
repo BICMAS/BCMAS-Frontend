@@ -99,6 +99,15 @@ const ENDPOINTS: Endpoint[] = [
   endpoint("GET", "assessment-templates/:id/questions/:id"),
   endpoint("PATCH", "assessment-templates/:id/questions/:id"),
   endpoint("DELETE", "assessment-templates/:id/questions/:id"),
+  // The organisation's recruitment assessment library
+  endpoint("GET", "org-assessments(?:/templates)?"),
+  endpoint("POST", "org-assessments"),
+  endpoint("GET", "org-assessments/:id"),
+  endpoint("PATCH", "org-assessments/:id"),
+  endpoint("DELETE", "org-assessments/:id"),
+  endpoint("POST", "org-assessments/:id/(?:copy|submit|approve|return|retire|questions)"),
+  endpoint("PATCH", "org-assessments/:id/questions/:id"),
+  endpoint("DELETE", "org-assessments/:id/questions/:id"),
   // Skills library and the organisation's level framework
   endpoint("GET", "skills"),
   endpoint("POST", "skills"),

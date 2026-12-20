@@ -14,8 +14,8 @@ import {
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 
+import { libraryChoices } from "../services/org-library";
 import {
-  ASSESSMENT_TYPES,
   ASSESSMENT_TYPE_LABEL,
   PROFICIENCY_LEVELS,
   type AssessmentType,
@@ -93,6 +93,8 @@ function TemplateForm({
   roleField?: { initial: string | null; options: string[] };
   description: string;
 }) {
+  const choices = libraryChoices();
+  const families = choices.roleFamilies ?? ROLE_FAMILIES;
   const [form, setForm] = useState<TemplateSettings>(initial);
   const [role, setRole] = useState(roleField?.initial ?? "");
   const [competencyText, setCompetencyText] = useState(initial.competencies.join(", "));
@@ -139,7 +141,7 @@ function TemplateForm({
             value={form.assessmentType}
             onChange={(e) => set("assessmentType", e.target.value as AssessmentType)}
           >
-            {ASSESSMENT_TYPES.map((type) => (
+            {choices.assessmentTypes.map((type) => (
               <option key={type} value={type}>
                 {ASSESSMENT_TYPE_LABEL[type]}
               </option>
@@ -149,7 +151,7 @@ function TemplateForm({
         <label className="text-xs font-bold text-navy">
           Role family
           <select className={fieldSelectClass} value={form.roleFamily} onChange={(e) => set("roleFamily", e.target.value)}>
-            {ROLE_FAMILIES.map((family) => (
+            {families.map((family) => (
               <option key={family}>{family}</option>
             ))}
           </select>
@@ -177,7 +179,7 @@ function TemplateForm({
             onChange={(e) => set("durationMinutes", Number(e.target.value))}
           />
         </label>
-        {roleField ? (
+        {roleField && choices.linkedRole ? (
           <label className="text-xs font-bold text-navy sm:col-span-2">
             Linked role (optional)
             <Input
