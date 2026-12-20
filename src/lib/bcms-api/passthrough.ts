@@ -10,7 +10,8 @@ import { bcmsApiConfig, isSameOrigin, type BcmsApiConfig } from "./index";
  */
 
 type Kind = "json" | "upload";
-type Endpoint = { method: string; pattern: RegExp; kind: Kind; timeoutMs: number };
+/** `open`: a candidate page's endpoint, reached without signing in and never sent the session. */
+type Endpoint = { method: string; pattern: RegExp; kind: Kind; timeoutMs: number; open?: boolean };
 
 const ID = "[0-9a-fA-F-]{36}";
 const JSON_TIMEOUT = 30_000;
@@ -22,7 +23,24 @@ function endpoint(method: string, path: string, kind: Kind = "json", timeoutMs =
   return { method, pattern: new RegExp(`^${path.replaceAll(":id", ID)}$`), kind, timeoutMs };
 }
 
+/** A careers page slug and a candidate link's token. */
+const SLUG = "[a-z0-9-]{1,60}";
+const TOKEN = "[A-Za-z0-9_-]{20,200}";
+
+/** Public candidate pages: the link (or the careers page) is the credential, not a session. */
+function openEndpoint(method: string, path: string, kind: Kind = "json"): Endpoint {
+  return { ...endpoint(method, path.replaceAll(":slug", SLUG).replaceAll(":token", TOKEN), kind), open: true };
+}
+
 const ENDPOINTS: Endpoint[] = [
+  // Candidate pages (no sign-in)
+  openEndpoint("GET", "public/careers/:slug/vacancies/:id"),
+  openEndpoint("POST", "public/careers/:slug/vacancies/:id/apply", "upload"),
+  openEndpoint("GET", "public/assessments/:token"),
+  openEndpoint("POST", "public/assessments/:token/(?:start|submit)"),
+  openEndpoint("GET", "public/interviews/:token"),
+  openEndpoint("POST", "public/interviews/:token/submit"),
+  openEndpoint("POST", "public/cv-bank/withdraw"),
   // Organisation drafts (Platform Super Admin)
   endpoint("DELETE", "organisations/:id"),
   // Access roles and users
@@ -165,10 +183,12 @@ export async function passToBcms(
   const writes = request.method !== "GET";
   if (writes && !isSameOrigin(request)) return problem(403, "FORBIDDEN", "Not allowed.");
   if (!config.baseUrl) return problem(404, "NOT_CONFIGURED", "This app is not connected to BCMS.");
-  const token = readCookie(request.headers.get("cookie"), config.sessionCookie);
-  if (!token) return problem(401, "SIGNED_OUT", "Sign in with BCMS to continue.");
+  const token = found.open ? null : readCookie(request.headers.get("cookie"), config.sessionCookie);
+  if (!found.open && !token) return problem(401, "SIGNED_OUT", "Sign in with BCMS to continue.");
 
-  const headers: Record<string, string> = { authorization: `Bearer ${token}`, accept: request.headers.get("accept") ?? "application/json" };
+  const headers: Record<string, string> = { accept: request.headers.get("accept") ?? "application/json" };
+  // Candidate pages never act as whoever happens to be signed in on this browser.
+  if (token) headers.authorization = `Bearer ${token}`;
   const init: RequestInit & { duplex?: "half" } = {
     method: request.method,
     headers,

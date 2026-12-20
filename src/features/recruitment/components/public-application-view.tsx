@@ -16,12 +16,18 @@ import {
   subscribeRecruitment,
   validateApplication,
   type ApplicationInput,
+  type PublicVacancy,
 } from "../services/vacancies";
 import { addApplicationToBank } from "../services/cv-bank";
 import { extractCvText, rememberCvFile } from "../services/cv-text";
 import { formatDate } from "./recruitment-shared";
 
 type Errors = Partial<Record<keyof ApplicationInput, string>>;
+
+/** What happened to an application: its reference, and whether the CV was also kept for other roles. */
+export type ApplicationResult = { reference: string; banked: boolean };
+/** Sends the application; a refusal throws a RecruitmentError with the reason. */
+export type SubmitApplication = (input: ApplicationInput, cvFile: File | null, keepCv: boolean) => ApplicationResult | Promise<ApplicationResult>;
 
 /** Public, mobile-friendly application page. No BCMS login (guide §10). */
 export function PublicApplicationView({ token }: { token: string }) {
@@ -30,6 +36,40 @@ export function PublicApplicationView({ token }: { token: string }) {
     void revision;
     return getPublicVacancy(token);
   }, [token, revision]);
+  if (!vacancy) return <LinkNotFound />;
+  return <ApplicationScreen vacancy={vacancy} onSubmit={(input, cvFile, keepCv) => submitSample(token, input, cvFile, keepCv)} />;
+}
+
+function submitSample(token: string, input: ApplicationInput, cvFile: File | null, keepCv: boolean): ApplicationResult {
+  const { reference, applicationId } = submitApplication(token, input);
+  if (cvFile) rememberCvFile(applicationId, cvFile);
+  // Optional and separate from the application: a CV bank problem must not lose the application.
+  let banked = false;
+  if (keepCv) {
+    try {
+      const entryId = addApplicationToBank(applicationId);
+      if (cvFile) rememberCvFile(entryId, cvFile);
+      banked = true;
+    } catch {
+      /* The application stands; the confirmation says the CV was not kept. */
+    }
+  }
+  return { reference, banked };
+}
+
+export function LinkNotFound({ message }: { message?: string }) {
+  return (
+    <Card>
+      <h1 className="text-xl font-bold text-navy">Application link not found</h1>
+      <p className="mt-2 text-sm text-slate-500">
+        {message ?? "Please check the link you were given, or contact the organisation that shared it."}
+      </p>
+    </Card>
+  );
+}
+
+/** The role's details and the application form, for a vacancy from the sample data or from BCMS. */
+export function ApplicationScreen({ vacancy, onSubmit }: { vacancy: PublicVacancy; onSubmit: SubmitApplication }) {
   const [step, setStep] = useState<"details" | "form" | "done">("details");
   const [form, setForm] = useState({ fullName: "", email: "", confirmEmail: "", phone: "" });
   const [cv, setCv] = useState<ApplicationInput["cv"]>(null);
@@ -41,16 +81,8 @@ export function PublicApplicationView({ token }: { token: string }) {
   const [errors, setErrors] = useState<Errors>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [result, setResult] = useState<{ reference: string; email: string; banked: boolean } | null>(null);
+  const [sending, setSending] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
-
-  if (!vacancy) {
-    return (
-      <Card>
-        <h1 className="text-xl font-bold text-navy">Application link not found</h1>
-        <p className="mt-2 text-sm text-slate-500">Please check the link you were given, or contact the organisation that shared it.</p>
-      </Card>
-    );
-  }
 
   const input: ApplicationInput = { ...form, cv, consent, cvText };
 
@@ -72,24 +104,19 @@ export function PublicApplicationView({ token }: { token: string }) {
     setErrors(found);
     setSubmitError(null);
     if (Object.keys(found).length) return;
-    try {
-      const { reference, applicationId } = submitApplication(token, input);
-      if (cvFile) rememberCvFile(applicationId, cvFile);
-      // Optional and separate from the application: a CV bank problem must not lose the application.
-      let banked = false;
-      if (keepCv) {
-        try {
-          const entryId = addApplicationToBank(applicationId);
-          if (cvFile) rememberCvFile(entryId, cvFile);
-          banked = true;
-        } catch {
-          /* The application stands; the confirmation below says the CV was not kept. */
-        }
-      }
+    const done = ({ reference, banked }: ApplicationResult) => {
       setResult({ reference, email: form.email.trim().toLowerCase(), banked });
       setStep("done");
-    } catch (error) {
+    };
+    const failed = (error: unknown) =>
       setSubmitError(error instanceof RecruitmentError ? error.message : "Something went wrong. Please try again.");
+    try {
+      const sent = onSubmit(input, cvFile, keepCv);
+      if (!(sent instanceof Promise)) return done(sent);
+      setSending(true);
+      sent.then(done, failed).finally(() => setSending(false));
+    } catch (error) {
+      failed(error);
     }
   }
 
@@ -104,7 +131,7 @@ export function PublicApplicationView({ token }: { token: string }) {
         </li>
         <li className="flex items-center gap-1">
           <BriefcaseIcon className="size-4" aria-hidden />
-          {vacancy.department} · {vacancy.employmentType}
+          {[vacancy.department, vacancy.employmentType].filter(Boolean).join(" · ")}
         </li>
         <li className="flex items-center gap-1">
           <CalendarIcon className="size-4" aria-hidden />
@@ -252,7 +279,7 @@ export function PublicApplicationView({ token }: { token: string }) {
             <Button type="button" variant="ghost" onClick={() => setStep("details")}>
               Back to role details
             </Button>
-            <Button type="submit" disabled={reading}>
+            <Button type="submit" disabled={reading || sending}>
               Submit Application
             </Button>
           </div>
