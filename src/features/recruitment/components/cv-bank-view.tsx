@@ -2,6 +2,7 @@
 
 import { ArchiveIcon, DownloadIcon, FileTextIcon, MailIcon, PlusIcon, SearchIcon, SparklesIcon, Trash2Icon, UploadIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
 
 import { DataTable, type DataTableColumn } from "@/components/shared/data-table";
 import { PageHeader } from "@/components/shared/page-header";
@@ -35,9 +36,10 @@ import {
   type CvBankInput,
 } from "../services/cv-bank";
 import { cvFileFor, extractCvText, rememberCvFile } from "../services/cv-text";
-import { CV_MAX_BYTES } from "../services/vacancies";
+import { liveRecruitment } from "../services/live-recruitment";
+import { CV_MAX_BYTES, isRecruitmentLive } from "../services/vacancies";
 import type { CvBankEntry, Vacancy } from "../types";
-import { HrbpGate, formatDate, formatDateTime, runAction, useRecruitmentRevision } from "./recruitment-shared";
+import { HrbpGate, formatDate, formatDateTime, runAction, runCommand, useRecruitmentRevision } from "./recruitment-shared";
 
 /** HRBP page: CVs people agreed to keep for other roles, searchable and checkable against open vacancies. */
 export function CvBankView() {
@@ -54,10 +56,12 @@ function CvBank({ organisationId, actor }: { organisationId: string; actor: stri
   const [checking, setChecking] = useState<string | null>(null);
   const analyse = useAiAction((client, request: Parameters<typeof client.analyzeCv>[0]) => client.analyzeCv(request));
 
+  const live = isRecruitmentLive();
+
   // Entries past their consent period are deleted (a scheduled job in the backend).
   useEffect(() => {
-    purgeExpiredCvs();
-  }, []);
+    if (!live) purgeExpiredCvs();
+  }, [live]);
 
   const { rows, counts, locations, vacancies } = useMemo(() => {
     void revision;
@@ -152,7 +156,11 @@ function CvBank({ organisationId, actor }: { organisationId: string; actor: stri
                 disabled={!!blocker}
                 title={blocker ?? undefined}
                 aria-label={`Invite ${row.fullName} to apply`}
-                onClick={() => runAction(() => inviteToApply(organisationId, row.id, vacancy.id, actor), `Invitation to apply sent to ${row.email}.`)}
+                onClick={() =>
+                  live
+                    ? void runCommand(() => liveRecruitment.inviteToApply(organisationId, row.id, vacancy.id), `Invitation to apply sent to ${row.email}.`)
+                    : runAction(() => inviteToApply(organisationId, row.id, vacancy.id, actor), `Invitation to apply sent to ${row.email}.`)
+                }
               >
                 <MailIcon aria-hidden />
                 {row.invitations.some((i) => i.vacancyId === vacancy.id) ? "Invited" : "Invite to apply"}
@@ -270,11 +278,20 @@ function EntryDialog({ entry, organisationId, onClose }: { entry: CvBankEntry | 
     onClose();
   };
   if (!entry) return null;
+  const live = isRecruitmentLive();
   const original = cvFileFor(entry.id);
   const emails = cvBankEmails(organisationId, entry.id);
 
-  function download() {
+  async function download() {
     if (!entry) return;
+    if (live) {
+      try {
+        await liveRecruitment.downloadBankCv(entry);
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : "Could not download the CV.");
+      }
+      return;
+    }
     const blob = original ?? (entry.cvText ? new Blob([entry.cvText], { type: "text/plain" }) : null);
     if (!blob) return;
     const url = URL.createObjectURL(blob);
@@ -334,7 +351,7 @@ function EntryDialog({ entry, organisationId, onClose }: { entry: CvBankEntry | 
           <section>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-xs font-bold tracking-wide text-slate-500 uppercase">CV · {entry.cv.fileName}</h3>
-              <Button type="button" size="sm" variant="secondary" disabled={!original && !entry.cvText} onClick={download}>
+              <Button type="button" size="sm" variant="secondary" disabled={live ? !entry.cv.fileName : !original && !entry.cvText} onClick={download}>
                 <DownloadIcon aria-hidden />
                 Download CV
               </Button>
@@ -384,7 +401,12 @@ function EntryDialog({ entry, organisationId, onClose }: { entry: CvBankEntry | 
               <Button
                 type="button"
                 variant="destructive"
-                onClick={() => runAction(() => removeFromBank(organisationId, entry.id), `${entry.fullName}'s CV was deleted.`) && close()}
+                onClick={async () => {
+                  const done = live
+                    ? await runCommand(() => liveRecruitment.removeCv(entry.id), `${entry.fullName}'s CV was deleted.`)
+                    : runAction(() => removeFromBank(organisationId, entry.id), `${entry.fullName}'s CV was deleted.`);
+                  if (done) close();
+                }}
               >
                 Delete CV
               </Button>
@@ -430,10 +452,18 @@ function AddCvDialog({ open, organisationId, actor, onClose }: { open: boolean; 
     }
   }
 
-  function save() {
+  async function save() {
     const found = validateCvBankInput(input);
     setErrors(found);
     if (Object.keys(found).length) return;
+    if (isRecruitmentLive()) {
+      const added = await runCommand(
+        () => liveRecruitment.addCv(organisationId, input, file),
+        `${input.fullName.trim()}'s CV was added. We emailed them a link to remove it.`,
+      );
+      if (added) close();
+      return;
+    }
     let id = "";
     if (runAction(() => (id = addCvToBank(organisationId, input, actor)), `${input.fullName.trim()}'s CV was added. We emailed them a link to remove it.`)) {
       if (file) rememberCvFile(id, file);
@@ -465,7 +495,7 @@ function AddCvDialog({ open, organisationId, actor, onClose }: { open: boolean; 
           noValidate
           onSubmit={(e) => {
             e.preventDefault();
-            save();
+            void save();
           }}
         >
           <div className="grid gap-3 sm:grid-cols-2">

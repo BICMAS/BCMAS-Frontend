@@ -17,6 +17,7 @@
 import { getMockOrganisation, mockUsers } from "@/config/mock-users";
 import { listAssignableAssessments } from "@/features/assessment-library/services/org-library";
 import { listRoleRecords } from "@/features/roles/services/mock-roles";
+import type { RoleRecord } from "@/features/roles/types";
 
 import type {
   AssessmentAttempt,
@@ -297,10 +298,73 @@ function db() {
 
 function save() {
   try {
-    window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    // BCMS's records are never kept in the browser: they are loaded again on the next visit.
+    if (!live) window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   } catch {
     /* Storage unavailable: changes still apply for this page. */
   }
+  revision += 1;
+  listeners.forEach((listener) => listener());
+}
+
+/* ── live (BCMS) records ───────────────────────────────────────────────── */
+
+/** Pick lists for the vacancy editor when the records come from BCMS. */
+export type LiveRecruitmentOptions = {
+  roles: RoleRecord[];
+  managers: Array<{ userId: string; name: string; jobTitle: string }>;
+  assessments: AssessmentRef[];
+};
+
+/** Set while the signed-in organisation's records come from BCMS (see live-recruitment.ts). */
+let live: { organisationId: string; options: LiveRecruitmentOptions } | null = null;
+
+/** Whether the records shown come from BCMS, so commands must go there too. */
+export function isRecruitmentLive() {
+  return live !== null;
+}
+
+/**
+ * Shows BCMS's records for the organisation in place of the sample data, which stays for the other
+ * sample organisations. Nothing about these records is kept in the browser.
+ */
+export function showLiveRecords(
+  organisationId: string,
+  records: { vacancies: Vacancy[]; applications: Application[]; cvBank: CvBankEntry[] },
+  options: LiveRecruitmentOptions,
+) {
+  const store = db();
+  live = { organisationId, options };
+  const other = <T extends { organisationId: string }>(list: T[]) => list.filter((x) => x.organisationId !== organisationId);
+  store.vacancies = [...other(store.vacancies), ...records.vacancies];
+  store.applications = [...other(store.applications), ...records.applications];
+  store.cvBank = [...other(store.cvBank), ...records.cvBank];
+  store.outbox = other(store.outbox);
+  save();
+}
+
+/** Puts one record BCMS returned in place of the old one (or adds it). */
+export function putLiveRecord(kind: "vacancies" | "applications" | "cvBank", record: Vacancy | Application | CvBankEntry) {
+  const store = db();
+  const list = store[kind] as Array<{ id: string }>;
+  const at = list.findIndex((x) => x.id === record.id);
+  if (at >= 0) list[at] = record;
+  else list.push(record);
+  save();
+}
+
+export function dropLiveRecord(kind: "vacancies" | "applications" | "cvBank", id: string) {
+  const store = db();
+  (store[kind] as Array<{ id: string }>) = (store[kind] as Array<{ id: string }>).filter((x) => x.id !== id);
+  save();
+}
+
+/** Back to the sample data, e.g. after signing out. */
+export function leaveLiveRecords() {
+  if (!live) return;
+  live = null;
+  state = null;
+  loaded = false;
   revision += 1;
   listeners.forEach((listener) => listener());
 }
@@ -385,12 +449,14 @@ export function vacancyCounts(organisationId: string) {
 
 /** Line Managers in the organisation who can act as Hiring Manager. */
 export function hiringManagerOptions(organisationId: string) {
+  if (live) return live.options.managers;
   return mockUsers
     .filter((u) => u.portal === "line_manager" && u.organisationId === organisationId)
     .map((u) => ({ userId: u.id, name: u.name, jobTitle: u.jobTitle }));
 }
 
 export function approvedRoleProfiles() {
+  if (live) return live.options.roles;
   return listRoleRecords().filter((r) => r.status === "approved" || r.status === "published");
 }
 
@@ -408,6 +474,7 @@ export function latestApproval(v: Vacancy) {
 
 /** Problems that stop a vacancy being sent for approval or published. */
 export function vacancyProblems(v: Vacancy): string[] {
+  if (live) return liveVacancyProblems(v);
   const problems: string[] = [];
   if (!v.title.trim()) problems.push("Enter a vacancy title.");
   if (!v.department.trim()) problems.push("Enter the department.");
@@ -437,6 +504,17 @@ export function vacancyProblems(v: Vacancy): string[] {
   return problems;
 }
 
+/** What BCMS itself needs before a vacancy is submitted or published. */
+function liveVacancyProblems(v: Vacancy): string[] {
+  const problems: string[] = [];
+  if (v.title.trim().length < 3) problems.push("Enter a vacancy title (at least 3 characters).");
+  if (!v.location.trim()) problems.push("Enter the location.");
+  if (!v.summary.trim()) problems.push("Write a job summary for candidates.");
+  if (!Number.isInteger(v.openings) || v.openings < 1) problems.push("Number of openings must be at least 1.");
+  if (v.closingDate && v.closingDate < day(0)) problems.push("Set a closing date in the future.");
+  return problems;
+}
+
 function validThreshold(value: number | null) {
   return value !== null && Number.isFinite(value) && value >= 1 && value <= 100;
 }
@@ -449,6 +527,7 @@ function assessmentStillAssignable(organisationId: string, ref: AssessmentRef) {
 
 /** Approved, active organisation assessments, as references a vacancy can store. */
 export function assessmentOptions(organisationId: string): AssessmentRef[] {
+  if (live) return live.options.assessments;
   return listAssignableAssessments(organisationId).map((a) => ({
     assessmentId: a.assessmentId,
     version: a.version.version,
@@ -463,6 +542,8 @@ export function assessmentOptions(organisationId: string): AssessmentRef[] {
  * rubrics only (the avatar asks them aloud; answers are spoken or typed).
  */
 export function interviewSetOptions(organisationId: string): AssessmentRef[] {
+  // BCMS asks for interview questions when inviting a candidate, not as a set on the vacancy.
+  if (live) return [];
   return listAssignableAssessments(organisationId)
     .filter((a) => a.version.items.length > 0 && a.version.items.every((i) => i.responseType === "case_response"))
     .map((a) => ({
