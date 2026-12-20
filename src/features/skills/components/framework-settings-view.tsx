@@ -24,10 +24,24 @@ import type { FrameworkLevel } from "@/features/skills/types";
 
 type FrameworkSettingsViewProps = {
   initialLevels: FrameworkLevel[];
+  /** Saves somewhere else (BCMS); the sample's save otherwise. The saved levels, or null when it failed. */
+  onSave?: (levels: FrameworkLevel[]) => Promise<FrameworkLevel[] | null>;
+  onReset?: () => Promise<FrameworkLevel[] | null>;
+  /**
+   * BCMS's scale: always seven levels, each with only a name and a description, so there is no
+   * summary, tag or extra level to edit.
+   */
+  fixedScale?: boolean;
+  /** Whether the person may change the framework. */
+  canEdit?: boolean;
 };
 
 export function FrameworkSettingsView({
   initialLevels,
+  onSave: saveElsewhere,
+  onReset,
+  fixedScale = false,
+  canEdit = true,
 }: FrameworkSettingsViewProps) {
   const [levels, setLevels] = useState(initialLevels);
   const [saving, setSaving] = useState(false);
@@ -58,12 +72,20 @@ export function FrameworkSettingsView({
   };
 
   const onSave = async () => {
-    if (levels.some((l) => !l.label.trim() || !l.headline.trim() || !l.description.trim())) {
-      toast.error("Every level needs a label, a summary and a description");
+    if (fixedScale ? levels.some((l) => !l.label.trim()) : levels.some((l) => !l.label.trim() || !l.headline.trim() || !l.description.trim())) {
+      toast.error(fixedScale ? "Every level needs a label" : "Every level needs a label, a summary and a description");
       return;
     }
     setSaving(true);
     try {
+      if (saveElsewhere) {
+        const saved = await saveElsewhere(levels);
+        if (saved) {
+          setLevels(saved);
+          toast.success("Framework saved");
+        }
+        return;
+      }
       const next = await saveFramework(levels);
       setLevels(next);
       toast.success("Framework saved (mock)");
@@ -82,12 +104,13 @@ export function FrameworkSettingsView({
             <Button
               type="button"
               variant="secondary"
+              disabled={!canEdit}
               onClick={() => setResetOpen(true)}
             >
               <RotateCcwIcon className="size-4" aria-hidden />
               Reset defaults
             </Button>
-            <Button type="button" disabled={saving} onClick={() => void onSave()}>
+            <Button type="button" disabled={saving || !canEdit} onClick={() => void onSave()}>
               {saving ? (
                 <Loader2Icon className="size-4 animate-spin" />
               ) : null}
@@ -128,36 +151,40 @@ export function FrameworkSettingsView({
                   onChange={(e) => updateLevel(level.id, { label: e.target.value })}
                 />
               </div>
-              <div>
-                <label
-                  htmlFor={`${level.id}-tag`}
-                  className="mb-2 block text-xs font-bold tracking-wider text-slate-500 uppercase"
-                >
-                  Tag
-                </label>
-                <Input
-                  id={`${level.id}-tag`}
-                  value={level.tag}
-                  placeholder="e.g. Foundation"
-                  onChange={(e) => updateLevel(level.id, { tag: e.target.value })}
-                />
-              </div>
+              {fixedScale ? null : (
+                <div>
+                  <label
+                    htmlFor={`${level.id}-tag`}
+                    className="mb-2 block text-xs font-bold tracking-wider text-slate-500 uppercase"
+                  >
+                    Tag
+                  </label>
+                  <Input
+                    id={`${level.id}-tag`}
+                    value={level.tag}
+                    placeholder="e.g. Foundation"
+                    onChange={(e) => updateLevel(level.id, { tag: e.target.value })}
+                  />
+                </div>
+              )}
             </div>
             <div className="space-y-3">
-              <div>
-                <label
-                  htmlFor={`${level.id}-headline`}
-                  className="mb-2 block text-xs font-bold tracking-wider text-slate-500 uppercase"
-                >
-                  Summary
-                </label>
-                <Input
-                  id={`${level.id}-headline`}
-                  value={level.headline}
-                  placeholder="e.g. Understands the basics"
-                  onChange={(e) => updateLevel(level.id, { headline: e.target.value })}
-                />
-              </div>
+              {fixedScale ? null : (
+                <div>
+                  <label
+                    htmlFor={`${level.id}-headline`}
+                    className="mb-2 block text-xs font-bold tracking-wider text-slate-500 uppercase"
+                  >
+                    Summary
+                  </label>
+                  <Input
+                    id={`${level.id}-headline`}
+                    value={level.headline}
+                    placeholder="e.g. Understands the basics"
+                    onChange={(e) => updateLevel(level.id, { headline: e.target.value })}
+                  />
+                </div>
+              )}
               <div>
                 <label
                   htmlFor={`${level.id}-description`}
@@ -177,17 +204,21 @@ export function FrameworkSettingsView({
         ))}
       </div>
 
-      <Button type="button" variant="secondary" onClick={addLevel}>
-        <PlusIcon className="size-4" aria-hidden />
-        Add level
-      </Button>
+      {fixedScale ? null : (
+        <Button type="button" variant="secondary" onClick={addLevel}>
+          <PlusIcon className="size-4" aria-hidden />
+          Add level
+        </Button>
+      )}
 
       <Dialog open={resetOpen} onOpenChange={setResetOpen}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Reset proficiency scale?</DialogTitle>
             <DialogDescription>
-              This restores the default five-level BCMS scale (mock).
+              {fixedScale
+                ? "This restores BCMS's default names and descriptions for all seven levels."
+                : "This restores the default five-level BCMS scale (mock)."}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter className="-mx-6 -mb-6">
@@ -201,9 +232,10 @@ export function FrameworkSettingsView({
             <Button
               type="button"
               onClick={async () => {
-                const next = await resetFramework();
-                setLevels(next);
+                const next = onReset ? await onReset() : await resetFramework();
                 setResetOpen(false);
+                if (!next) return;
+                setLevels(next);
                 toast.success("Framework reset to defaults");
               }}
             >

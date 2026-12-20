@@ -99,6 +99,13 @@ const ENDPOINTS: Endpoint[] = [
   endpoint("GET", "assessment-templates/:id/questions/:id"),
   endpoint("PATCH", "assessment-templates/:id/questions/:id"),
   endpoint("DELETE", "assessment-templates/:id/questions/:id"),
+  // Skills library and the organisation's level framework
+  endpoint("GET", "skills"),
+  endpoint("POST", "skills"),
+  endpoint("GET", "skills/framework"),
+  endpoint("PUT", "skills/framework"),
+  endpoint("GET", "skills/:id"),
+  endpoint("PATCH", "skills/:id"),
   // Video avatar minutes. Sessions are started by /api/avatar/session.
   endpoint("GET", "avatar/usage"),
 ];

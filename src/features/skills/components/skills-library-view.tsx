@@ -23,6 +23,12 @@ import { cn } from "@/lib/utils";
 
 type SkillsLibraryViewProps = {
   initialSkills: SkillRecord[];
+  /** Makes the copy somewhere else (BCMS); the sample copy otherwise. Null when it failed. */
+  onDuplicate?: (skill: SkillRecord) => Promise<SkillRecord | null>;
+  /** The sample's duplicate suggestions; BCMS has none. */
+  showDuplicateSuggestions?: boolean;
+  /** Whether the person may change skills; hides Duplicate when not. */
+  canEdit?: boolean;
 };
 
 const categoryVariant = {
@@ -31,7 +37,7 @@ const categoryVariant = {
   knowledge: "secondary",
 } as const;
 
-export function SkillsLibraryView({ initialSkills }: SkillsLibraryViewProps) {
+export function SkillsLibraryView({ initialSkills, onDuplicate, showDuplicateSuggestions = true, canEdit = true }: SkillsLibraryViewProps) {
   const router = useRouter();
   const portal = useHydratedUser()?.portal;
   const [skills, setSkills] = useState(initialSkills);
@@ -53,7 +59,7 @@ export function SkillsLibraryView({ initialSkills }: SkillsLibraryViewProps) {
     getSortValue: (row, id) => {
       if (id === "roleUsage") return row.roleUsage;
       if (id === "requiredLevels") return row.requiredLevels?.max ?? 0;
-      if (id === "employeesRequiring") return row.employeesRequiring;
+      if (id === "employeesRequiring") return row.employeesRequiring ?? 0;
       if (id === "name") return row.name;
       return null;
     },
@@ -138,7 +144,12 @@ export function SkillsLibraryView({ initialSkills }: SkillsLibraryViewProps) {
         id: "employeesRequiring",
         header: "Employees Requiring",
         sortable: true,
-        cell: (row) => <span className="text-xs font-bold">{row.employeesRequiring.toLocaleString("en-GB")}</span>,
+        cell: (row) =>
+          row.employeesRequiring === null ? (
+            <span className="text-xs text-slate-400">—</span>
+          ) : (
+            <span className="text-xs font-bold">{row.employeesRequiring.toLocaleString("en-GB")}</span>
+          ),
       },
       {
         id: "status",
@@ -177,26 +188,28 @@ export function SkillsLibraryView({ initialSkills }: SkillsLibraryViewProps) {
             >
               <PenIcon className="size-4" />
             </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label={`Duplicate ${row.name}`}
-              onClick={async () => {
-                const copy = await duplicateSkill(row.id);
-                if (copy) {
-                  setSkills((prev) => [copy, ...prev]);
-                  toast.success(`Duplicated “${row.name}”`);
-                }
-              }}
-            >
-              <CopyIcon className="size-4" />
-            </Button>
+            {canEdit ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label={`Duplicate ${row.name}`}
+                onClick={async () => {
+                  const copy = onDuplicate ? await onDuplicate(row) : await duplicateSkill(row.id);
+                  if (copy) {
+                    setSkills((prev) => [copy, ...prev]);
+                    toast.success(`Duplicated “${row.name}”`);
+                  }
+                }}
+              >
+                <CopyIcon className="size-4" />
+              </Button>
+            ) : null}
           </div>
         ),
       },
     ],
-    [router],
+    [router, onDuplicate, canEdit],
   );
 
   return (
@@ -259,29 +272,31 @@ export function SkillsLibraryView({ initialSkills }: SkillsLibraryViewProps) {
         })}
       </div>
 
-      <div className="flex flex-col gap-4 rounded-xl border border-amber-200 bg-amber-50 p-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h4 className="text-sm font-bold text-amber-900">
-            Potential Duplicates Detected
-          </h4>
-          <p className="mt-1 text-xs text-amber-700">
-            BCMS has identified 3 skills that may overlap with existing
-            skills in your library. Review and resolve these suggestions to
-            maintain a consistent and accurate skills framework.
-          </p>
+      {showDuplicateSuggestions ? (
+        <div className="flex flex-col gap-4 rounded-xl border border-amber-200 bg-amber-50 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h4 className="text-sm font-bold text-amber-900">
+              Potential Duplicates Detected
+            </h4>
+            <p className="mt-1 text-xs text-amber-700">
+              BCMS has identified 3 skills that may overlap with existing
+              skills in your library. Review and resolve these suggestions to
+              maintain a consistent and accurate skills framework.
+            </p>
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            className="bg-amber-600 text-white hover:bg-amber-700"
+            onClick={() => {
+              list.setSearch("Cloud");
+              toast.message("Filtered to likely overlaps");
+            }}
+          >
+            Review Now
+          </Button>
         </div>
-        <Button
-          type="button"
-          size="sm"
-          className="bg-amber-600 text-white hover:bg-amber-700"
-          onClick={() => {
-            list.setSearch("Cloud");
-            toast.message("Filtered to likely overlaps");
-          }}
-        >
-          Review Now
-        </Button>
-      </div>
+      ) : null}
 
       <FilterBar
         search={
