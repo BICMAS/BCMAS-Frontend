@@ -118,3 +118,40 @@ describe("BCMS pass-through", () => {
     expect(slow.status).toBe(504);
   });
 });
+
+describe("Candidate pages through the pass-through", () => {
+  const TOKEN = "AbCdEfGhIjKlMnOpQrStUvWxYz_0123456789-ab";
+
+  it.each([
+    ["GET", `public/careers/acme/vacancies/${ID}`],
+    ["POST", `public/careers/acme/vacancies/${ID}/apply`],
+    ["GET", `public/assessments/${TOKEN}`],
+    ["POST", `public/assessments/${TOKEN}/start`],
+    ["POST", `public/assessments/${TOKEN}/submit`],
+    ["GET", `public/interviews/${TOKEN}`],
+    ["POST", `public/interviews/${TOKEN}/submit`],
+    ["POST", "public/cv-bank/withdraw"],
+  ])("reaches %s %s", (method, path) => expect(findEndpoint(method, path)?.open).toBe(true));
+
+  it("refuses public paths it does not list", () => {
+    expect(findEndpoint("GET", "public/careers/acme")).toBeNull();
+    expect(findEndpoint("GET", "public/assessments/short")).toBeNull();
+  });
+
+  it("answers a candidate without a session", async () => {
+    const { response, fetchMock } = pass(request("GET", `public/assessments/${TOKEN}`, { cookie: "" }));
+    expect((await response).status).toBe(200);
+    expect(fetchMock.mock.calls[0]![0]).toBe(`https://api.example/api/v1/public/assessments/${TOKEN}`);
+  });
+
+  it("never sends the session of whoever is signed in on the browser", async () => {
+    const { response, fetchMock } = pass(request("POST", "public/cv-bank/withdraw", { body: JSON.stringify({ token: TOKEN }) }));
+    await response;
+    expect((fetchMock.mock.calls[0]![1].headers as Record<string, string>).authorization).toBeUndefined();
+  });
+
+  it("still refuses a write from another site", async () => {
+    const { response } = pass(request("POST", "public/cv-bank/withdraw", { origin: "https://evil.example", cookie: "", body: "{}" }));
+    expect((await response).status).toBe(403);
+  });
+});

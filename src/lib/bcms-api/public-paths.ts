@@ -16,6 +16,9 @@ const PUBLIC_PREFIXES = [
   "/assessment",
   "/interview",
   "/withdraw-cv",
+  // The candidate links BCMS emails, and its careers page vacancies
+  "/candidate",
+  "/careers",
   "/access-denied",
   "/account-locked",
 ];

@@ -23,6 +23,7 @@ import {
 import {
   getCandidateAssessment,
   requestSupport,
+  type CandidateAssessment,
   saveAnswer,
   setPosition,
   startAssessment,
@@ -31,6 +32,20 @@ import {
 } from "../services/delivery";
 import { CameraSetup, CameraStrip, useSessionCamera } from "./candidate-camera";
 import { formatDate } from "./recruitment-shared";
+
+/**
+ * What the candidate can do during an attempt. Starting and submitting may wait for BCMS; the
+ * others are immediate. Without `requestSupport` the Request Support button is not offered.
+ * Each throws a RecruitmentError with the reason when it cannot.
+ */
+export type AssessmentActions = {
+  start: () => void | Promise<void>;
+  saveAnswer: (itemId: string, answer: { optionId?: string; text?: string }) => void;
+  setPosition: (position: number) => void;
+  toggleFlag: (itemId: string) => void;
+  submit: () => void | Promise<void>;
+  requestSupport?: (message: string) => void;
+};
 
 /** Candidate assessment experience (guide §13). No login: the emailed link is the credential. */
 export function CandidateAssessmentView({ token }: { token: string }) {
@@ -41,14 +56,6 @@ export function CandidateAssessmentView({ token }: { token: string }) {
     void tick;
     return getCandidateAssessment(token);
   }, [token, revision, tick]);
-  const [error, setError] = useState<string | null>(null);
-  const [confirming, setConfirming] = useState(false);
-  const [support, setSupport] = useState(false);
-  const [saved, setSaved] = useState<string | null>(null);
-  const textTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
-
-  const { camera, blocked } = useSessionCamera("assessment", token, view);
 
   // Countdown: refresh once a second while the candidate is working.
   useEffect(() => {
@@ -57,27 +64,78 @@ export function CandidateAssessmentView({ token }: { token: string }) {
     return () => clearInterval(id);
   }, [view?.status]);
 
+  if (!view) return <AssessmentLinkNotFound />;
+  return (
+    <AssessmentScreen
+      token={token}
+      view={view}
+      actions={{
+        start: () => startAssessment(token),
+        saveAnswer: (itemId, answer) => saveAnswer(token, itemId, answer),
+        setPosition: (position) => setPosition(token, position),
+        toggleFlag: (itemId) => toggleFlag(token, itemId),
+        submit: () => submitAssessment(token),
+        requestSupport: (message) => requestSupport(token, message),
+      }}
+    />
+  );
+}
+
+export function AssessmentLinkNotFound({ message }: { message?: string }) {
+  return (
+    <Card>
+      <h1 className="text-xl font-bold text-navy">Assessment link not found</h1>
+      <p className="mt-2 text-sm text-slate-500">
+        {message ?? "Please use the most recent link we emailed you. If you were sent a new link, older links no longer work."}
+      </p>
+    </Card>
+  );
+}
+
+/** The attempt itself, for a sample attempt or one from BCMS. */
+export function AssessmentScreen({ token, view, actions }: { token: string; view: CandidateAssessment; actions: AssessmentActions }) {
+  const [error, setError] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [support, setSupport] = useState(false);
+  const [saved, setSaved] = useState<string | null>(null);
+  const textTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+
+  const { camera, blocked } = useSessionCamera("assessment", token, view);
+
+  const failed = (e: unknown) =>
+    setError(e instanceof RecruitmentError ? e.message : "Something went wrong. Your saved answers are safe; please try again.");
   const attempt = (fn: () => void) => {
     try {
       fn();
       setError(null);
       return true;
     } catch (e) {
-      setError(e instanceof RecruitmentError ? e.message : "Something went wrong. Your saved answers are safe; please try again.");
+      failed(e);
       return false;
     }
   };
-
-  if (!view) {
-    return (
-      <Card>
-        <h1 className="text-xl font-bold text-navy">Assessment link not found</h1>
-        <p className="mt-2 text-sm text-slate-500">
-          Please use the most recent link we emailed you. If you were sent a new link, older links no longer work.
-        </p>
-      </Card>
-    );
-  }
+  /** For starting and submitting, which may wait for BCMS. */
+  const attemptAsync = (fn: () => void | Promise<void>, after?: () => void) => {
+    try {
+      const pending = fn();
+      if (!(pending instanceof Promise)) {
+        setError(null);
+        after?.();
+        return;
+      }
+      setSending(true);
+      pending
+        .then(() => {
+          setError(null);
+          after?.();
+        }, failed)
+        .finally(() => setSending(false));
+    } catch (e) {
+      failed(e);
+    }
+  };
 
   const header = (
     <>
@@ -146,7 +204,7 @@ export function CandidateAssessmentView({ token }: { token: string }) {
         </section>
         <CameraSetup stage="assessment" token={token} value={view.camera} camera={camera} supportEmail={view.supportEmail} />
         {error ? <ErrorText text={error} /> : null}
-        <Button type="button" className="mt-6 w-full sm:w-auto" disabled={blocked} onClick={() => attempt(() => startAssessment(token))}>
+        <Button type="button" className="mt-6 w-full sm:w-auto" disabled={blocked || sending} onClick={() => attemptAsync(actions.start)}>
           Start Assessment
         </Button>
       </Card>
@@ -167,12 +225,12 @@ export function CandidateAssessmentView({ token }: { token: string }) {
     if (textTimer.current) clearTimeout(textTimer.current);
     const text = drafts[itemId];
     if (text === undefined) return;
-    if (attempt(() => saveAnswer(token, itemId, { text }))) setSaved("Saved");
+    if (attempt(() => actions.saveAnswer(itemId, { text }))) setSaved("Saved");
   }
 
   function go(to: number) {
     if (item.responseType === "case_response") flushText(item.id);
-    attempt(() => setPosition(token, to));
+    attempt(() => actions.setPosition(to));
   }
 
   return (
@@ -243,7 +301,7 @@ export function CandidateAssessmentView({ token }: { token: string }) {
                 setSaved("Saving…");
                 if (textTimer.current) clearTimeout(textTimer.current);
                 textTimer.current = setTimeout(() => {
-                  if (attempt(() => saveAnswer(token, item.id, { text }))) setSaved("Saved");
+                  if (attempt(() => actions.saveAnswer(item.id, { text }))) setSaved("Saved");
                 }, 800);
               }}
               onBlur={() => flushText(item.id)}
@@ -268,7 +326,7 @@ export function CandidateAssessmentView({ token }: { token: string }) {
                     className="mt-1"
                     checked={checked}
                     onChange={() => {
-                      if (attempt(() => saveAnswer(token, item.id, { optionId: o.id }))) setSaved("Saved");
+                      if (attempt(() => actions.saveAnswer(item.id, { optionId: o.id }))) setSaved("Saved");
                     }}
                   />
                   {o.text}
@@ -279,7 +337,7 @@ export function CandidateAssessmentView({ token }: { token: string }) {
         )}
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
           <span aria-live="polite">{saved ?? "Answers save automatically."}</span>
-          <Button type="button" variant="ghost" size="sm" aria-pressed={flagged} onClick={() => attempt(() => toggleFlag(token, item.id))}>
+          <Button type="button" variant="ghost" size="sm" aria-pressed={flagged} onClick={() => attempt(() => actions.toggleFlag(item.id))}>
             <FlagIcon aria-hidden />
             {flagged ? "Flagged to revisit" : "Flag to revisit"}
           </Button>
@@ -290,10 +348,14 @@ export function CandidateAssessmentView({ token }: { token: string }) {
       </div>
 
       <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <Button type="button" variant="ghost" onClick={() => setSupport(true)}>
-          <LifeBuoyIcon aria-hidden />
-          Request Support
-        </Button>
+        {actions.requestSupport ? (
+          <Button type="button" variant="ghost" onClick={() => setSupport(true)}>
+            <LifeBuoyIcon aria-hidden />
+            Request Support
+          </Button>
+        ) : (
+          <span />
+        )}
         <div className={cn("flex gap-2", blocked && "hidden")}>
           <Button type="button" variant="secondary" disabled={blocked || index === 0} onClick={() => go(index - 1)}>
             Previous
@@ -331,13 +393,7 @@ export function CandidateAssessmentView({ token }: { token: string }) {
             <Button type="button" variant="secondary" onClick={() => setConfirming(false)}>
               Keep working
             </Button>
-            <Button
-              type="button"
-              variant="accent"
-              onClick={() => {
-                if (attempt(() => submitAssessment(token))) setConfirming(false);
-              }}
-            >
+            <Button type="button" variant="accent" disabled={sending} onClick={() => attemptAsync(actions.submit, () => setConfirming(false))}>
               Submit
             </Button>
           </DialogFooter>
@@ -347,7 +403,7 @@ export function CandidateAssessmentView({ token }: { token: string }) {
         open={support}
         email={view.supportEmail}
         onClose={() => setSupport(false)}
-        onSend={(message) => attempt(() => requestSupport(token, message))}
+        onSend={(message) => attempt(() => actions.requestSupport?.(message))}
       />
     </Card>
   );

@@ -24,6 +24,7 @@ import {
   MAX_REPEATS,
   declineConsent,
   getCandidateInterview,
+  type CandidateInterview,
   giveConsent,
   repeatQuestion,
   reportTechnicalIssue,
@@ -38,6 +39,24 @@ import { formatDate } from "./recruitment-shared";
 
 export const AI_INTERVIEWER = { name: "Ada", role: "AI interviewer" } as const;
 
+/**
+ * What the candidate can do in the interview. Submitting may wait for BCMS; the others are
+ * immediate. Without `declineConsent` or `reportProblem` those options are not offered.
+ * `written`: BCMS's written interview, read by the hiring team (no AI scoring), so the consent
+ * says that. Each action throws a RecruitmentError with the reason when it cannot.
+ */
+export type InterviewActions = {
+  giveConsent: (mode: "voice" | "text", note: string) => void;
+  start: () => void;
+  saveAnswer: (questionId: string, text: string, mode: "voice" | "text") => void;
+  setPosition: (position: number) => void;
+  repeatQuestion: (questionId: string) => void;
+  submit: () => void | Promise<void>;
+  declineConsent?: (message: string) => void;
+  reportProblem?: (message: string, reschedule: boolean) => void;
+  written?: boolean;
+};
+
 /** AI-avatar competency interview (guide §14). No login: the emailed link is the credential. */
 export function CandidateInterviewView({ token }: { token: string }) {
   const revision = useSyncExternalStore(subscribeRecruitment, recruitmentRevision, () => 0);
@@ -45,6 +64,38 @@ export function CandidateInterviewView({ token }: { token: string }) {
     void revision;
     return getCandidateInterview(token);
   }, [token, revision]);
+  if (!view) return <InterviewLinkNotFound />;
+  return (
+    <InterviewScreen
+      token={token}
+      view={view}
+      actions={{
+        giveConsent: (mode, note) => giveConsent(token, mode, note),
+        start: () => startInterview(token),
+        saveAnswer: (id, text, mode) => saveInterviewAnswer(token, id, text, mode),
+        setPosition: (position) => setInterviewPosition(token, position),
+        repeatQuestion: (id) => repeatQuestion(token, id),
+        submit: () => submitInterview(token),
+        declineConsent: (message) => declineConsent(token, message),
+        reportProblem: (message, reschedule) => reportTechnicalIssue(token, message, reschedule),
+      }}
+    />
+  );
+}
+
+export function InterviewLinkNotFound({ message }: { message?: string }) {
+  return (
+    <Card>
+      <h1 className="text-xl font-bold text-navy">Interview link not found</h1>
+      <p className="mt-2 text-sm text-slate-500">
+        {message ?? "Please use the most recent link we emailed you. Older links stop working when a new one is sent."}
+      </p>
+    </Card>
+  );
+}
+
+/** The interview itself, for a sample session or a written interview from BCMS. */
+export function InterviewScreen({ token, view, actions }: { token: string; view: CandidateInterview; actions: InterviewActions }) {
   const [error, setError] = useState<string | null>(null);
   const [step, setStep] = useState<"intro" | "equipment">("intro");
 
@@ -60,15 +111,6 @@ export function CandidateInterviewView({ token }: { token: string }) {
       return false;
     }
   };
-
-  if (!view) {
-    return (
-      <Card>
-        <h1 className="text-xl font-bold text-navy">Interview link not found</h1>
-        <p className="mt-2 text-sm text-slate-500">Please use the most recent link we emailed you. Older links stop working when a new one is sent.</p>
-      </Card>
-    );
-  }
 
   const header = (
     <>
@@ -110,7 +152,13 @@ export function CandidateInterviewView({ token }: { token: string }) {
       <Card>
         {header}
         {showIntro ? (
-          <Intro view={view} error={error} onContinue={() => setStep("equipment")} onDecline={(m) => run(() => declineConsent(token, m))} />
+          <Intro
+            view={view}
+            error={error}
+            written={actions.written === true}
+            onContinue={() => setStep("equipment")}
+            onDecline={actions.declineConsent ? (m) => run(() => actions.declineConsent!(m)) : undefined}
+          />
         ) : (
           <>
             {view.consentGiven ? (
@@ -121,7 +169,7 @@ export function CandidateInterviewView({ token }: { token: string }) {
               cameraBlocked={blocked}
               initialMode={view.answerMode ?? "text"}
               onReady={(mode, note) => {
-                if (run(() => giveConsent(token, mode, note))) run(() => startInterview(token));
+                if (run(() => actions.giveConsent(mode, note))) run(() => actions.start());
               }}
             />
             {error ? <ErrorText text={error} /> : null}
@@ -139,24 +187,26 @@ export function CandidateInterviewView({ token }: { token: string }) {
       ) : (
         <CameraStrip value={view.camera} camera={camera} />
       )}
-      <Interview token={token} view={view} run={run} paused={blocked} />
+      <Interview view={view} actions={actions} run={run} onError={setError} paused={blocked} />
       {error ? <ErrorText text={error} /> : null}
     </Card>
   );
 }
 
-type View = NonNullable<ReturnType<typeof getCandidateInterview>>;
+type View = CandidateInterview;
 
 function Intro({
   view,
   error,
+  written,
   onContinue,
   onDecline,
 }: {
   view: View;
   error: string | null;
+  written: boolean;
   onContinue: () => void;
-  onDecline: (message: string) => boolean;
+  onDecline?: (message: string) => boolean;
 }) {
   const [agreed, setAgreed] = useState(false);
   const [declining, setDeclining] = useState(false);
@@ -188,8 +238,14 @@ function Intro({
             Only the content of your answers is assessed, against an approved scoring guide. Your appearance, accent, way of speaking,
             expressions and emotions are never assessed. No video is recorded; if a camera is used, its picture stays on your device.
           </li>
-          <li>AI suggests scores and a person from the recruitment team checks and confirms every score.</li>
-          <li>If something goes wrong you can report a problem or ask to reschedule; your answers are kept.</li>
+          {written ? (
+            <li>The recruitment team reads your answers. Nothing is scored by AI.</li>
+          ) : (
+            <>
+              <li>AI suggests scores and a person from the recruitment team checks and confirms every score.</li>
+              <li>If something goes wrong you can report a problem or ask to reschedule; your answers are kept.</li>
+            </>
+          )}
         </ul>
       </div>
       <p className="flex items-start gap-2 rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
@@ -199,7 +255,9 @@ function Intro({
       </p>
       <label className="flex items-start gap-2">
         <Checkbox checked={agreed} onCheckedChange={(v) => setAgreed(v === true)} aria-label="I agree to take part in the AI-avatar interview" />
-        I understand how the interview works and agree to take part, including the use of AI to suggest scores for a person to confirm.
+        {written
+          ? "I understand how the interview works and agree to my answers being shared with the hiring team."
+          : "I understand how the interview works and agree to take part, including the use of AI to suggest scores for a person to confirm."}
       </label>
       {error ? <ErrorText text={error} /> : null}
       {declined ? (
@@ -208,9 +266,13 @@ function Intro({
         </p>
       ) : null}
       <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-between">
-        <Button type="button" variant="ghost" onClick={() => setDeclining(true)}>
-          I would prefer another way to take part
-        </Button>
+        {onDecline ? (
+          <Button type="button" variant="ghost" onClick={() => setDeclining(true)}>
+            I would prefer another way to take part
+          </Button>
+        ) : (
+          <span />
+        )}
         <Button type="button" disabled={!agreed} onClick={onContinue}>
           Continue to equipment check
         </Button>
@@ -229,7 +291,7 @@ function Intro({
             <Button
               type="button"
               onClick={() => {
-                if (onDecline(message)) {
+                if (onDecline?.(message)) {
                   setDeclined(true);
                   setDeclining(false);
                 }
@@ -315,14 +377,16 @@ function Equipment({
 }
 
 function Interview({
-  token,
   view,
+  actions,
   run,
+  onError,
   paused,
 }: {
-  token: string;
   view: View;
+  actions: InterviewActions;
   run: (fn: () => void) => boolean;
+  onError: (message: string | null) => void;
   /** Hidden because a required camera is off; typed text is kept. */
   paused: boolean;
 }) {
@@ -335,6 +399,7 @@ function Interview({
   const [confirming, setConfirming] = useState(false);
   const [problem, setProblem] = useState(false);
   const [saved, setSaved] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const spokenFor = useRef<string | null>(null);
   const text = drafts[question.id] ?? view.answers[question.id]?.text ?? "";
@@ -343,7 +408,7 @@ function Interview({
 
   const save = (id: string, value: string) => {
     if (timer.current) clearTimeout(timer.current);
-    if (run(() => saveInterviewAnswer(token, id, value, mode))) setSaved("Saved");
+    if (run(() => actions.saveAnswer(id, value, mode))) setSaved("Saved");
   };
   const mic = useSpeechInput((spoken) => {
     const next = `${drafts[question.id] ?? view.answers[question.id]?.text ?? ""} ${spoken}`.trim();
@@ -374,7 +439,7 @@ function Interview({
   function go(to: number) {
     save(question.id, text);
     voice.stop();
-    run(() => setInterviewPosition(token, to));
+    run(() => actions.setPosition(to));
   }
 
   return (
@@ -398,7 +463,8 @@ function Interview({
       ) : null}
       <div>
         <p className="text-xs font-semibold text-slate-500">
-          Question {index + 1} of {view.questions.length} · {question.competency}
+          Question {index + 1} of {view.questions.length}
+          {question.competency ? ` · ${question.competency}` : ""}
         </p>
         <div className="mt-1 h-2 overflow-hidden rounded-full bg-slate-100">
           <div className="h-full bg-green-lime" style={{ width: `${((index + 1) / view.questions.length) * 100}%` }} />
@@ -413,7 +479,7 @@ function Interview({
           className="mt-2"
           disabled={repeats >= MAX_REPEATS}
           onClick={() => {
-            if (run(() => repeatQuestion(token, question.id)) && (speech.supported || videoOn)) void voice.say(question.text, true);
+            if (run(() => actions.repeatQuestion(question.id)) && (speech.supported || videoOn)) void voice.say(question.text, true);
           }}
         >
           <RotateCcwIcon aria-hidden />
@@ -453,10 +519,14 @@ function Interview({
         </div>
       </section>
       <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <Button type="button" variant="ghost" onClick={() => setProblem(true)}>
-          <LifeBuoyIcon aria-hidden />
-          Report a problem
-        </Button>
+        {actions.reportProblem ? (
+          <Button type="button" variant="ghost" onClick={() => setProblem(true)}>
+            <LifeBuoyIcon aria-hidden />
+            Report a problem
+          </Button>
+        ) : (
+          <span />
+        )}
         <div className="flex gap-2">
           <Button type="button" variant="secondary" disabled={index === 0} onClick={() => go(index - 1)}>
             Previous
@@ -490,9 +560,33 @@ function Interview({
             <Button type="button" variant="secondary" onClick={() => setConfirming(false)}>
               Keep going
             </Button>
-            <Button type="button" variant="accent" onClick={() => {
+            <Button type="button" variant="accent" disabled={sending} onClick={() => {
               voice.stop();
-              if (run(() => submitInterview(token))) setConfirming(false);
+              let pending: void | Promise<void>;
+              try {
+                pending = actions.submit();
+              } catch (e) {
+                // Shows the reason the same way as every other action.
+                run(() => {
+                  throw e;
+                });
+                return;
+              }
+              if (!(pending instanceof Promise)) {
+                onError(null);
+                setConfirming(false);
+                return;
+              }
+              setSending(true);
+              pending
+                .then(
+                  () => {
+                    onError(null);
+                    setConfirming(false);
+                  },
+                  (e: unknown) => onError(e instanceof RecruitmentError ? e.message : "Something went wrong. Your answers are safe; please try again."),
+                )
+                .finally(() => setSending(false));
             }}>
               End Interview
             </Button>
@@ -502,7 +596,7 @@ function Interview({
       <ProblemDialog
         open={problem}
         onClose={() => setProblem(false)}
-        onSend={(message, reschedule) => run(() => reportTechnicalIssue(token, message, reschedule))}
+        onSend={(message, reschedule) => run(() => actions.reportProblem?.(message, reschedule))}
       />
     </div>
   );
