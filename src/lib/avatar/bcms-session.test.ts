@@ -24,11 +24,12 @@ afterEach(() => {
 });
 
 describe("Video coach sessions from BCMS", () => {
-  it("is used only when signed in through BCMS with HeyGen, and never in production", () => {
+  it("is used only when signed in through BCMS with HeyGen or Simli, in production too", () => {
     expect(bcmsCoachSpeech(LIVE)).toMatchObject({ provider: "elevenlabs", sampleRate: 24_000 });
     expect(bcmsCoachSpeech({ ...LIVE, NEXT_PUBLIC_AUTH_MODE: "mock" })).toBeNull();
-    expect(bcmsCoachSpeech({ ...LIVE, AVATAR_PROVIDER: "simli" })).toBeNull();
-    expect(bcmsCoachSpeech({ ...LIVE, NODE_ENV: "production" })).toBeNull();
+    expect(bcmsCoachSpeech({ ...LIVE, AVATAR_PROVIDER: "simli" })).toMatchObject({ sampleRate: 16_000 });
+    expect(bcmsCoachSpeech({ ...LIVE, AVATAR_PROVIDER: "other" })).toBeNull();
+    expect(bcmsCoachSpeech({ ...LIVE, NODE_ENV: "production" })).toMatchObject({ provider: "elevenlabs" });
   });
 
   it("offers the coach without a HeyGen key here, but not the interviewer", async () => {

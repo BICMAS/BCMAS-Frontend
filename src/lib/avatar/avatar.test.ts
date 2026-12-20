@@ -6,7 +6,7 @@ vi.mock("next/server", () => ({ connection: async () => {} }));
 import { GET as availability, POST as startSession } from "@/app/api/avatar/session/route";
 import { POST as speak } from "@/app/api/avatar/speech/route";
 
-import { avatarConfig, coachConfig, createAvatarSession, createHeygenSession, createSimliSession, HEYGEN_SANDBOX_AVATAR, isSameOrigin, offersCoachChoice, sessionRequest, sessionSeconds, resetAllowance, splitForSpeech, synthesise, wavSamples } from "./index";
+import { avatarConfig, coachConfig, createAvatarSession, createHeygenSession, createSimliSession, HEYGEN_SANDBOX_AVATAR, isSameOrigin, offersCoachChoice, sessionRequest, sessionSeconds, resetAllowance, splitForSpeech, synthesise, takeAllowance, wavSamples } from "./index";
 
 const ENV = { NODE_ENV: "development", AVATAR_PROVIDER: "simli", SIMLI_API_KEY: "simli-secret", AVATAR_VOICE: "google", GOOGLE_TTS_API_KEY: "google-secret" };
 const ELEVENLABS = { ...ENV, AVATAR_VOICE: undefined, ELEVENLABS_API_KEY: "elevenlabs-secret" };
@@ -41,7 +41,7 @@ afterEach(() => {
 });
 
 describe("Avatar settings", () => {
-  it("is off in production, without a provider, or with missing or odd settings", () => {
+  it("is off in production without live sign-in, without a provider, or with missing or odd settings", () => {
     expect(avatarConfig(ENV)).toMatchObject({ speech: { provider: "google", voice: "en-GB-Neural2-A" } });
     expect(avatarConfig({ ...ENV, AVATAR_VOICE: "other" })).toBeNull();
     expect(avatarConfig({ ...ENV, AVATAR_VOICE: undefined })).toMatchObject({ speech: { provider: "google" } });
@@ -53,6 +53,8 @@ describe("Avatar settings", () => {
     expect(avatarConfig({ ...ELEVENLABS, AVATAR_VOICE: "elevenlabs", ELEVENLABS_API_KEY: "" })).toBeNull();
     expect(avatarConfig({ ...ENV, GOOGLE_TTS_API_KEY: "" })).toBeNull();
     expect(avatarConfig({ ...ENV, NODE_ENV: "production" })).toBeNull();
+    expect(avatarConfig({ ...ENV, NODE_ENV: "production", NEXT_PUBLIC_AUTH_MODE: "live" })).toBeNull();
+    expect(avatarConfig({ ...ENV, NODE_ENV: "production", NEXT_PUBLIC_AUTH_MODE: "live", BCMS_API_URL: "https://api.example" })).toMatchObject({ provider: "simli" });
     expect(avatarConfig({ ...ENV, AVATAR_PROVIDER: undefined })).toBeNull();
     expect(avatarConfig({ ...ENV, SIMLI_API_KEY: "" })).toBeNull();
   });
@@ -266,8 +268,18 @@ describe("Routes", () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ session_token: "t" })));
     expect((await speak(request("/api/avatar/speech", { text: "" }))).status).toBe(400);
     expect((await speak(request("/api/avatar/speech", { text: "x".repeat(2001) }))).status).toBe(400);
-    for (let i = 0; i < 20; i += 1) expect((await startSession(request("/api/avatar/session"))).status).toBe(200);
+    for (let i = 0; i < 6; i += 1) expect((await startSession(request("/api/avatar/session"))).status).toBe(200);
     expect((await startSession(request("/api/avatar/session"))).status).toBe(429);
+  });
+
+  it("limits each person, and everyone together, per hour", () => {
+    const now = 1_000_000;
+    for (let i = 0; i < 6; i += 1) expect(takeAllowance("session", now, "ada")).toBe(true);
+    expect(takeAllowance("session", now, "ada")).toBe(false);
+    expect(takeAllowance("session", now + 3_600_000, "ada")).toBe(true);
+    resetAllowance();
+    for (let i = 0; i < 20; i += 1) expect(takeAllowance("session", now, `person-${i}`)).toBe(true);
+    expect(takeAllowance("session", now, "someone-else")).toBe(false);
   });
 });
 

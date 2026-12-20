@@ -18,12 +18,14 @@
  *     LIVEAVATAR_AVATAR_ID, and ELEVENLABS_VOICE_ID or GOOGLE_TTS_VOICE) with both _FEMALE and _MALE at
  *     the end. All four are needed. Interviews always use the settings without an ending.
  *
- * Signed in through BCMS with HeyGen, coaching sessions come from BCMS instead (see bcmsCoachSpeech), and
- * LIVEAVATAR_* is only needed here for interviews.
+ * Signed in through BCMS, coaching sessions come from BCMS instead (see bcmsCoachSpeech): BCMS holds the
+ * Simli or HeyGen key and the faces, checks the plan and counts each person's monthly minutes. Its
+ * AVATAR_PROVIDER must match this app's, which sets the audio format. The provider keys and faces are
+ * then only needed here for interviews; the voice settings stay here.
  *
- * TRIAL: off in production. Both services cost money per use, and the app has no verified sign-in
- * yet, so nothing could stop a stranger spending the credit. Turn it on there only once the routes
- * check the real session, the tenant's AI Coaching feature and a per-person limit.
+ * Production: on only with live BCMS sign-in (NEXT_PUBLIC_AUTH_MODE=live and BCMS_API_URL), because both
+ * services cost money per use. Every paid call is checked with BCMS and limited per person per hour
+ * (see caller.ts).
  */
 
 export type AvatarConfig =
@@ -95,10 +97,17 @@ export function sessionRequest(body: unknown): SessionRequest {
 }
 export const MAX_IDLE_SECONDS = 120;
 const LIMIT_PER_HOUR = { session: 20, speech: 120 } as const;
+/** Each person's share, so one person cannot use up the hour for everyone. */
+const PERSON_LIMIT_PER_HOUR = { session: 6, speech: 60 } as const;
+
+/** Production needs a session BCMS can confirm; without live sign-in nobody could be checked. */
+function allowedHere(env: Env) {
+  return env.NODE_ENV !== "production" || (env.NEXT_PUBLIC_AUTH_MODE === "live" && Boolean(env.BCMS_API_URL));
+}
 
 /** Null when the trial is off or a setting is missing or malformed. */
 export function avatarConfig(env: Env = process.env): AvatarConfig | null {
-  if (env.NODE_ENV === "production") return null;
+  if (!allowedHere(env)) return null;
   const provider = env.AVATAR_PROVIDER;
   if (provider !== "simli" && provider !== "heygen") return null;
   const speech = speechConfig(env, SAMPLE_RATE[provider]);
@@ -115,13 +124,33 @@ export function avatarConfig(env: Env = process.env): AvatarConfig | null {
 
 /**
  * The coach's voice when BCMS starts the video session itself: signed in through BCMS
- * (NEXT_PUBLIC_AUTH_MODE=live) with HeyGen, the only provider BCMS supports. BCMS holds the HeyGen key
- * and avatar, checks the organisation's plan and counts each person's monthly minutes, so this app only
- * needs the voice settings. Null otherwise. Its single avatar means no female/male choice on video.
+ * (NEXT_PUBLIC_AUTH_MODE=live) with Simli or HeyGen. BCMS holds the provider's key and faces, checks the
+ * organisation's plan and counts each person's monthly minutes, so this app only needs the voice
+ * settings. With `coach`, that coach's own voice when the choice is offered (see bcmsCoachChoice).
+ * Null otherwise.
  */
-export function bcmsCoachSpeech(env: Env = process.env): SpeechConfig | null {
-  if (env.NODE_ENV === "production" || env.NEXT_PUBLIC_AUTH_MODE !== "live" || env.AVATAR_PROVIDER !== "heygen" || !env.BCMS_API_URL) return null;
-  return speechConfig(env, SAMPLE_RATE.heygen);
+export function bcmsCoachSpeech(env: Env = process.env, coach?: Coach): SpeechConfig | null {
+  const provider = env.AVATAR_PROVIDER;
+  if (env.NEXT_PUBLIC_AUTH_MODE !== "live" || (provider !== "heygen" && provider !== "simli") || !env.BCMS_API_URL) return null;
+  const base = speechConfig(env, SAMPLE_RATE[provider]);
+  return base && coach && bcmsCoachChoice(env) ? ownSpeech(base, coach, env) : base;
+}
+
+/**
+ * Whether BCMS coaching offers the female and the male coach: only with Simli, whose faces BCMS picks
+ * by the coach (SIMLI_FACE_ID_FEMALE and _MALE there), and with a voice for each coach here.
+ */
+export function bcmsCoachChoice(env: Env = process.env): boolean {
+  if (env.AVATAR_PROVIDER !== "simli") return false;
+  const base = bcmsCoachSpeech(env);
+  return base !== null && ownSpeech(base, "female", env) !== null && ownSpeech(base, "male", env) !== null;
+}
+
+/** One coach's own voice (e.g. ELEVENLABS_VOICE_ID_FEMALE); null when it is missing or malformed. */
+function ownSpeech(base: SpeechConfig, coach: Coach, env: Env): SpeechConfig | null {
+  const setting = CHOICE_SETTING[base.provider];
+  const own = env[`${setting}_${coach.toUpperCase()}`];
+  return own ? speechConfig({ ...env, [setting]: own }, base.sampleRate) : null;
 }
 
 function speechConfig(env: Env, sampleRate: SampleRate): SpeechConfig | null {
@@ -181,12 +210,20 @@ export function isSameOrigin(request: Request) {
 }
 
 const used: Record<keyof typeof LIMIT_PER_HOUR, number[]> = { session: [], speech: [] };
+const usedBy: Record<keyof typeof LIMIT_PER_HOUR, Map<string, number[]>> = { session: new Map(), speech: new Map() };
 
-/** A simple cap for the trial, kept in memory per server. */
-export function takeAllowance(kind: keyof typeof LIMIT_PER_HOUR, now = Date.now()) {
-  used[kind] = used[kind].filter((t) => now - t < 3_600_000);
-  if (used[kind].length >= LIMIT_PER_HOUR[kind]) return false;
+/**
+ * A cap per hour, overall and for each person (`who`), kept in memory per server. On Vercel each
+ * server instance counts on its own, so treat it as a brake, not an exact quota.
+ */
+export function takeAllowance(kind: keyof typeof LIMIT_PER_HOUR, now = Date.now(), who = "local") {
+  const recent = (times: number[]) => times.filter((t) => now - t < 3_600_000);
+  used[kind] = recent(used[kind]);
+  for (const [id, times] of usedBy[kind]) if (!recent(times).length) usedBy[kind].delete(id);
+  const mine = recent(usedBy[kind].get(who) ?? []);
+  if (used[kind].length >= LIMIT_PER_HOUR[kind] || mine.length >= PERSON_LIMIT_PER_HOUR[kind]) return false;
   used[kind].push(now);
+  usedBy[kind].set(who, [...mine, now]);
   return true;
 }
 
@@ -194,6 +231,8 @@ export function takeAllowance(kind: keyof typeof LIMIT_PER_HOUR, now = Date.now(
 export function resetAllowance() {
   used.session = [];
   used.speech = [];
+  usedBy.session.clear();
+  usedBy.speech.clear();
 }
 
 /**
