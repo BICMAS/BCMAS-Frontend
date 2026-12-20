@@ -13,15 +13,19 @@
  */
 import type { UserPortal } from "@/types";
 
-import type {
-  ItemReview,
-  OrgAssessment,
-  OrgLifecycle,
-  TemplateContent,
-  TemplateItem,
-  TemplateVersion,
+import {
+  ASSESSMENT_TYPES,
+  BCMS_ASSESSMENT_TYPES,
+  BCMS_RESPONSE_TYPES,
+  RESPONSE_TYPES,
+  type ItemReview,
+  type OrgAssessment,
+  type OrgLifecycle,
+  type TemplateContent,
+  type TemplateItem,
+  type TemplateVersion,
 } from "../types";
-import { getPublishedMaster, getTemplate } from "./central-library";
+import { getPublishedMaster, getTemplate, listPublishedMasters } from "./central-library";
 import { reviewProgress } from "./review";
 import {
   LibraryError,
@@ -234,10 +238,13 @@ function all(): OrgAssessment[] {
 }
 
 function save() {
-  try {
-    window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(assessments));
-  } catch {
-    /* Storage unavailable: changes still apply for this page. */
+  // Records from BCMS are never written to the browser's storage.
+  if (!live) {
+    try {
+      window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(assessments));
+    } catch {
+      /* Storage unavailable: changes still apply for this page. */
+    }
   }
   revision += 1;
   listeners.forEach((listener) => listener());
@@ -261,6 +268,75 @@ export function resetOrgLibrary() {
   loaded = true;
   revision += 1;
   listeners.forEach((listener) => listener());
+}
+
+/* ── live mode (records from BCMS) ─────────────────────────────────────── */
+
+/** A published master an organisation can start from. BCMS lists them without their questions. */
+export type MasterChoice = { templateId: string; version: TemplateVersion; itemCount: number };
+
+let live: { organisationId: string; masters: MasterChoice[] } | null = null;
+
+/** True while the library shows the signed-in organisation's records from BCMS. */
+export function isLibraryLive() {
+  return live !== null;
+}
+
+/** Replaces the organisation's sample assessments with its BCMS ones. */
+export function showLiveLibrary(organisationId: string, records: OrgAssessment[], masters: MasterChoice[]) {
+  live = { organisationId, masters };
+  assessments = [...all().filter((a) => a.organisationId !== organisationId), ...records];
+  save();
+}
+
+export function putLiveAssessment(record: OrgAssessment) {
+  assessments = [...all().filter((a) => a.id !== record.id), record];
+  save();
+}
+
+export function dropLiveAssessment(id: string) {
+  assessments = all().filter((a) => a.id !== id);
+  save();
+}
+
+/** Back to the sample data (signing out of BCMS, or tests). */
+export function leaveLiveLibrary() {
+  live = null;
+  assessments = null;
+  loaded = false;
+  revision += 1;
+  listeners.forEach((listener) => listener());
+}
+
+/** Published masters to start from: BCMS's when live, else the sample library's. */
+export function listMasterChoices(): MasterChoice[] {
+  if (live) return live.masters;
+  return listPublishedMasters().map((m) => ({ ...m, itemCount: m.version.items.length }));
+}
+
+export function findMasterChoice(templateId: string) {
+  return listMasterChoices().find((m) => m.templateId === templateId) ?? null;
+}
+
+/** BCMS's role families (labels), offered in the assessment form when live. */
+export const BCMS_ROLE_FAMILIES = [
+  "Sales",
+  "Customer Service",
+  "Engineering",
+  "Technology",
+  "Finance",
+  "Human Resources",
+  "Marketing",
+  "Operations",
+  "Leadership",
+  "General",
+];
+
+/** The choices the assessment and question forms offer: BCMS's when live. */
+export function libraryChoices() {
+  return live
+    ? { assessmentTypes: BCMS_ASSESSMENT_TYPES, responseTypes: BCMS_RESPONSE_TYPES, roleFamilies: BCMS_ROLE_FAMILIES, linkedRole: false }
+    : { assessmentTypes: ASSESSMENT_TYPES, responseTypes: RESPONSE_TYPES, roleFamilies: null, linkedRole: true };
 }
 
 /* ── queries (always scoped to one organisation) ─────────────────────── */
@@ -308,7 +384,7 @@ function summarise(assessment: OrgAssessment): OrgAssessmentSummary {
     name: (open ?? shown).name,
     source: assessment.source,
     linkedRole: assessment.linkedRole,
-    itemCount: shown.items.length,
+    itemCount: assessment.questionCount ?? shown.items.length,
     lifecycle: lifecycle(assessment),
     version: shown.version,
     pending: live && open ? { version: open.version, status: open.status as "draft" | "in_review" } : null,

@@ -35,7 +35,7 @@ import {
   type TemplateRecommendation,
 } from "../services/ai-builder";
 import { listPublishedMasters } from "../services/central-library";
-import { addItemsToDraft, getOrgAssessment, startOrgVersion, submitForApproval } from "../services/org-library";
+import { addItemsToDraft, getOrgAssessment, isLibraryLive, startOrgVersion, submitForApproval } from "../services/org-library";
 import { currentVersion, openVersion } from "../services/versioning";
 import { DIFFICULTY_LABEL, RESPONSE_TYPE_LABEL, type TemplateItem } from "../types";
 import { fieldSelectClass, formatDateTime } from "./library-shared";
@@ -58,7 +58,23 @@ function approvedRoles() {
 }
 
 export function AiBuilderView({ assessmentId }: { assessmentId: string }) {
-  return <OrgLibraryGate>{(ctx) => <AiBuilder assessmentId={assessmentId} {...ctx} />}</OrgLibraryGate>;
+  return (
+    <OrgLibraryGate>
+      {(ctx) => (isLibraryLive() ? <NotFromBcms assessmentId={assessmentId} /> : <AiBuilder assessmentId={assessmentId} {...ctx} />)}
+    </OrgLibraryGate>
+  );
+}
+
+/** BCMS cannot store AI-drafted items yet, so the builder is not offered for its assessments. */
+function NotFromBcms({ assessmentId }: { assessmentId: string }) {
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-slate-500">The AI Assessment Builder is not available for assessments from BCMS yet. Add questions on the assessment page.</p>
+      <Link href={`/talent/library/${assessmentId}`} className="text-sm font-bold text-navy hover:underline">
+        ← Back to the assessment
+      </Link>
+    </div>
+  );
 }
 
 function AiBuilder({ assessmentId, organisationId, actor }: { assessmentId: string; organisationId: string; actor: string }) {

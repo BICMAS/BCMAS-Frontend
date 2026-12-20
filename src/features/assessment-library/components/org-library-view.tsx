@@ -24,18 +24,21 @@ import type { RoleRecord } from "@/features/roles/types";
 import { cn } from "@/lib/utils";
 
 import { roleCompetencies } from "../services/ai-builder";
-import { listPublishedMasters } from "../services/central-library";
+import { liveLibrary } from "../services/live-library";
 import {
   copyFromMaster,
   createOrgAssessment,
+  isLibraryLive,
+  listMasterChoices,
   listOrgAssessments,
   orgCounts,
+  type MasterChoice,
   type OrgAssessmentSummary,
 } from "../services/org-library";
 import { LibraryError } from "../services/versioning";
 import { ASSESSMENT_TYPE_LABEL, ORG_VERSION_STATUS_LABEL, type TemplateVersion } from "../types";
 import { VersionBadge, fieldSelectClass } from "./library-shared";
-import { OrgLibraryGate, UseTemplateDialog, useOrgLibraryRevision, useRoleOptions } from "./org-shared";
+import { OrgLibraryGate, UseTemplateDialog, libraryCommand, useOrgLibraryRevision, useRoleOptions } from "./org-shared";
 import { PreviewDialog } from "./preview-compare-dialogs";
 import { TemplateFormDialog } from "./template-form-dialog";
 
@@ -54,7 +57,7 @@ export function OrgLibraryView() {
   return <OrgLibraryGate>{(ctx) => <OrgLibrary {...ctx} />}</OrgLibraryGate>;
 }
 
-type Master = { templateId: string; version: TemplateVersion };
+type Master = MasterChoice;
 
 function OrgLibrary({ organisationId, actor }: { organisationId: string; actor: string }) {
   const router = useRouter();
@@ -72,9 +75,10 @@ function OrgLibrary({ organisationId, actor }: { organisationId: string; actor: 
     return {
       mine: listOrgAssessments(organisationId),
       counts: orgCounts(organisationId),
-      masters: listPublishedMasters(),
+      masters: listMasterChoices(),
     };
   }, [organisationId, revision]);
+  const live = isLibraryLive();
 
   const q = search.trim().toLowerCase();
   const rows = mine.filter((a) => {
@@ -90,6 +94,20 @@ function OrgLibrary({ organisationId, actor }: { organisationId: string; actor: 
 
   function copy(input: { name: string; linkedRole: string | null }) {
     if (!copying) return;
+    if (live) {
+      const templateId = copying.templateId;
+      let id = "";
+      libraryCommand(
+        async () => (id = await liveLibrary.copyFromMaster(templateId, input.name)),
+        () => {},
+        "Organisation copy created as a draft. The BCMS master is unchanged.",
+        () => {
+          setCopying(null);
+          router.push(`/talent/library/${id}`);
+        },
+      );
+      return;
+    }
     try {
       const id = copyFromMaster(organisationId, copying.templateId, input, actor);
       setCopying(null);
@@ -108,7 +126,7 @@ function OrgLibrary({ organisationId, actor }: { organisationId: string; actor: 
       cell: (row) =>
         row.source ? (
           <span className="text-slate-600">
-            BCMS Master v{row.source.version}
+            BCMS Master{row.source.version ? ` v${row.source.version}` : ""}
             <span className="block text-[10px] text-slate-400">{row.source.templateName}</span>
           </span>
         ) : (
@@ -151,8 +169,12 @@ function OrgLibrary({ organisationId, actor }: { organisationId: string; actor: 
     },
     { id: "type", header: "Assessment type", cell: (row) => ASSESSMENT_TYPE_LABEL[row.version.assessmentType] },
     { id: "family", header: "Role family", cell: (row) => row.version.roleFamily },
-    { id: "items", header: "Items", cell: (row) => row.version.items.length },
-    { id: "version", header: "Version", cell: (row) => <Badge variant="success">v{row.version.version} Published</Badge> },
+    { id: "items", header: "Items", cell: (row) => row.itemCount },
+    {
+      id: "version",
+      header: "Version",
+      cell: (row) => <Badge variant="success">{row.version.version ? `v${row.version.version} ` : ""}Published</Badge>,
+    },
     {
       id: "actions",
       header: "Actions",
@@ -160,19 +182,22 @@ function OrgLibrary({ organisationId, actor }: { organisationId: string; actor: 
       className: "text-right",
       cell: (row) => (
         <div className="flex justify-end gap-1">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            aria-label={`Preview ${row.version.name}`}
-            onClick={(e) => {
-              e.stopPropagation();
-              setPreview(row.version);
-            }}
-          >
-            <EyeIcon aria-hidden />
-            Preview
-          </Button>
+          {/* BCMS lists masters without their questions, so there is nothing to preview. */}
+          {live ? null : (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-label={`Preview ${row.version.name}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                setPreview(row.version);
+              }}
+            >
+              <EyeIcon aria-hidden />
+              Preview
+            </Button>
+          )}
           <Button
             type="button"
             size="sm"
@@ -201,10 +226,12 @@ function OrgLibrary({ organisationId, actor }: { organisationId: string; actor: 
               <LibraryIcon aria-hidden />
               Browse BCMS Library
             </Button>
-            <Button type="button" variant="secondary" onClick={() => setGenerating(true)}>
-              <SparklesIcon aria-hidden />
-              Generate with AI
-            </Button>
+            {live ? null : (
+              <Button type="button" variant="secondary" onClick={() => setGenerating(true)}>
+                <SparklesIcon aria-hidden />
+                Generate with AI
+              </Button>
+            )}
             <Button type="button" onClick={() => setCreating(true)}>
               <PlusIcon aria-hidden />
               Create Assessment
@@ -265,7 +292,7 @@ function OrgLibrary({ organisationId, actor }: { organisationId: string; actor: 
             columns={masterColumns}
             data={masterRows}
             getRowId={(row) => row.templateId}
-            onRowClick={(row) => router.push(`/talent/library/bcms/${row.templateId}`)}
+            onRowClick={live ? undefined : (row) => router.push(`/talent/library/bcms/${row.templateId}`)}
             emptyMessage="No published BCMS templates match your search."
           />
         </>
@@ -301,10 +328,19 @@ function OrgLibrary({ organisationId, actor }: { organisationId: string; actor: 
         submitLabel="Create draft"
         roleField={{ initial: null, options: roles }}
         onSubmit={(settings, linkedRole) => {
+          const done = (id: string) => {
+            setCreating(false);
+            router.push(`/talent/library/${id}`);
+          };
+          const message = "Draft assessment created. Add questions, then submit it for approval.";
+          if (live) {
+            let id = "";
+            libraryCommand(async () => (id = await liveLibrary.create(settings)), () => {}, message, () => done(id));
+            return;
+          }
           const id = createOrgAssessment(organisationId, settings, linkedRole, actor);
-          setCreating(false);
-          toast.success("Draft assessment created. Add questions, then submit it for approval.");
-          router.push(`/talent/library/${id}`);
+          toast.success(message);
+          done(id);
         }}
       />
       <PreviewDialog version={preview} onOpenChange={(open) => !open && setPreview(null)} />

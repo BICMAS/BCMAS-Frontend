@@ -16,7 +16,16 @@ export const ASSESSMENT_TYPES = [
   "case_study",
   "work_simulation",
 ] as const;
-export type AssessmentType = (typeof ASSESSMENT_TYPES)[number];
+/** BCMS's assessment types (its codes in lower case), offered when the library comes from BCMS. */
+export const BCMS_ASSESSMENT_TYPES = [
+  "situational_judgement",
+  "knowledge_test",
+  "case_study",
+  "practical_task",
+  "behavioural_interview",
+  "self_assessment",
+] as const;
+export type AssessmentType = (typeof ASSESSMENT_TYPES)[number] | (typeof BCMS_ASSESSMENT_TYPES)[number];
 
 export const ASSESSMENT_TYPE_LABEL: Record<AssessmentType, string> = {
   situational_judgement: "Situational Judgement",
@@ -25,6 +34,10 @@ export const ASSESSMENT_TYPE_LABEL: Record<AssessmentType, string> = {
   problem_solving: "Problem Solving",
   case_study: "Role-Based Case Study",
   work_simulation: "Practical Work Simulation",
+  knowledge_test: "Knowledge Test",
+  practical_task: "Practical Task",
+  behavioural_interview: "Behavioural Interview",
+  self_assessment: "Self Assessment",
 };
 
 export const DIFFICULTIES = ["foundational", "intermediate", "advanced"] as const;
@@ -37,12 +50,15 @@ export const DIFFICULTY_LABEL: Record<Difficulty, string> = {
 };
 
 export const RESPONSE_TYPES = ["single_choice", "sjt", "case_response"] as const;
-export type ResponseType = (typeof RESPONSE_TYPES)[number];
+/** BCMS's response types: every question is answered by picking one option. */
+export const BCMS_RESPONSE_TYPES = ["sjt", "single_choice", "true_false"] as const;
+export type ResponseType = (typeof RESPONSE_TYPES)[number] | (typeof BCMS_RESPONSE_TYPES)[number];
 
 export const RESPONSE_TYPE_LABEL: Record<ResponseType, string> = {
   single_choice: "Multiple choice",
   sjt: "Situational judgement",
   case_response: "Written response",
+  true_false: "True / false",
 };
 
 export const PROFICIENCY_LEVELS = ["Foundation", "Developing", "Proficient", "Advanced", "Expert"] as const;
@@ -203,6 +219,8 @@ export type OrgAssessment = {
   /** The organisation role this assessment is built for (optional). */
   linkedRole: string | null;
   versions: TemplateVersion[];
+  /** From BCMS's list, which has no questions; the questions load with the assessment. */
+  questionCount?: number;
 };
 
 export type OrgLifecycle = "draft" | "in_review" | "approved" | "retired";
