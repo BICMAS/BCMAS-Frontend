@@ -33,18 +33,30 @@ const skillFormSchema = z.object({
     .min(1),
 });
 
+/** When the levels are read-only, they are shown as they are and not checked. */
+const detailsOnlySchema = skillFormSchema.extend({
+  levels: z.array(z.object({ id: z.string(), level: z.number(), label: z.string(), description: z.string() })),
+});
+
 type SkillFormInput = z.infer<typeof skillFormSchema>;
 
 type SkillDetailViewProps = {
   skill: SkillRecord;
+  /** Saves somewhere else (BCMS); the sample's save otherwise. Whether it worked. */
+  onSave?: (details: { name: string; description: string }, status: SkillRecord["status"]) => Promise<boolean>;
+  /** The levels come from the organisation's framework, so they are shown but not edited here. */
+  levelsReadOnly?: boolean;
+  /** Whether the person may change skills. */
+  canEdit?: boolean;
 };
 
-export function SkillDetailView({ skill }: SkillDetailViewProps) {
+export function SkillDetailView({ skill, onSave, levelsReadOnly = false, canEdit = true }: SkillDetailViewProps) {
+  const schema = levelsReadOnly ? detailsOnlySchema : skillFormSchema;
   const router = useRouter();
   const [activeLevel, setActiveLevel] = useState(String(skill.levels[0]?.level ?? 1));
 
   const form = useForm<SkillFormInput>({
-    resolver: zodResolver(skillFormSchema),
+    resolver: zodResolver(schema),
     defaultValues: {
       name: skill.name,
       description: skill.description,
@@ -57,10 +69,16 @@ export function SkillDetailView({ skill }: SkillDetailViewProps) {
 
   const persist = async (status: SkillRecord["status"]) => {
     const values = form.getValues();
-    const parsed = skillFormSchema.safeParse(values);
+    const parsed = schema.safeParse(values);
     if (!parsed.success) {
       await form.trigger();
       toast.error("Fix validation errors before saving");
+      return;
+    }
+    if (onSave) {
+      if (await onSave({ name: parsed.data.name, description: parsed.data.description }, status)) {
+        toast.success(status === "published" ? "Skill published" : "Draft saved");
+      }
       return;
     }
     const updated = await saveSkill(skill.id, {
@@ -87,14 +105,14 @@ export function SkillDetailView({ skill }: SkillDetailViewProps) {
             <Button
               type="button"
               variant="secondary"
-              disabled={submitting}
+              disabled={submitting || !canEdit}
               onClick={() => void persist("draft")}
             >
               Save draft
             </Button>
             <Button
               type="button"
-              disabled={submitting}
+              disabled={submitting || !canEdit}
               onClick={() => void persist("published")}
             >
               {submitting ? (
@@ -140,7 +158,9 @@ export function SkillDetailView({ skill }: SkillDetailViewProps) {
             </p>
             <div className="space-y-2">
               {skill.usedByRoleIds.length === 0 ? (
-                <p className="text-sm text-slate-500">Not linked to roles yet.</p>
+                <p className="text-sm text-slate-500">
+                  {skill.roleUsage > 0 ? `Used by ${skill.roleUsage} ${skill.roleUsage === 1 ? "role" : "roles"}.` : "Not linked to roles yet."}
+                </p>
               ) : (
                 skill.usedByRoleIds.map((roleId) => (
                   <Link
@@ -157,6 +177,9 @@ export function SkillDetailView({ skill }: SkillDetailViewProps) {
         </div>
 
         <div className="lg:col-span-2">
+          {levelsReadOnly ? (
+            <p className="mb-3 text-sm text-slate-500">These are your organisation&apos;s levels. Change them in Framework settings.</p>
+          ) : null}
           <Tabs value={activeLevel} onValueChange={setActiveLevel}>
             <TabsList>
               {fields.map((field) => (
@@ -180,7 +203,7 @@ export function SkillDetailView({ skill }: SkillDetailViewProps) {
                       htmlFor={f.name}
                       error={fieldState.error?.message}
                     >
-                      <Input {...f} id={f.name} />
+                      <Input {...f} id={f.name} readOnly={levelsReadOnly} />
                     </Field>
                   )}
                 />
@@ -193,7 +216,7 @@ export function SkillDetailView({ skill }: SkillDetailViewProps) {
                       htmlFor={f.name}
                       error={fieldState.error?.message}
                     >
-                      <Textarea {...f} id={f.name} rows={4} />
+                      <Textarea {...f} id={f.name} rows={4} readOnly={levelsReadOnly} />
                     </Field>
                   )}
                 />

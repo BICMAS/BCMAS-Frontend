@@ -17,8 +17,8 @@ export type SkillRecord = {
   roleUsage: number;
   /** Proficiency levels required for this skill across the roles that use it (e.g. 3 to 5). */
   requiredLevels: { min: number; max: number } | null;
-  /** Employees whose roles require this skill. */
-  employeesRequiring: number;
+  /** Employees whose roles require this skill. Null when unknown (BCMS does not say). */
+  employeesRequiring: number | null;
   status: Extract<
     ProfileLifecycleStatus,
     "published" | "draft" | "awaiting_review"
