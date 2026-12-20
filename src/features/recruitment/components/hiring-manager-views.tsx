@@ -25,18 +25,20 @@ import {
   approveVacancy,
   approvedRoleProfiles,
   getVacancy,
+  isRecruitmentLive,
   latestApproval,
   returnVacancy,
   vacanciesForHiringManager,
   vacancyProblems,
 } from "../services/vacancies";
+import { liveRecruitment } from "../services/live-recruitment";
 import { CAMERA_POLICY_LABEL, type Vacancy } from "../types";
 import {
   HiringManagerGate,
   VacancyStatusBadge,
   formatDate,
   formatDateTime,
-  runAction,
+  runCommand,
   useRecruitmentRevision,
 } from "./recruitment-shared";
 
@@ -224,9 +226,12 @@ function ApprovalDetail({
             variant="accent"
             disabled={problems.length > 0}
             onClick={() => {
-              if (runAction(() => approveVacancy(organisationId, vacancy.id, me), "Thresholds approved. HR can now publish the vacancy.")) {
-                router.push("/manager/vacancies");
-              }
+              void runCommand(
+                () => (isRecruitmentLive() ? liveRecruitment.approve(organisationId, vacancy.id) : approveVacancy(organisationId, vacancy.id, me)),
+                "Thresholds approved. HR can now publish the vacancy.",
+              ).then((ok) => {
+                if (ok) router.push("/manager/vacancies");
+              });
             }}
           >
             <CheckCircle2Icon aria-hidden />
@@ -259,10 +264,17 @@ function ApprovalDetail({
               type="button"
               disabled={!comment.trim()}
               onClick={() => {
-                if (runAction(() => returnVacancy(organisationId, vacancy.id, me, comment), "Returned to HR with your comment.")) {
+                void runCommand(
+                  () =>
+                    isRecruitmentLive()
+                      ? liveRecruitment.returnForChanges(organisationId, vacancy.id, comment.trim())
+                      : returnVacancy(organisationId, vacancy.id, me, comment),
+                  "Returned to HR with your comment.",
+                ).then((ok) => {
+                  if (!ok) return;
                   setReturning(false);
                   router.push("/manager/vacancies");
-                }
+                });
               }}
             >
               Return to HR

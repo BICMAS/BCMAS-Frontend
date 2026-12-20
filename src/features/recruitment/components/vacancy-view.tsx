@@ -34,6 +34,7 @@ import {
   createVacancy,
   emptyDetails,
   getVacancy,
+  isRecruitmentLive,
   latestApproval,
   listApplications,
   listOutbox,
@@ -46,13 +47,14 @@ import {
   vacancyProblems,
   type VacancyDetails,
 } from "../services/vacancies";
+import { liveRecruitment } from "../services/live-recruitment";
 import type { Vacancy } from "../types";
 import {
   HrbpGate,
   VacancyStatusBadge,
   formatDate,
   formatDateTime,
-  runAction,
+  runCommand,
   useRecruitmentRevision,
 } from "./recruitment-shared";
 import { VacancyEditor } from "./vacancy-editor";
@@ -90,9 +92,11 @@ function NewVacancy({ organisationId, actor }: { organisationId: string; actor: 
           type="button"
           onClick={() => {
             let id = "";
-            if (runAction(() => (id = createVacancy(organisationId, details, actor)), "Vacancy saved as a draft.")) {
-              router.push(`/talent/vacancies/${id}`);
-            }
+            void runCommand(async () => {
+              id = isRecruitmentLive() ? await liveRecruitment.createVacancy(organisationId, details) : createVacancy(organisationId, details, actor);
+            }, "Vacancy saved as a draft.").then((ok) => {
+              if (ok) router.push(`/talent/vacancies/${id}`);
+            });
           }}
         >
           <SaveIcon aria-hidden />
@@ -146,11 +150,14 @@ function VacancyDetailsScreen({ vacancyId, organisationId, actor }: { vacancyId:
   const link = vacancy.publicToken ? publicApplyPath(vacancy.publicToken) : null;
   const absoluteLink = link && typeof window !== "undefined" ? `${window.location.origin}${link}` : link;
 
+  const live = isRecruitmentLive();
+
   function save() {
-    if (!draft) return false;
-    return runAction(
-      () => updateVacancy(organisationId, vacancy!.id, draft, actor),
-      vacancy!.status === "draft" ? "Draft saved." : "Saved. The vacancy is back in Draft and needs approval again.",
+    if (!draft) return Promise.resolve(false);
+    // BCMS keeps an approved vacancy approved, and lets only its closing date, openings and Hiring Manager change.
+    return runCommand(
+      () => (live ? liveRecruitment.updateVacancy(organisationId, vacancy!, draft) : updateVacancy(organisationId, vacancy!.id, draft, actor)),
+      live || vacancy!.status === "draft" ? "Draft saved." : "Saved. The vacancy is back in Draft and needs approval again.",
     );
   }
 
@@ -199,7 +206,7 @@ function VacancyDetailsScreen({ vacancyId, organisationId, actor }: { vacancyId:
           </Button>
         ) : null}
         {editing ? (
-          <Button type="button" onClick={() => save()}>
+          <Button type="button" onClick={() => void save()}>
             <SaveIcon aria-hidden />
             Save Draft
           </Button>
@@ -208,9 +215,12 @@ function VacancyDetailsScreen({ vacancyId, organisationId, actor }: { vacancyId:
           <Button
             type="button"
             variant="accent"
-            onClick={() => {
-              if (editing && !save()) return;
-              runAction(() => sendForApproval(organisationId, vacancy.id, actor), `Sent to ${vacancy.hiringManager?.name ?? "the Hiring Manager"} for approval.`);
+            onClick={async () => {
+              if (editing && !(await save())) return;
+              void runCommand(
+                () => (live ? liveRecruitment.sendForApproval(organisationId, vacancy.id) : sendForApproval(organisationId, vacancy.id, actor)),
+                live ? "Sent for approval." : `Sent to ${vacancy.hiringManager?.name ?? "the Hiring Manager"} for approval.`,
+              );
             }}
           >
             <SendIcon aria-hidden />
@@ -218,7 +228,12 @@ function VacancyDetailsScreen({ vacancyId, organisationId, actor }: { vacancyId:
           </Button>
         ) : null}
         {vacancy.status === "approved" && !editing ? (
-          <Button type="button" variant="accent" onClick={() => runAction(() => publishVacancy(organisationId, vacancy.id, actor), "Vacancy published. The application link is live.")}>
+          <Button type="button" variant="accent" onClick={() =>
+              void runCommand(
+                () => (live ? liveRecruitment.publish(organisationId, vacancy.id) : publishVacancy(organisationId, vacancy.id, actor)),
+                live ? "Vacancy published." : "Vacancy published. The application link is live.",
+              )
+            }>
             <RocketIcon aria-hidden />
             Publish Vacancy
           </Button>
@@ -247,13 +262,23 @@ function VacancyDetailsScreen({ vacancyId, organisationId, actor }: { vacancyId:
           </>
         ) : null}
         {vacancy.status === "published" ? (
-          <Button type="button" variant="secondary" onClick={() => runAction(() => pauseVacancy(organisationId, vacancy.id, actor), "Vacancy paused. The link no longer accepts applications.")}>
+          <Button type="button" variant="secondary" onClick={() =>
+              void runCommand(
+                () => (live ? liveRecruitment.pause(organisationId, vacancy.id) : pauseVacancy(organisationId, vacancy.id, actor)),
+                "Vacancy paused. The link no longer accepts applications.",
+              )
+            }>
             <PauseIcon aria-hidden />
             Pause
           </Button>
         ) : null}
         {vacancy.status === "paused" ? (
-          <Button type="button" variant="secondary" onClick={() => runAction(() => resumeVacancy(organisationId, vacancy.id, actor), "Vacancy reopened for applications.")}>
+          <Button type="button" variant="secondary" onClick={() =>
+              void runCommand(
+                () => (live ? liveRecruitment.publish(organisationId, vacancy.id) : resumeVacancy(organisationId, vacancy.id, actor)),
+                "Vacancy reopened for applications.",
+              )
+            }>
             <PlayIcon aria-hidden />
             Resume
           </Button>
@@ -310,7 +335,12 @@ function VacancyDetailsScreen({ vacancyId, organisationId, actor }: { vacancyId:
         open={closing}
         onCancel={() => setClosing(false)}
         onConfirm={(reason) => {
-          if (runAction(() => closeVacancy(organisationId, vacancy.id, actor, reason), "Vacancy closed.")) setClosing(false);
+          void runCommand(
+            () => (live ? liveRecruitment.close(organisationId, vacancy.id) : closeVacancy(organisationId, vacancy.id, actor, reason)),
+            "Vacancy closed.",
+          ).then((ok) => {
+            if (ok) setClosing(false);
+          });
         }}
       />
     </div>

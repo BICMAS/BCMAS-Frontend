@@ -12,7 +12,7 @@ import {
   UserCheckIcon,
 } from "lucide-react";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -43,13 +43,14 @@ import {
 import { cvFileFor } from "../services/cv-text";
 import { attemptFor, inviteToAssessment, resendInvitation } from "../services/delivery";
 import { interviewEligibility, interviewFor, inviteToInterview, resendInterview } from "../services/interview";
-import { getVacancy, listOutbox } from "../services/vacancies";
+import { loadLiveCandidate, liveRecruitment } from "../services/live-recruitment";
+import { getVacancy, isRecruitmentLive, listOutbox } from "../services/vacancies";
 import { HM_DECISION_LABEL, STAGE_LABEL } from "../types";
 import { AssessmentResults } from "./assessment-results";
 import { InterviewResults } from "./interview-results";
 import { StageBadge } from "./candidate-list-view";
 import { ProposedOutcome } from "./outcome-and-time";
-import { HrbpGate, formatDateTime, runAction, useRecruitmentRevision } from "./recruitment-shared";
+import { HrbpGate, formatDateTime, runAction, runCommand, useRecruitmentRevision } from "./recruitment-shared";
 
 const STATUS: Record<CvEvidenceStatus, { label: string; variant: "success" | "warning" | "secondary" }> = {
   found: { label: "Evidence found", variant: "success" },
@@ -72,6 +73,12 @@ function CandidateProfile({ candidateId, organisationId, actor }: { candidateId:
   const [tab, setTab] = useState("summary");
   const [dialog, setDialog] = useState<DialogKind>(null);
   const analyse = useAiAction((client, request: Parameters<typeof client.analyzeCv>[0]) => client.analyzeCv(request));
+  const live = isRecruitmentLive();
+
+  // The list has no notes or CV file name; the candidate's own record does.
+  useEffect(() => {
+    if (live) void loadLiveCandidate(organisationId, candidateId);
+  }, [live, organisationId, candidateId]);
 
   if (!candidate) {
     return (
@@ -102,8 +109,16 @@ function CandidateProfile({ candidateId, organisationId, actor }: { candidateId:
     }
   }
 
-  function downloadCv() {
+  async function downloadCv() {
     if (!candidate) return;
+    if (live) {
+      try {
+        await liveRecruitment.downloadCv(candidate);
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : "Could not download the CV.");
+      }
+      return;
+    }
     const blob = original ?? (candidate.cvText ? new Blob([candidate.cvText], { type: "text/plain" }) : null);
     if (!blob) return;
     const url = URL.createObjectURL(blob);
@@ -140,11 +155,27 @@ function CandidateProfile({ candidateId, organisationId, actor }: { candidateId:
       </div>
 
       <div className="flex flex-wrap gap-2" aria-label="Candidate actions">
-        <Button type="button" disabled={!candidate.cvText || !requirements || analyse.pending} onClick={runAnalysis}>
-          <SparklesIcon aria-hidden />
-          {analyse.pending ? "Analysing…" : analysis ? "Re-run CV Analysis" : "Run CV Analysis"}
-        </Button>
-        {usesAssessment && !attempt ? (
+        {live ? null : (
+          <Button type="button" disabled={!candidate.cvText || !requirements || analyse.pending} onClick={runAnalysis}>
+            <SparklesIcon aria-hidden />
+            {analyse.pending ? "Analysing…" : analysis ? "Re-run CV Analysis" : "Run CV Analysis"}
+          </Button>
+        )}
+        {live && usesAssessment && (candidate.stage === "new_application" || candidate.stage === "cv_analysis") ? (
+          <Button
+            type="button"
+            variant="accent"
+            onClick={async () => {
+              if (await runCommand(() => liveRecruitment.inviteToAssessment(organisationId, candidate.id), `Assessment invitation sent to ${candidate.email}.`)) {
+                setTab("assessment");
+              }
+            }}
+          >
+            <MailIcon aria-hidden />
+            Send Assessment Invitation
+          </Button>
+        ) : null}
+        {!live && usesAssessment && !attempt ? (
           <Button
             type="button"
             variant="accent"
@@ -158,7 +189,7 @@ function CandidateProfile({ candidateId, organisationId, actor }: { candidateId:
             Send Assessment Invitation
           </Button>
         ) : null}
-        {attempt && attempt.status !== "submitted" ? (
+        {!live && attempt && attempt.status !== "submitted" ? (
           <Button
             type="button"
             variant="secondary"
@@ -170,7 +201,7 @@ function CandidateProfile({ candidateId, organisationId, actor }: { candidateId:
             Resend Invitation
           </Button>
         ) : null}
-        {canInvite.ok ? (
+        {!live && canInvite.ok ? (
           <Button
             type="button"
             variant="accent"
@@ -184,7 +215,7 @@ function CandidateProfile({ candidateId, organisationId, actor }: { candidateId:
             Send Interview Invitation
           </Button>
         ) : null}
-        {interview && interview.status !== "submitted" ? (
+        {!live && interview && interview.status !== "submitted" ? (
           <Button
             type="button"
             variant="secondary"
@@ -196,11 +227,13 @@ function CandidateProfile({ candidateId, organisationId, actor }: { candidateId:
             Resend Interview Invitation
           </Button>
         ) : null}
-        <Button type="button" variant="secondary" disabled={!candidate.cvText} onClick={() => setDialog("cv")}>
-          <FileTextIcon aria-hidden />
-          View CV
-        </Button>
-        <Button type="button" variant="secondary" disabled={!original && !candidate.cvText} onClick={downloadCv}>
+        {live ? null : (
+          <Button type="button" variant="secondary" disabled={!candidate.cvText} onClick={() => setDialog("cv")}>
+            <FileTextIcon aria-hidden />
+            View CV
+          </Button>
+        )}
+        <Button type="button" variant="secondary" disabled={live ? !candidate.cv.fileName : !original && !candidate.cvText} onClick={downloadCv}>
           <DownloadIcon aria-hidden />
           Download CV
         </Button>
@@ -208,7 +241,7 @@ function CandidateProfile({ candidateId, organisationId, actor }: { candidateId:
           <NotebookPenIcon aria-hidden />
           Add HR Note
         </Button>
-        {candidate.proposedOutcome ? null : candidate.stage === "human_review" ? (
+        {live || candidate.proposedOutcome ? null : candidate.stage === "human_review" ? (
           <Button type="button" variant="secondary" onClick={() => setDialog("complete_review")}>
             <UserCheckIcon aria-hidden />
             Complete Human Review
@@ -219,20 +252,22 @@ function CandidateProfile({ candidateId, organisationId, actor }: { candidateId:
             Mark for Human Review
           </Button>
         )}
-        <Button type="button" variant="secondary" onClick={() => setDialog("extraction")}>
-          <FlagIcon aria-hidden />
-          Flag Extraction Issue
-        </Button>
+        {live ? null : (
+          <Button type="button" variant="secondary" onClick={() => setDialog("extraction")}>
+            <FlagIcon aria-hidden />
+            Flag Extraction Issue
+          </Button>
+        )}
       </div>
       <AiInlineError error={analyse.error} />
       <ProposedOutcome candidate={candidate} organisationId={organisationId} actor={actor} />
-      {!candidate.cvText ? (
+      {!live && !candidate.cvText ? (
         <p className="rounded-xl bg-warning-soft px-4 py-3 text-sm text-warning-soft-foreground">
           No text could be read from this CV (for example a scanned PDF). Use Flag Extraction Issue to record the problem
           and paste the CV text so it can be analysed.
         </p>
       ) : null}
-      {!requirements ? (
+      {!live && !requirements ? (
         <p className="rounded-xl bg-warning-soft px-4 py-3 text-sm text-warning-soft-foreground">
           The vacancy&apos;s role profile is not approved, so there is nothing to compare the CV with.
         </p>
@@ -283,7 +318,9 @@ function CandidateProfile({ candidateId, organisationId, actor }: { candidateId:
             </>
           ) : (
             <p className="rounded-xl border border-border-slate bg-white p-6 text-sm text-slate-500">
-              The CV has not been analysed yet. Run CV Analysis to compare it with the role profile.
+              {live
+                ? "CV analysis is not available for candidates from BCMS yet."
+                : "The CV has not been analysed yet. Run CV Analysis to compare it with the role profile."}
             </p>
           )}
         </TabsContent>
@@ -332,7 +369,9 @@ function CandidateProfile({ candidateId, organisationId, actor }: { candidateId:
               </div>
             </>
           ) : (
-            <p className="rounded-xl border border-border-slate bg-white p-6 text-sm text-slate-500">Run CV Analysis to see evidence for each skill.</p>
+            <p className="rounded-xl border border-border-slate bg-white p-6 text-sm text-slate-500">
+              {live ? "CV analysis is not available for candidates from BCMS yet." : "Run CV Analysis to see evidence for each skill."}
+            </p>
           )}
         </TabsContent>
 
@@ -464,7 +503,11 @@ function CandidateProfile({ candidateId, organisationId, actor }: { candidateId:
         label="Note"
         confirm="Save note"
         onClose={() => setDialog(null)}
-        onConfirm={(text) => runAction(() => addNote(organisationId, candidate.id, text, actor), "Note saved.")}
+        onConfirm={(text) =>
+          live
+            ? runCommand(() => liveRecruitment.addNote(organisationId, candidate.id, text), "Note saved.")
+            : runAction(() => addNote(organisationId, candidate.id, text, actor), "Note saved.")
+        }
       />
       <TextDialog
         open={dialog === "review"}
@@ -532,7 +575,7 @@ function TextDialog({
   confirm: string;
   optional?: boolean;
   onClose: () => void;
-  onConfirm: (text: string) => boolean;
+  onConfirm: (text: string) => boolean | Promise<boolean>;
 }) {
   const [text, setText] = useState("");
   const close = () => {
@@ -554,7 +597,7 @@ function TextDialog({
           <Button type="button" variant="secondary" onClick={close}>
             Cancel
           </Button>
-          <Button type="button" disabled={!optional && !text.trim()} onClick={() => onConfirm(text) && close()}>
+          <Button type="button" disabled={!optional && !text.trim()} onClick={async () => (await onConfirm(text)) && close()}>
             {confirm}
           </Button>
         </DialogFooter>

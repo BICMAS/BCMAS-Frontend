@@ -106,6 +106,23 @@ const ENDPOINTS: Endpoint[] = [
   endpoint("PUT", "skills/framework"),
   endpoint("GET", "skills/:id"),
   endpoint("PATCH", "skills/:id"),
+  // Recruitment: vacancies, candidates and the CV bank
+  endpoint("GET", "vacancies"),
+  endpoint("POST", "vacancies"),
+  endpoint("GET", "vacancies/:id"),
+  endpoint("PATCH", "vacancies/:id"),
+  endpoint("POST", "vacancies/:id/(?:submit|approve|return|publish|pause|close)"),
+  endpoint("GET", "applications"),
+  endpoint("GET", "applications/:id"),
+  endpoint("GET", "applications/:id/cv", "json", UPLOAD_TIMEOUT),
+  endpoint("POST", "applications/:id/(?:notes|assessment-invite)"),
+  endpoint("GET", "cv-bank"),
+  endpoint("POST", "cv-bank", "upload"),
+  endpoint("DELETE", "cv-bank/:id"),
+  endpoint("GET", "cv-bank/:id/cv", "json", UPLOAD_TIMEOUT),
+  endpoint("POST", "cv-bank/:id/invite"),
+  // Approved organisation assessments, for a vacancy's assessment
+  endpoint("GET", "org-assessments"),
   // Video avatar minutes. Sessions are started by /api/avatar/session.
   endpoint("GET", "avatar/usage"),
 ];

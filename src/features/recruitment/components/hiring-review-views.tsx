@@ -31,6 +31,7 @@ import {
   type CompetencyEvidence,
   type ReviewGroup,
 } from "../services/hiring-review";
+import { isRecruitmentLive } from "../services/vacancies";
 import { HM_DECISION_LABEL, STAGE_LABEL, type HmDecision } from "../types";
 import { StageBadge } from "./candidate-list-view";
 import { HiringManagerGate, formatDate, formatDateTime, runAction, useRecruitmentRevision } from "./recruitment-shared";
@@ -477,7 +478,9 @@ function CandidateReport({
             {app.proposedOutcome.referral ? `HR referred this to you: ${app.proposedOutcome.referral.reason}` : "HR has not confirmed it yet."}
           </p>
         ) : null}
-        {!done ? (
+        {isRecruitmentLive() ? (
+          <p className="text-sm text-slate-500">Hiring Manager decisions are not available for candidates from BCMS yet.</p>
+        ) : !done ? (
           <p className="text-sm text-slate-500">This candidate has not finished the recruitment stages yet.</p>
         ) : (
           <div className="flex flex-wrap gap-2">
