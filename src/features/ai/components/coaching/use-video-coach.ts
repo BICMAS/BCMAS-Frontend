@@ -12,7 +12,7 @@ export type VideoRole = "coach" | "interviewer";
 
 const MESSAGES = {
   coach: {
-    limit: "The video coach has reached its trial limit. Please try again later.",
+    limit: "The video coach has reached its hourly limit. Please try again later.",
     start: "The video coach could not start. Your coach is still here in text.",
     ended: "The video coach session ended. You can start it again.",
     voice: "The video coach could not speak that reply. You can read it below.",
@@ -20,7 +20,7 @@ const MESSAGES = {
     plan: "The video coach is not part of your organisation's plan. Your coach is still here in text.",
   },
   interviewer: {
-    limit: "The video interviewer has reached its trial limit. Please try again later.",
+    limit: "The video interviewer has reached its hourly limit. Please try again later.",
     start: "The video interviewer could not start. You can carry on with the questions on screen.",
     ended: "The video interviewer session ended. You can start it again; your answers are kept.",
     voice: "The video interviewer could not read that question. You can read it on screen.",
