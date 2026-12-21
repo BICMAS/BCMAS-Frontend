@@ -10,6 +10,7 @@ import {
   RocketIcon,
   SaveIcon,
   SendIcon,
+  Trash2Icon,
   XCircleIcon,
 } from "lucide-react";
 import Link from "next/link";
@@ -17,6 +18,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 
+import { FormDialog } from "@/components/bcms/dialogs";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -48,6 +50,7 @@ import {
   type VacancyDetails,
 } from "../services/vacancies";
 import { liveRecruitment } from "../services/live-recruitment";
+import { dropLiveRecord } from "../services/vacancies";
 import type { Vacancy } from "../types";
 import {
   HrbpGate,
@@ -117,6 +120,7 @@ export function VacancyView({ vacancyId }: { vacancyId: string }) {
 }
 
 function VacancyDetailsScreen({ vacancyId, organisationId, actor }: { vacancyId: string; organisationId: string; actor: string }) {
+  const router = useRouter();
   const search = useSearchParams();
   const revision = useRecruitmentRevision();
   const vacancy = useMemo(() => {
@@ -128,6 +132,7 @@ function VacancyDetailsScreen({ vacancyId, organisationId, actor }: { vacancyId:
   );
   const [tab, setTab] = useState("details");
   const [closing, setClosing] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   if (!vacancy) {
     return (
@@ -283,6 +288,12 @@ function VacancyDetailsScreen({ vacancyId, organisationId, actor }: { vacancyId:
             Resume
           </Button>
         ) : null}
+        {live && vacancy.status === "draft" ? (
+          <Button type="button" variant="secondary" onClick={() => setDeleting(true)}>
+            <Trash2Icon aria-hidden />
+            Delete Draft
+          </Button>
+        ) : null}
         {vacancy.status !== "closed" && vacancy.status !== "pending_approval" ? (
           <Button type="button" variant="destructive" onClick={() => setClosing(true)}>
             <XCircleIcon aria-hidden />
@@ -330,6 +341,23 @@ function VacancyDetailsScreen({ vacancyId, organisationId, actor }: { vacancyId:
           },
         ]}
       />
+
+      {deleting ? (
+        <FormDialog
+          title="Delete this draft vacancy?"
+          description={`${vacancy.title || "This vacancy"} is deleted from BCMS. This cannot be undone.`}
+          submitLabel="Delete Draft"
+          destructive
+          onClose={() => setDeleting(false)}
+          onSubmit={() =>
+            void runCommand(() => liveRecruitment.deleteVacancy(vacancy.id), "Draft vacancy deleted.").then((ok) => {
+              if (!ok) return;
+              router.push("/talent/vacancies");
+              dropLiveRecord("vacancies", vacancy.id);
+            })
+          }
+        />
+      ) : null}
 
       <CloseDialog
         open={closing}

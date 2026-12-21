@@ -34,6 +34,7 @@ function openEndpoint(method: string, path: string, kind: Kind = "json"): Endpoi
 
 const ENDPOINTS: Endpoint[] = [
   // Candidate pages (no sign-in)
+  openEndpoint("GET", "public/careers/:slug"),
   openEndpoint("GET", "public/careers/:slug/vacancies/:id"),
   openEndpoint("POST", "public/careers/:slug/vacancies/:id/apply", "upload"),
   openEndpoint("GET", "public/assessments/:token"),
@@ -57,6 +58,7 @@ const ENDPOINTS: Endpoint[] = [
   endpoint("POST", "users/:id/resend-invite"),
   // Departments and job roles, for the pick lists and the skills profile
   endpoint("GET", "org/departments"),
+  endpoint("POST", "org/import"),
   endpoint("GET", "job-roles"),
   endpoint("GET", "job-roles/levels"),
   endpoint("GET", "job-roles/:id"),
@@ -64,6 +66,8 @@ const ENDPOINTS: Endpoint[] = [
   endpoint("POST", "job-roles/extract-text", "upload"),
   endpoint("POST", "job-roles/:id/profile/generate", "json", GENERATE_TIMEOUT),
   endpoint("POST", "job-roles/:id/profile/(?:submit|approve|request-changes|reopen)"),
+  endpoint("GET", "job-roles/:id/profile/versions"),
+  endpoint("POST", "job-roles/:id/profile/versions/:id/restore"),
   endpoint("POST", "job-roles/:id/skills"),
   endpoint("PUT", "job-roles/:id/skills/approval"),
   endpoint("PATCH", "job-roles/:id/skills/:id"),
@@ -135,6 +139,7 @@ const ENDPOINTS: Endpoint[] = [
   endpoint("PATCH", "org-assessments/:id"),
   endpoint("DELETE", "org-assessments/:id"),
   endpoint("POST", "org-assessments/:id/(?:copy|submit|approve|return|retire|questions)"),
+  endpoint("PUT", "org-assessments/:id/questions/order"),
   endpoint("PATCH", "org-assessments/:id/questions/:id"),
   endpoint("DELETE", "org-assessments/:id/questions/:id"),
   // Skills library and the organisation's level framework
@@ -149,13 +154,15 @@ const ENDPOINTS: Endpoint[] = [
   endpoint("POST", "vacancies"),
   endpoint("GET", "vacancies/:id"),
   endpoint("PATCH", "vacancies/:id"),
+  endpoint("DELETE", "vacancies/:id"),
   endpoint("POST", "vacancies/:id/(?:submit|approve|return|publish|pause|close)"),
   endpoint("GET", "applications"),
   endpoint("GET", "applications/:id"),
   endpoint("GET", "applications/:id/cv", "json", UPLOAD_TIMEOUT),
-  endpoint("POST", "applications/:id/(?:notes|assessment-invite)"),
+  endpoint("POST", "applications/:id/(?:notes|assessment-invite|stage)"),
   endpoint("GET", "cv-bank"),
   endpoint("POST", "cv-bank", "upload"),
+  endpoint("PATCH", "cv-bank/:id"),
   endpoint("DELETE", "cv-bank/:id"),
   endpoint("GET", "cv-bank/:id/cv", "json", UPLOAD_TIMEOUT),
   endpoint("POST", "cv-bank/:id/invite"),

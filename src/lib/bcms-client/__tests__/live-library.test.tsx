@@ -214,6 +214,27 @@ describe("An assessment from BCMS", () => {
     await waitFor(() => expect(bcms.sent("DELETE", `/org-assessments/${ID}/questions/${Q1}`)).toHaveLength(1));
   });
 
+  it("moves a question down, sending BCMS the new order", async () => {
+    const Q2 = "7081a2b3-c4d5-4e6f-8a7b-9c0d1e2f3a4b";
+    const second = question({ id: Q2, number: 2, title: "Handling a refund" });
+    let order = [question(), second];
+    const bcms = bcmsWith({
+      [`GET /org-assessments/${ID}`]: () => ({ assessment: { ...assessment(), questions: order } }),
+      [`PUT /org-assessments/${ID}/questions/order`]: (call: Call) => {
+        const ids = (call.body as { questionIds: string[] }).questionIds;
+        order = ids.map((id, i) => ({ ...[question(), second].find((q) => q.id === id)!, number: i + 1 }));
+        return { questions: order };
+      },
+    });
+    render(<OrgAssessmentDetailsView assessmentId={ID} />);
+    await userEvent.click(await screen.findByRole("tab", { name: "Items" }));
+    expect((screen.getByRole("button", { name: "Move Prioritising calls up" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Move Handling a refund down" }) as HTMLButtonElement).disabled).toBe(true);
+    await userEvent.click(screen.getByRole("button", { name: "Move Prioritising calls down" }));
+    await waitFor(() => expect(bcms.sent("PUT", `/org-assessments/${ID}/questions/order`)[0]?.body).toEqual({ questionIds: [Q2, Q1] }));
+    await waitFor(() => expect((screen.getByRole("button", { name: "Move Handling a refund up" }) as HTMLButtonElement).disabled).toBe(true));
+  });
+
   it("submits the draft for approval", async () => {
     const bcms = bcmsWith({ [`POST /org-assessments/${ID}/submit`]: { assessment: { ...assessment({ status: "awaiting_approval", submittedAt: "2026-12-20T09:00:00Z" }), questions: [question()] } } });
     render(<OrgAssessmentDetailsView assessmentId={ID} />);

@@ -24,8 +24,40 @@ type ProfileHistoryViewProps = {
 };
 
 export function ProfileHistoryView({ role }: ProfileHistoryViewProps) {
+  return (
+    <ProfileHistoryScreen
+      roleId={role.id}
+      title={role.title}
+      versions={role.profileVersions}
+      restoreDescription={(version) => `Restore ${version.version} as the current draft (mock).`}
+      onRestore={async (version) => {
+        const updated = await restoreProfileVersion(role.id, version.id);
+        if (!updated) return null;
+        toast.success(`Restored ${version.version}`);
+        return updated.profileVersions;
+      }}
+    />
+  );
+}
+
+type ProfileHistoryScreenProps = {
+  roleId: string;
+  title: string;
+  versions: RoleProfileVersion[];
+  restoreDescription: (version: RoleProfileVersion) => string;
+  /** Resolves to the versions after the restore, or null when it did not happen. */
+  onRestore: (version: RoleProfileVersion) => Promise<RoleProfileVersion[] | null>;
+};
+
+export function ProfileHistoryScreen({
+  roleId,
+  title,
+  versions: initialVersions,
+  restoreDescription,
+  onRestore,
+}: ProfileHistoryScreenProps) {
   const router = useRouter();
-  const [versions, setVersions] = useState(role.profileVersions);
+  const [versions, setVersions] = useState(initialVersions);
   const [compareA, setCompareA] = useState(versions[0]?.id ?? "");
   const [compareB, setCompareB] = useState(versions[1]?.id ?? "");
   const [restoreTarget, setRestoreTarget] = useState<RoleProfileVersion | null>(
@@ -40,12 +72,12 @@ export function ProfileHistoryView({ role }: ProfileHistoryViewProps) {
     <div className="space-y-8">
       <PageHeader
         title="Profile History & Audit"
-        description={`Version history for ${role.title}.`}
+        description={`Version history for ${title}.`}
         actions={
           <Button
             type="button"
             variant="secondary"
-            onClick={() => router.push(`/roles/${role.id}`)}
+            onClick={() => router.push(`/roles/${roleId}`)}
           >
             Back to role
           </Button>
@@ -138,9 +170,7 @@ export function ProfileHistoryView({ role }: ProfileHistoryViewProps) {
           <DialogHeader>
             <DialogTitle>Restore profile version?</DialogTitle>
             <DialogDescription>
-              {restoreTarget
-                ? `Restore ${restoreTarget.version} as the current draft (mock).`
-                : null}
+              {restoreTarget ? restoreDescription(restoreTarget) : null}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter className="-mx-6 -mb-6">
@@ -158,15 +188,11 @@ export function ProfileHistoryView({ role }: ProfileHistoryViewProps) {
                 if (!restoreTarget) return;
                 setRestoring(true);
                 try {
-                  const updated = await restoreProfileVersion(
-                    role.id,
-                    restoreTarget.id,
-                  );
+                  const updated = await onRestore(restoreTarget);
                   if (updated) {
-                    setVersions(updated.profileVersions);
-                    toast.success(`Restored ${restoreTarget.version}`);
+                    setVersions(updated);
+                    setRestoreTarget(null);
                   }
-                  setRestoreTarget(null);
                 } finally {
                   setRestoring(false);
                 }

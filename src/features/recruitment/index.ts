@@ -16,5 +16,6 @@ export {
   LiveCandidateAssessmentView,
   LiveCandidateInterviewView,
   LiveCareersApplicationView,
+  LiveCareersView,
   LiveWithdrawCvView,
 } from "./components/live-candidate-pages";

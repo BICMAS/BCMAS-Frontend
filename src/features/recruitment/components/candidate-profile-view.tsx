@@ -16,6 +16,7 @@ import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
+import { NativeSelect } from "@/components/bcms/parts";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -43,7 +44,7 @@ import {
 import { cvFileFor } from "../services/cv-text";
 import { attemptFor, inviteToAssessment, resendInvitation } from "../services/delivery";
 import { interviewEligibility, interviewFor, inviteToInterview, resendInterview } from "../services/interview";
-import { loadLiveCandidate, liveRecruitment } from "../services/live-recruitment";
+import { canMoveStage, loadLiveCandidate, liveRecruitment, MOVABLE_STAGES } from "../services/live-recruitment";
 import { getVacancy, isRecruitmentLive, listOutbox } from "../services/vacancies";
 import { HM_DECISION_LABEL, STAGE_LABEL } from "../types";
 import { AssessmentResults } from "./assessment-results";
@@ -155,6 +156,23 @@ function CandidateProfile({ candidateId, organisationId, actor }: { candidateId:
       </div>
 
       <div className="flex flex-wrap gap-2" aria-label="Candidate actions">
+        {live && canMoveStage(candidate) ? (
+          <NativeSelect
+            aria-label="Move to stage"
+            className="h-9 w-auto text-sm"
+            value={candidate.bcmsStatus}
+            onChange={(e) => {
+              const next = MOVABLE_STAGES.find((st) => st.status === e.target.value);
+              if (next) void runCommand(() => liveRecruitment.moveStage(organisationId, candidate.id, next.status), `Moved to ${next.label}.`);
+            }}
+          >
+            {MOVABLE_STAGES.map((st) => (
+              <option key={st.status} value={st.status}>
+                Stage: {st.label}
+              </option>
+            ))}
+          </NativeSelect>
+        ) : null}
         {live ? null : (
           <Button type="button" disabled={!candidate.cvText || !requirements || analyse.pending} onClick={runAnalysis}>
             <SparklesIcon aria-hidden />

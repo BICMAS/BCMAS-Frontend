@@ -1,6 +1,6 @@
 "use client";
 
-import { ArchiveIcon, DownloadIcon, FileTextIcon, MailIcon, PlusIcon, SearchIcon, SparklesIcon, Trash2Icon, UploadIcon } from "lucide-react";
+import { ArchiveIcon, DownloadIcon, FileTextIcon, MailIcon, PencilIcon, PlusIcon, SearchIcon, SparklesIcon, Trash2Icon, UploadIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
@@ -273,8 +273,10 @@ function CvBank({ organisationId, actor }: { organisationId: string; actor: stri
 
 function EntryDialog({ entry, organisationId, onClose }: { entry: CvBankEntry | null; organisationId: string; onClose: () => void }) {
   const [confirmRemove, setConfirmRemove] = useState(false);
+  const [editing, setEditing] = useState(false);
   const close = () => {
     setConfirmRemove(false);
+    setEditing(false);
     onClose();
   };
   if (!entry) return null;
@@ -315,6 +317,7 @@ function EntryDialog({ entry, organisationId, onClose }: { entry: CvBankEntry | 
         </DialogHeader>
 
         <div className="max-h-[65vh] space-y-5 overflow-auto pr-1">
+          {live && editing ? <EditCvDetails entry={entry} organisationId={organisationId} onDone={() => setEditing(false)} /> : null}
           <section>
             <h3 className="text-xs font-bold tracking-wide text-slate-500 uppercase">Consent</h3>
             <p className="mt-1 text-sm text-navy">{entry.consentText}</p>
@@ -412,10 +415,18 @@ function EntryDialog({ entry, organisationId, onClose }: { entry: CvBankEntry | 
               </Button>
             </>
           ) : (
-            <Button type="button" variant="ghost" onClick={() => setConfirmRemove(true)}>
-              <Trash2Icon aria-hidden />
-              Remove from CV bank
-            </Button>
+            <>
+              {live && !editing ? (
+                <Button type="button" variant="secondary" onClick={() => setEditing(true)}>
+                  <PencilIcon aria-hidden />
+                  Edit Details
+                </Button>
+              ) : null}
+              <Button type="button" variant="ghost" onClick={() => setConfirmRemove(true)}>
+                <Trash2Icon aria-hidden />
+                Remove from CV bank
+              </Button>
+            </>
           )}
         </DialogFooter>
       </DialogContent>
@@ -585,5 +596,52 @@ function AddCvDialog({ open, organisationId, actor, onClose }: { open: boolean; 
         </form>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Live only: the phone number, skills and notes BCMS lets HR change (`PATCH /cv-bank/:id`). */
+function EditCvDetails({ entry, organisationId, onDone }: { entry: CvBankEntry; organisationId: string; onDone: () => void }) {
+  const [phone, setPhone] = useState(entry.phone ?? "");
+  const [skills, setSkills] = useState(entry.headline ?? "");
+  const [notes, setNotes] = useState(entry.consentNote ?? "");
+  const [busy, setBusy] = useState(false);
+  const list = (text: string) => [...new Set(text.split(",").map((s) => s.trim()).filter(Boolean))];
+
+  async function save() {
+    const changes: { phone?: string | null; skills?: string[]; notes?: string } = {};
+    if (phone.trim() !== (entry.phone ?? "")) changes.phone = phone.trim() || null;
+    if (list(skills).join(",") !== list(entry.headline ?? "").join(",")) changes.skills = list(skills);
+    if (notes.trim() !== (entry.consentNote ?? "")) changes.notes = notes.trim();
+    if (!Object.keys(changes).length) return onDone();
+    setBusy(true);
+    const ok = await runCommand(() => liveRecruitment.updateCv(organisationId, entry.id, changes), "CV details saved.");
+    setBusy(false);
+    if (ok) onDone();
+  }
+
+  return (
+    <section aria-label="Edit details" className="space-y-3 rounded-lg border border-border-slate p-4">
+      <h3 className="text-xs font-bold tracking-wide text-slate-500 uppercase">Edit details</h3>
+      <label className="block text-xs font-semibold text-slate-600" htmlFor="cv-phone">
+        Phone
+        <Input id="cv-phone" className="mt-1" value={phone} maxLength={40} onChange={(e) => setPhone(e.target.value)} />
+      </label>
+      <label className="block text-xs font-semibold text-slate-600" htmlFor="cv-skills">
+        Skills (separated by commas)
+        <Input id="cv-skills" className="mt-1" value={skills} onChange={(e) => setSkills(e.target.value)} />
+      </label>
+      <label className="block text-xs font-semibold text-slate-600" htmlFor="cv-notes">
+        Notes
+        <Textarea id="cv-notes" className="mt-1" rows={3} maxLength={5000} value={notes} onChange={(e) => setNotes(e.target.value)} />
+      </label>
+      <div className="flex justify-end gap-2">
+        <Button type="button" variant="secondary" size="sm" disabled={busy} onClick={onDone}>
+          Cancel
+        </Button>
+        <Button type="button" size="sm" disabled={busy || list(skills).length > 30} onClick={() => void save()}>
+          {busy ? "Saving…" : "Save Details"}
+        </Button>
+      </div>
+    </section>
   );
 }

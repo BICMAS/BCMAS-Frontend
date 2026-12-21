@@ -67,6 +67,10 @@ export function RoleDetailView({ role, liveDepartments }: RoleDetailViewProps) {
                   <PenLineIcon className="size-4" aria-hidden />
                   Edit Role
                 </Button>
+                <Button type="button" variant="secondary" onClick={() => router.push(`/roles/${role.id}/profile/history`)}>
+                  <HistoryIcon className="size-4" aria-hidden />
+                  History
+                </Button>
                 <Link href={`/roles/${role.id}/profile/setup`} className={cn(buttonVariants())}>
                   <SparklesIcon className="size-4" aria-hidden />
                   Skills profile
