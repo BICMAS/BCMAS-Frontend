@@ -1,25 +1,57 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import type { EvidenceItem } from "@/features/me/data/portal";
 import { createGoal, listEvidence, listGoals } from "@/features/me/services/portal-state";
 
-export function GrowthHubView() {
+/** A goal card: the sample goals, or BCMS's (whose levels may be unknown). */
+export type GoalCard = {
+  id: string;
+  title: string;
+  kind: string;
+  currentLevel: number | null;
+  targetLevel: number | null;
+  dueLabel: string;
+  progress: number;
+};
+
+/** An evidence row. Without a status there is no badge: BCMS doesn't review personal evidence. */
+export type EvidenceRow = Omit<EvidenceItem, "status"> & { status: EvidenceItem["status"] | null };
+
+export type GrowthHubData = {
+  goals: GoalCard[];
+  evidence: EvidenceRow[];
+  /** Average progress of the goals, 0–100. */
+  progress: number;
+  summary: ReactNode;
+  gains: { name: string; label: string }[];
+};
+
+const level = (value: number | null) => (value == null ? "—" : `L${value}`);
+
+export function GrowthHubScreen({
+  data,
+  onCreate,
+  onOpenEvidence,
+}: {
+  data: GrowthHubData;
+  /** Saves a goal and returns its id, or null when it was not saved. */
+  onCreate: (title: string) => Promise<string | null>;
+  /** Downloads a piece of evidence's files; without it the rows are plain text. */
+  onOpenEvidence?: (id: string) => void;
+}) {
   const router = useRouter();
-  const [goals, setGoals] = useState(() => listGoals());
-  const [evidence] = useState(() => listEvidence());
   const [creating, setCreating] = useState(false);
   const [title, setTitle] = useState("");
   const [pending, setPending] = useState(false);
-  const progress = Math.round(
-    goals.reduce((sum, goal) => sum + goal.progress, 0) / Math.max(goals.length, 1),
-  );
+  const { goals, evidence, progress } = data;
 
   return (
     <div className="mx-auto grid max-w-6xl gap-8 lg:grid-cols-[1fr_300px]">
@@ -42,12 +74,12 @@ export function GrowthHubView() {
               }
               setPending(true);
               try {
-                const goal = await createGoal(title);
-                setGoals(listGoals());
+                const id = await onCreate(title);
+                if (!id) return;
                 setTitle("");
                 setCreating(false);
                 toast.success("Development goal created");
-                router.push(`/me/growth/${goal.id}`);
+                router.push(`/me/growth/${id}`);
               } finally {
                 setPending(false);
               }
@@ -84,11 +116,11 @@ export function GrowthHubView() {
               <div className="mt-4 grid grid-cols-2 gap-4 text-sm">
                 <p>
                   <span className="block text-[10px] font-bold text-slate-400 uppercase">Current</span>
-                  <span className="font-bold text-navy">L{goal.currentLevel}</span>
+                  <span className="font-bold text-navy">{level(goal.currentLevel)}</span>
                 </p>
                 <p>
                   <span className="block text-[10px] font-bold text-slate-400 uppercase">Target</span>
-                  <span className="font-bold text-navy">L{goal.targetLevel}</span>
+                  <span className="font-bold text-navy">{level(goal.targetLevel)}</span>
                 </p>
               </div>
               <div className="mt-4 h-2 overflow-hidden rounded-full bg-slate-100">
@@ -109,19 +141,31 @@ export function GrowthHubView() {
             {evidence.map((item) => (
               <div key={item.id} className="flex items-center justify-between gap-3 rounded-xl border border-border-slate px-4 py-3">
                 <div>
-                  <p className="text-sm font-bold text-navy">{item.title ?? item.fileName}</p>
+                  {onOpenEvidence && item.fileName ? (
+                    <button
+                      type="button"
+                      className="text-left text-sm font-bold text-navy hover:underline"
+                      onClick={() => onOpenEvidence(item.id)}
+                    >
+                      {item.title ?? item.fileName}
+                    </button>
+                  ) : (
+                    <p className="text-sm font-bold text-navy">{item.title ?? item.fileName}</p>
+                  )}
                   <p className="text-[10px] text-slate-400">
                     {item.fileNames && item.fileNames.length > 1
                       ? `${item.fileNames.length} files · `
-                      : item.title
+                      : item.title && item.fileName
                         ? `${item.fileName} · `
                         : ""}
                     Linked to: {item.linkedTo} · {item.when}
                   </p>
                 </div>
-                <Badge variant={item.status === "verified" ? "success" : "info"}>
-                  {item.status === "verified" ? "Verified" : "Awaiting Review"}
-                </Badge>
+                {item.status ? (
+                  <Badge variant={item.status === "verified" ? "success" : "info"}>
+                    {item.status === "verified" ? "Verified" : "Awaiting Review"}
+                  </Badge>
+                ) : null}
               </div>
             ))}
           </div>
@@ -135,24 +179,54 @@ export function GrowthHubView() {
           </p>
           <p className="mt-3 text-4xl font-bold">{progress}%</p>
           <p className="text-sm text-white/70">of targets met</p>
-          <p className="mt-4 text-sm leading-relaxed text-white/80">
-            You&apos;ve closed <strong>2 skill gaps</strong> this year. Keep going.
-          </p>
+          <p className="mt-4 text-sm leading-relaxed text-white/80">{data.summary}</p>
         </div>
         <div className="rounded-2xl border border-border-slate bg-white p-6 shadow-sm">
           <h2 className="mb-4 text-sm font-bold text-navy">Capability Gains</h2>
           <ul className="space-y-3 text-sm">
-            <li className="flex justify-between">
-              <span>Cloud Security</span>
-              <span className="font-bold text-green-deep">Verified L3 Met</span>
-            </li>
-            <li className="flex justify-between">
-              <span>IaC (Terraform)</span>
-              <span className="font-bold text-green-deep">Verified L4 Met</span>
-            </li>
+            {data.gains.map((gain) => (
+              <li key={gain.name} className="flex justify-between">
+                <span>{gain.name}</span>
+                <span className="font-bold text-green-deep">{gain.label}</span>
+              </li>
+            ))}
           </ul>
         </div>
       </aside>
     </div>
+  );
+}
+
+const SAMPLE_GAINS = [
+  { name: "Cloud Security", label: "Verified L3 Met" },
+  { name: "IaC (Terraform)", label: "Verified L4 Met" },
+];
+
+export function GrowthHubView() {
+  const [goals, setGoals] = useState(() => listGoals());
+  const [evidence] = useState(() => listEvidence());
+  const progress = Math.round(
+    goals.reduce((sum, goal) => sum + goal.progress, 0) / Math.max(goals.length, 1),
+  );
+
+  return (
+    <GrowthHubScreen
+      data={{
+        goals,
+        evidence,
+        progress,
+        summary: (
+          <>
+            You&apos;ve closed <strong>2 skill gaps</strong> this year. Keep going.
+          </>
+        ),
+        gains: SAMPLE_GAINS,
+      }}
+      onCreate={async (title) => {
+        const goal = await createGoal(title);
+        setGoals(listGoals());
+        return goal.id;
+      }}
+    />
   );
 }

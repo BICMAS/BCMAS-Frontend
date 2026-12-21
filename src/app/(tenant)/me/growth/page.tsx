@@ -1,11 +1,12 @@
 import type { Metadata } from "next";
 
-import { GrowthHubView } from "@/features/me";
+import { LiveSwitch } from "@/components/bcms/live-switch";
+import { LiveGrowthHub, GrowthHubView } from "@/features/me";
 
 export const metadata: Metadata = {
   title: "Growth Hub",
 };
 
 export default function GrowthHubPage() {
-  return <GrowthHubView />;
+  return <LiveSwitch live={<LiveGrowthHub />} sample={<GrowthHubView />} />;
 }

@@ -19,7 +19,17 @@ import {
 import type { TimelineEvent } from "@/features/me/data/portal";
 import { cn } from "@/lib/utils";
 
-type Attachment = { key: string; name: string; size: number };
+type Attachment = { key: string; name: string; size: number; file: File };
+
+/** What the Submit Evidence form sends. `skillId` is set for evidence on the capability assessment. */
+export type EvidenceSubmission = {
+  goalId: string;
+  skillId: string | null;
+  title: string;
+  notes: string;
+  workDate: string;
+  files: File[];
+};
 
 function formatSize(bytes: number) {
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
@@ -41,14 +51,24 @@ function TimelineContent({ event }: { event: TimelineEvent }) {
   );
 }
 
-export function ProgressTimelineView() {
-  const goals = listGoals();
-  const [events, setEvents] = useState(() => listTimeline());
+export function ProgressScreen({
+  goals,
+  targets = [],
+  events,
+  onSubmit,
+  savedMessage = "Evidence submitted for review",
+}: {
+  goals: { id: string; title: string }[];
+  /** Skills on the open capability assessment (sample only). */
+  targets?: { skillId: string; name: string }[];
+  events: TimelineEvent[];
+  /** True when the evidence was saved. */
+  onSubmit: (submission: EvidenceSubmission) => Promise<boolean>;
+  savedMessage?: string;
+}) {
   const [goalId, setGoalId] = useState(goals[0]?.id ?? "");
   const [title, setTitle] = useState("");
   const [workDate, setWorkDate] = useState("");
-  const user = useCapabilityUser();
-  const targets = user ? evidenceTargets(user) : [];
   const target = targets.find((t) => `skill:${t.skillId}` === goalId);
   const [notes, setNotes] = useState("");
   const [attachments, setAttachments] = useState<Attachment[]>([]);
@@ -72,6 +92,7 @@ export function ProgressTimelineView() {
             onChange={(event) => setGoalId(event.target.value)}
           >
             <optgroup label="Development goals">
+              {goals.length === 0 ? <option value="">No development goal</option> : null}
               {goals.map((goal) => (
                 <option key={goal.id} value={goal.id}>
                   {goal.title}
@@ -116,7 +137,7 @@ export function ProgressTimelineView() {
               setAttachments((current) => {
                 const key = `${file.name}:${file.size}`;
                 if (current.some((item) => item.key === key)) return current;
-                return [...current, { key, name: file.name, size: file.size }];
+                return [...current, { key, name: file.name, size: file.size, file }];
               })
             }
             onInvalid={(message) => toast.error(message)}
@@ -167,32 +188,23 @@ export function ProgressTimelineView() {
           className="mt-4 w-full"
           disabled={!canSubmit}
           onClick={async () => {
-            const goal = goals.find((item) => item.id === goalId);
-            if (!canSubmit || (!goal && !target)) return;
-            const fileNames = attachments.map((file) => file.name);
-            if (
-              user &&
-              target &&
-              !runCapability(() =>
-                addCapabilityEvidence(user, target.assessmentId, target.skillId, { title, notes, workDate, fileNames }),
-              )
-            ) {
-              return;
-            }
+            if (!canSubmit) return;
             setPending(true);
             try {
-              await addEvidence({
+              const saved = await onSubmit({
+                goalId,
+                skillId: target?.skillId ?? null,
                 title: title.trim(),
-                fileNames,
-                linkedTo: target ? `${target.name} (capability assessment)` : goal!.title,
                 notes: notes.trim(),
+                workDate,
+                files: attachments.map((item) => item.file),
               });
-              setEvents(listTimeline());
+              if (!saved) return;
               setTitle("");
               setAttachments([]);
               setNotes("");
               setWorkDate("");
-              toast.success("Evidence submitted for review");
+              toast.success(savedMessage);
             } finally {
               setPending(false);
             }
@@ -228,5 +240,43 @@ export function ProgressTimelineView() {
         </ol>
       </section>
     </div>
+  );
+}
+
+export function ProgressTimelineView() {
+  const goals = listGoals();
+  const [events, setEvents] = useState(() => listTimeline());
+  const user = useCapabilityUser();
+  const targets = user ? evidenceTargets(user) : [];
+
+  return (
+    <ProgressScreen
+      goals={goals}
+      targets={targets}
+      events={events}
+      onSubmit={async ({ goalId, skillId, title, notes, workDate, files }) => {
+        const goal = goals.find((item) => item.id === goalId);
+        const target = targets.find((t) => t.skillId === skillId);
+        if (!goal && !target) return false;
+        const fileNames = files.map((file) => file.name);
+        if (
+          user &&
+          target &&
+          !runCapability(() =>
+            addCapabilityEvidence(user, target.assessmentId, target.skillId, { title, notes, workDate, fileNames }),
+          )
+        ) {
+          return false;
+        }
+        await addEvidence({
+          title,
+          fileNames,
+          linkedTo: target ? `${target.name} (capability assessment)` : goal!.title,
+          notes,
+        });
+        setEvents(listTimeline());
+        return true;
+      }}
+    />
   );
 }
