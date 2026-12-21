@@ -68,6 +68,33 @@ export async function loadCareersVacancy(slug: string, id: string): Promise<Publ
   };
 }
 
+/** An organisation's careers page: its open vacancies, newest first as BCMS lists them. */
+export type CareersPage = {
+  organisationName: string;
+  logo: string | null;
+  vacancies: { id: string; title: string; department: string; location: string; employmentType: string; closingDate: string }[];
+};
+
+export async function loadCareers(slug: string): Promise<CareersPage> {
+  const { organisation, vacancies } = await read<{
+    organisation: { name: string; logoUrl: string | null };
+    vacancies: BcmsPublicVacancy[];
+  }>(`/public/careers/${encodeURIComponent(slug)}`);
+  return {
+    organisationName: organisation.name,
+    // BCMS gives its own address (/api/v1/...); the browser reads it through the pass-through.
+    logo: organisation.logoUrl ? organisation.logoUrl.replace(/^\/api\/v1\//, "/api/bcms/v1/") : null,
+    vacancies: vacancies.map((v) => ({
+      id: v.id,
+      title: v.title,
+      department: v.department ?? "",
+      location: v.location ?? "",
+      employmentType: EMPLOYMENT[v.employmentType ?? ""] ?? "",
+      closingDate: v.closingDate ?? "",
+    })),
+  };
+}
+
 /** Sends the application with the CV. BCMS emails the candidate a confirmation. */
 export async function applyToCareersVacancy(slug: string, id: string, input: ApplicationInput, cvFile: File | null, keepCv: boolean) {
   if (!cvFile) throw new RecruitmentError("Attach your CV.");

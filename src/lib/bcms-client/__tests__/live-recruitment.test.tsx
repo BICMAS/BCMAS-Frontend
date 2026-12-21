@@ -153,6 +153,22 @@ describe("Vacancies from BCMS", () => {
     expect(screen.getByRole("button", { name: /Pause/ })).toBeTruthy();
   });
 
+  it("deletes a draft vacancy in BCMS and goes back to the list", async () => {
+    const bcms = bcmsWith({ [`DELETE /vacancies/${VAC}`]: () => new Response(null, { status: 204 }) }, vacancy({ status: "draft", decidedAt: null, submittedAt: null }));
+    render(<VacancyView vacancyId={VAC} />);
+    await userEvent.click(await screen.findByRole("button", { name: /Delete Draft/ }));
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /Delete/ }));
+    await waitFor(() => expect(bcms.sent("DELETE", `/vacancies/${VAC}`)).toHaveLength(1));
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/talent/vacancies"));
+  });
+
+  it("offers Delete Draft only for a draft", async () => {
+    bcmsWith();
+    render(<VacancyView vacancyId={VAC} />);
+    await screen.findByRole("button", { name: /Publish Vacancy/ });
+    expect(screen.queryByRole("button", { name: /Delete Draft/ })).toBeNull();
+  });
+
   it("lets the Hiring Manager return a vacancy with a comment", async () => {
     signIn("line_manager", ["recruitment.view", "recruitment.approve"]);
     const waiting = vacancy({ status: "awaiting_approval", decidedAt: null });
@@ -206,6 +222,40 @@ describe("A candidate from BCMS", () => {
   });
 });
 
+describe("Moving a candidate between stages", () => {
+  it("moves the candidate to the chosen stage in BCMS", async () => {
+    const bcms = bcmsWith({
+      [`GET /applications/${APP}`]: { application: application() },
+      [`POST /applications/${APP}/stage`]: (call: Call) => ({ application: application({ status: (call.body as { status: "screening" }).status }) }),
+    });
+    renderWithAi(<CandidateProfileView candidateId={APP} />);
+    const picker = await screen.findByRole("combobox", { name: "Move to stage" });
+    expect([...picker.querySelectorAll("option")].map((o) => o.textContent)).toEqual([
+      "Stage: New",
+      "Stage: Screening",
+      "Stage: Assessment",
+      "Stage: Interview",
+      "Stage: Offer",
+    ]);
+    await userEvent.selectOptions(picker, "screening");
+    await waitFor(() => expect(bcms.sent("POST", `/applications/${APP}/stage`)[0]?.body).toEqual({ status: "screening" }));
+    await waitFor(() => expect((screen.getByRole("combobox", { name: "Move to stage" }) as HTMLSelectElement).value).toBe("screening"));
+  });
+
+  it("does not offer stages once the candidate is hired or rejected", async () => {
+    fakeBcms({
+      "GET /vacancies": { vacancies: [vacancy()], pagination: page },
+      "GET /applications": { applications: [application({ status: "hired" })], pagination: page },
+      "GET /cv-bank": { entries: [], pagination: page },
+      "GET /users": { users: [] },
+      [`GET /applications/${APP}`]: { application: application({ status: "hired" }) },
+    });
+    renderWithAi(<CandidateProfileView candidateId={APP} />);
+    await screen.findByRole("button", { name: /Add HR Note/ });
+    expect(screen.queryByRole("combobox", { name: "Move to stage" })).toBeNull();
+  });
+});
+
 describe("The CV bank from BCMS", () => {
   it("adds a CV with the file and the person's consent", async () => {
     const bcms = bcmsWith({ "POST /cv-bank": { entry: entry({ id: "7f8192a3-b4c5-4cd6-8b5c-6d7e8f9a0b12", fullName: "Kemi Lawal", email: "kemi@example.com" }) } });
@@ -227,6 +277,23 @@ describe("The CV bank from BCMS", () => {
     expect(form.get("notes")).toBe("Agreed: Agreed by phone on 3 March.");
     expect((form.get("cv") as File).name).toBe("Kemi_CV.pdf");
     expect(await screen.findByText("Kemi Lawal")).toBeTruthy();
+  });
+
+  it("edits a CV's details, sending only what changed", async () => {
+    const bcms = bcmsWith({
+      [`PATCH /cv-bank/${CV}`]: (call: Call) => ({ entry: entry(call.body as Partial<BcmsCvEntry>) }),
+    });
+    renderWithAi(<CvBankView />);
+    await userEvent.click(await screen.findByRole("button", { name: "View Tunde Bello" }));
+    await userEvent.click(screen.getByRole("button", { name: /Edit Details/ }));
+    const section = screen.getByRole("region", { name: "Edit details" });
+    await userEvent.type(within(section).getByLabelText("Phone"), "+234 800 000 0000");
+    await userEvent.type(within(section).getByLabelText(/Skills/), ", Pricing");
+    await userEvent.click(within(section).getByRole("button", { name: "Save Details" }));
+    await waitFor(() =>
+      expect(bcms.sent("PATCH", `/cv-bank/${CV}`)[0]?.body).toEqual({ phone: "+234 800 000 0000", skills: ["Negotiation", "Pricing"] }),
+    );
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Edit details" })).toBeNull());
   });
 
   it("removes a CV from BCMS", async () => {

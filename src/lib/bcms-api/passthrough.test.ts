@@ -134,7 +134,8 @@ describe("Candidate pages through the pass-through", () => {
   ])("reaches %s %s", (method, path) => expect(findEndpoint(method, path)?.open).toBe(true));
 
   it("refuses public paths it does not list", () => {
-    expect(findEndpoint("GET", "public/careers/acme")).toBeNull();
+    expect(findEndpoint("GET", "public/careers/acme/vacancies")).toBeNull();
+    expect(findEndpoint("GET", "public/careers/Not_A_Slug")).toBeNull();
     expect(findEndpoint("GET", "public/assessments/short")).toBeNull();
   });
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { ArrowDownIcon, ArrowUpIcon } from "lucide-react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -129,10 +130,13 @@ export function ItemsTab({
   editable,
   onEdit,
   onRemove,
+  onMove,
   reviews,
 }: {
   version: TemplateVersion;
   editable: boolean;
+  /** Moves a question up (-1) or down (1). Shown only when given. */
+  onMove?: (index: number, by: -1 | 1) => void;
   /** Approver decisions to show the author (returned / rejected items with comments). */
   reviews?: Record<string, ItemReview>;
   onEdit?: (item: TemplateItem) => void;
@@ -159,7 +163,7 @@ export function ItemsTab({
           </tr>
         </thead>
         <tbody className="divide-y divide-border-slate">
-          {version.items.map((item) => (
+          {version.items.map((item, index) => (
             <tr key={item.id}>
               <td className="px-4 py-3 font-bold whitespace-nowrap text-navy">
                 {item.id.toUpperCase()} – {item.title}
@@ -187,6 +191,23 @@ export function ItemsTab({
               <td className="px-4 py-3">{RESPONSE_TYPE_LABEL[item.responseType]}</td>
               {editable ? (
                 <td className="px-4 py-3 text-right whitespace-nowrap">
+                  {onMove ? (
+                    <>
+                      <Button type="button" variant="ghost" size="sm" disabled={index === 0} onClick={() => onMove(index, -1)} aria-label={`Move ${item.title} up`}>
+                        <ArrowUpIcon aria-hidden />
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        disabled={index === version.items.length - 1}
+                        onClick={() => onMove(index, 1)}
+                        aria-label={`Move ${item.title} down`}
+                      >
+                        <ArrowDownIcon aria-hidden />
+                      </Button>
+                    </>
+                  ) : null}
                   <Button type="button" variant="ghost" size="sm" onClick={() => onEdit?.(item)} aria-label={`Edit ${item.title}`}>
                     Edit
                   </Button>

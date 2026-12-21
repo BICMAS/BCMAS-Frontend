@@ -189,6 +189,8 @@ export type Application = {
   /** Hiring Manager decisions, oldest first. */
   decisions: HmDecision[];
   stageHistory: StageChange[];
+  /** Live only: BCMS's own status (new, screening, assessment, interview, offer, hired, rejected, withdrawn). */
+  bcmsStatus?: string;
 };
 
 export type OutboxEmail = {

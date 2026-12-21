@@ -316,6 +316,16 @@ function OrgAssessmentDetails({
             reviews={viewed.itemReviews}
             editable={editable}
             onEdit={setQuestion}
+            onMove={
+              fromBcms
+                ? (index, by) =>
+                    libraryCommand(
+                      () => liveLibrary.moveQuestion(id, viewed.items.map((item) => item.id), index, by),
+                      () => undefined,
+                      "Question order saved.",
+                    )
+                : undefined
+            }
             onRemove={(item) =>
               libraryCommand(
                 fromBcms ? () => liveLibrary.removeQuestion(id, item.id) : null,

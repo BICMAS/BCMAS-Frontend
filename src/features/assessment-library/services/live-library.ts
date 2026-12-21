@@ -276,6 +276,14 @@ export const liveLibrary = {
     await send<null>("DELETE", `/org-assessments/${id}/questions/${existing}`);
     await loadLiveAssessment(organisation, id);
   },
+  /** Moves a question up or down: BCMS takes every question's id in the new order. */
+  async moveQuestion(id: string, items: string[], index: number, by: -1 | 1) {
+    const ids = items.map((item) => bcmsQuestionId(id, item));
+    if (ids.some((q) => !q) || !ids[index + by]) throw new LibraryError("Those questions are not all in BCMS. Reload the page and try again.");
+    [ids[index], ids[index + by]] = [ids[index + by]!, ids[index]!];
+    await send("PUT", `/org-assessments/${id}/questions/order`, { questionIds: ids });
+    await loadLiveAssessment(organisation, id);
+  },
   submit: (id: string) => change(`/org-assessments/${id}/submit`),
   approve: (id: string) => change(`/org-assessments/${id}/approve`),
   returnForChanges: (id: string, note: string) => change(`/org-assessments/${id}/return`, { note: note.trim() }),

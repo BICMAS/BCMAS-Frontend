@@ -216,8 +216,19 @@ export function applicationFromBcms(a: BcmsApplication, organisationId: string):
     proposedOutcome: null,
     decisions: [],
     stageHistory: [{ stage, at: a.updatedAt, actor: "" }],
+    bcmsStatus: a.status,
   };
 }
+
+/** The stages BCMS lets HR move an application between; hired, rejected and withdrawn are final. */
+export const MOVABLE_STAGES = [
+  { status: "new", label: "New" },
+  { status: "screening", label: "Screening" },
+  { status: "assessment", label: "Assessment" },
+  { status: "interview", label: "Interview" },
+  { status: "offer", label: "Offer" },
+] as const;
+export const canMoveStage = (a: Pick<Application, "bcmsStatus">) => MOVABLE_STAGES.some((s) => s.status === a.bcmsStatus);
 
 export function cvEntryFromBcms(e: BcmsCvEntry, organisationId: string): CvBankEntry {
   return {
@@ -379,6 +390,10 @@ export const liveRecruitment = {
     const { vacancy } = await send<{ vacancy: BcmsVacancy }>("PATCH", `/vacancies/${current.id}`, vacancyBody(details, current.status !== "draft"));
     putLiveRecord("vacancies", vacancyFromBcms(vacancy, organisationId));
   },
+  /** Deletes a draft vacancy. BCMS refuses anything past draft. The caller drops the record after leaving its page. */
+  async deleteVacancy(id: string) {
+    await send<null>("DELETE", `/vacancies/${id}`);
+  },
   sendForApproval: (organisationId: string, id: string) => vacancyChange(organisationId, `/vacancies/${id}/submit`),
   approve: (organisationId: string, id: string) => vacancyChange(organisationId, `/vacancies/${id}/approve`),
   returnForChanges: (organisationId: string, id: string, note: string) => vacancyChange(organisationId, `/vacancies/${id}/return`, { note }),
@@ -389,6 +404,10 @@ export const liveRecruitment = {
 
   async addNote(organisationId: string, id: string, text: string) {
     const { application } = await send<{ application: BcmsApplication }>("POST", `/applications/${id}/notes`, { text });
+    putLiveRecord("applications", applicationFromBcms(application, organisationId));
+  },
+  async moveStage(organisationId: string, id: string, status: string) {
+    const { application } = await send<{ application: BcmsApplication }>("POST", `/applications/${id}/stage`, { status });
     putLiveRecord("applications", applicationFromBcms(application, organisationId));
   },
   /** Emails the candidate a link to the vacancy's assessment. */
@@ -414,6 +433,11 @@ export const liveRecruitment = {
     const { entry } = await send<{ entry: BcmsCvEntry }>("POST", "/cv-bank", form);
     putLiveRecord("cvBank", cvEntryFromBcms(entry, organisationId));
     return entry.id;
+  },
+  /** Changes the phone number, skills or notes of a CV bank entry. */
+  async updateCv(organisationId: string, id: string, changes: { phone?: string | null; skills?: string[]; notes?: string }) {
+    const { entry } = await send<{ entry: BcmsCvEntry }>("PATCH", `/cv-bank/${id}`, changes);
+    putLiveRecord("cvBank", cvEntryFromBcms(entry, organisationId));
   },
   async removeCv(id: string) {
     await send<null>("DELETE", `/cv-bank/${id}`);

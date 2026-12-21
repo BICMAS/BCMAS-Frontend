@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 
+import { LiveSwitch } from "@/components/bcms/live-switch";
 import { BulkUploadView, getOrgUploads } from "@/features/organisation";
 
 export const metadata: Metadata = {
@@ -8,5 +9,5 @@ export const metadata: Metadata = {
 
 export default async function BulkUploadPage() {
   const uploads = await getOrgUploads();
-  return <BulkUploadView initialUploads={uploads} />;
+  return <LiveSwitch live={<BulkUploadView initialUploads={[]} live />} sample={<BulkUploadView initialUploads={uploads} />} />;
 }

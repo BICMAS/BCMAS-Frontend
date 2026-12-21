@@ -25,6 +25,7 @@ import {
   ORG_UPLOAD_MAX_BYTES,
   uploadOrgStructure,
 } from "@/features/organisation/services/mock-organisation";
+import { importOrgStructure } from "@/features/organisation/services/live-import";
 import type { OrgUploadRecord } from "@/features/organisation/types";
 import { downloadWorkbook } from "@/lib/spreadsheet";
 import { cn } from "@/lib/utils";
@@ -38,6 +39,8 @@ const TEMPLATE_ROWS: TemplateRow[] = [
 
 type BulkUploadViewProps = {
   initialUploads: OrgUploadRecord[];
+  /** Imports into BCMS (`POST /org/import`) instead of the sample upload. */
+  live?: boolean;
 };
 
 function isAcceptedFile(file: File) {
@@ -49,7 +52,7 @@ function isAcceptedFile(file: File) {
   );
 }
 
-export function BulkUploadView({ initialUploads }: BulkUploadViewProps) {
+export function BulkUploadView({ initialUploads, live = false }: BulkUploadViewProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [uploads, setUploads] = useState(initialUploads);
   const [dragging, setDragging] = useState(false);
@@ -69,6 +72,13 @@ export function BulkUploadView({ initialUploads }: BulkUploadViewProps) {
     setSelectedName(file.name);
     setUploading(true);
     try {
+      if (live) {
+        const result = await importOrgStructure(file);
+        setUploads((prev) => [result.record, ...prev]);
+        if (result.ok) toast.success(result.message);
+        else toast.error(result.message);
+        return;
+      }
       const record = await uploadOrgStructure(file);
       setUploads((prev) => [record, ...prev]);
       toast.success(`Uploaded ${file.name}`);

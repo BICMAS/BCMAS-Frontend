@@ -1,5 +1,7 @@
 "use client";
 
+import { BriefcaseIcon, CalendarIcon, ChevronRightIcon, MapPinIcon } from "lucide-react";
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { LoadingSkeleton } from "@/components/shared/loading-skeleton";
@@ -11,6 +13,7 @@ import type { CandidateInterview } from "../services/interview";
 import {
   applyToCareersVacancy,
   loadAssessmentLink,
+  loadCareers,
   loadCareersVacancy,
   loadInterviewLink,
   startAssessmentLink,
@@ -19,11 +22,13 @@ import {
   withdrawFromCvBank,
   type BcmsCandidateAssessment,
   type BcmsCandidateInterview,
+  type CareersPage,
 } from "../services/live-public";
 import { RecruitmentError, type PublicVacancy } from "../services/vacancies";
 import { AssessmentLinkNotFound, AssessmentScreen } from "./candidate-assessment-view";
 import { InterviewLinkNotFound, InterviewScreen } from "./candidate-interview-view";
 import { ApplicationScreen, LinkNotFound } from "./public-application-view";
+import { formatDate } from "./recruitment-shared";
 import { InvalidLink, WithdrawScreen } from "./withdraw-cv-view";
 
 /**
@@ -88,6 +93,74 @@ function useKept<T>(name: string, token: string, initial: T) {
 const contact = (organisation: string) => `the recruitment team at ${organisation}`;
 
 /* ── applying from the careers page ────────────────────────────────────── */
+
+/** An organisation's careers page: its open vacancies, each linking to the vacancy and its application form. */
+export function LiveCareersView({ slug }: { slug: string }) {
+  const { loading, data, error } = useLoaded<CareersPage>(() => loadCareers(slug), slug);
+  if (loading) return <LoadingSkeleton rows={4} className="w-full max-w-xl" />;
+  if (!data) {
+    return (
+      <main className="w-full max-w-xl rounded-2xl border border-border-slate bg-white p-6 shadow-sm sm:p-8">
+        <h1 className="text-xl font-bold text-navy">Careers page not found</h1>
+        <p className="mt-2 text-sm text-slate-500">{error ?? "Please check the link, or contact the organisation that shared it."}</p>
+      </main>
+    );
+  }
+  return (
+    <main className="w-full max-w-xl rounded-2xl border border-border-slate bg-white p-6 shadow-sm sm:p-8">
+      <div className="flex items-center gap-3">
+        {data.logo ? (
+          // A BCMS logo through the pass-through, so next/image adds nothing.
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={data.logo} alt="" className="size-12 rounded-lg object-contain" />
+        ) : null}
+        <div>
+          <p className="text-xs font-bold tracking-widest text-green-deep uppercase">{data.organisationName}</p>
+          <h1 className="mt-1 text-2xl font-bold text-navy">Open vacancies</h1>
+        </div>
+      </div>
+      {data.vacancies.length === 0 ? (
+        <p className="mt-6 text-sm text-slate-500">No open vacancies right now. Please check back later.</p>
+      ) : (
+        <ul className="mt-6 divide-y divide-border-slate rounded-xl border border-border-slate">
+          {data.vacancies.map((v) => (
+            <li key={v.id}>
+              <Link
+                href={`/careers/${encodeURIComponent(slug)}/vacancies/${v.id}`}
+                className="flex items-center gap-3 p-4 transition-colors hover:bg-slate-50"
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="font-bold text-navy">{v.title}</p>
+                  <ul className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-sm text-slate-600">
+                    {v.location ? (
+                      <li className="flex items-center gap-1">
+                        <MapPinIcon className="size-4" aria-hidden />
+                        {v.location}
+                      </li>
+                    ) : null}
+                    {v.department || v.employmentType ? (
+                      <li className="flex items-center gap-1">
+                        <BriefcaseIcon className="size-4" aria-hidden />
+                        {[v.department, v.employmentType].filter(Boolean).join(" · ")}
+                      </li>
+                    ) : null}
+                    {v.closingDate ? (
+                      <li className="flex items-center gap-1">
+                        <CalendarIcon className="size-4" aria-hidden />
+                        Closes {formatDate(v.closingDate)}
+                      </li>
+                    ) : null}
+                  </ul>
+                </div>
+                <ChevronRightIcon className="size-4 shrink-0 text-slate-400" aria-hidden />
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </main>
+  );
+}
 
 export function LiveCareersApplicationView({ slug, id }: { slug: string; id: string }) {
   const { loading, data, error } = useLoaded<PublicVacancy>(() => loadCareersVacancy(slug, id), `${slug}/${id}`);
