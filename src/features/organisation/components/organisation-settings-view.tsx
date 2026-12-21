@@ -31,9 +31,7 @@ import {
   SKILL_ADDITION,
   subscribeOrgSettings,
   type OrganisationSettings,
-  type ProfileVerificationFlow,
   type SettingsInput,
-  type SkillAdditionFlow,
 } from "../services/org-settings";
 
 const selectClass =
@@ -41,12 +39,34 @@ const selectClass =
 const NUMBER = new Intl.NumberFormat("en-GB");
 const SAVED_AT = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
 
-type Errors = Partial<Record<keyof SettingsInput, string>>;
+export type FlowOption = { label: string; hint: string; strong: boolean };
+/** The form's values. The approval rules are the keys of the screen's flow options. */
+export type SettingsValues = Omit<SettingsInput, "profileVerification" | "skillAddition"> & { profileVerification: string; skillAddition: string };
+export type SettingsErrors = Partial<Record<keyof SettingsValues, string>>;
+export type SettingsScreenProps = {
+  saved: SettingsValues;
+  /** "Saved 3 Jan 2026 by Ada", shown while nothing has changed. */
+  savedNote?: string | null;
+  tenantId: string;
+  tenantIdHint?: string;
+  verificationFlows: Record<string, FlowOption>;
+  additionFlows: Record<string, FlowOption>;
+  logo: { accept: string; hint: string; read: (file: File) => Promise<string> };
+  microsoftConnected: boolean;
+  /** Shows a Configure Sign-in button under Integrations. */
+  onConfigureSignIn?: () => void;
+  sidebar?: ReactNode;
+  /** Resolves to the problems by field, or null when it was saved. */
+  onSave: (form: SettingsValues) => Promise<SettingsErrors | null>;
+};
 
 function inputOf(settings: OrganisationSettings): SettingsInput {
   const { legalName, adminEmail, logo, primaryColor, accentColor, profileVerification, skillAddition } = settings;
   return { legalName, adminEmail, logo, primaryColor, accentColor, profileVerification, skillAddition };
 }
+
+const SAMPLE_VERIFICATION: Record<string, FlowOption> = Object.fromEntries(Object.entries(PROFILE_VERIFICATION).map(([key, flow]) => [key, { ...flow, strong: true }]));
+const SAMPLE_ADDITION: Record<string, FlowOption> = Object.fromEntries(Object.entries(SKILL_ADDITION).map(([key, flow]) => [key, { ...flow, strong: key !== "auto_approve" }]));
 
 export function OrganisationSettingsView() {
   const revision = useSyncExternalStore(subscribeOrgSettings, orgSettingsRevision, () => -1);
@@ -58,19 +78,80 @@ export function OrganisationSettingsView() {
   }
   const saved = getOrganisationSettings(user.organisationId);
   // A new key after each save starts the form from what was saved.
-  return <SettingsForm key={`${user.organisationId}-${saved.updatedAt ?? "default"}`} actor={user} saved={saved} />;
+  return <SampleSettings key={`${user.organisationId}-${saved.updatedAt ?? "default"}`} actor={user} saved={saved} />;
 }
 
-function SettingsForm({ actor, saved }: { actor: MockUser; saved: OrganisationSettings }) {
-  const [form, setForm] = useState<SettingsInput>(() => inputOf(saved));
-  const [errors, setErrors] = useState<Errors>({});
+function SampleSettings({ actor, saved }: { actor: MockUser; saved: OrganisationSettings }) {
+  const tenant = tenantForOrganisation(actor.organisationId);
+  return (
+    <OrganisationSettingsScreen
+      saved={inputOf(saved)}
+      savedNote={saved.updatedAt ? `Saved ${SAVED_AT.format(new Date(saved.updatedAt))} by ${saved.updatedBy}` : null}
+      tenantId={tenant?.externalId ?? actor.organisationId}
+      tenantIdHint={tenant ? undefined : "This workspace has no platform tenant record."}
+      verificationFlows={SAMPLE_VERIFICATION}
+      additionFlows={SAMPLE_ADDITION}
+      logo={{ accept: "image/png,image/svg+xml", hint: "PNG or SVG, up to 512 KB. Recommended: 512x512px with transparent background.", read: readLogo }}
+      microsoftConnected={setupMethodFor(actor.organisationId) === "sso"}
+      sidebar={<SampleSidebar actor={actor} tenant={tenant} />}
+      onSave={async (form) => {
+        try {
+          await saveOrganisationSettings(actor, form as SettingsInput);
+          toast.success("Organisation settings saved");
+          return null;
+        } catch (error) {
+          toast.error(error instanceof Error ? error.message : "Something went wrong");
+          return error instanceof SettingsError ? error.fields : {};
+        }
+      }}
+    />
+  );
+}
+
+function SampleSidebar({ actor, tenant }: { actor: MockUser; tenant: TenantRecord | null }) {
+  const [contact, setContact] = useState<string | null>(null);
+  return (
+    <div className="space-y-6">
+      {tenant ? <Subscription tenant={tenant} onBilling={() => setContact("Billing enquiry")} /> : null}
+      <div className="relative overflow-hidden rounded-2xl bg-navy p-6 text-white shadow-xl shadow-navy/20">
+        <HeadsetIcon className="absolute -right-4 -bottom-4 size-20 text-white/10" aria-hidden />
+        <h4 className="mb-3 text-xs font-bold uppercase tracking-widest opacity-60">Enterprise Support</h4>
+        <p className="mb-6 text-[11px] leading-relaxed opacity-80">Your dedicated account manager is available for custom configuration support.</p>
+        <button
+          type="button"
+          disabled={!tenant}
+          onClick={() => setContact("")}
+          className="w-full rounded-lg bg-white/10 py-2 text-[10px] font-bold uppercase tracking-widest transition-all hover:bg-white/20 disabled:opacity-50"
+        >
+          Contact BICMAS Success
+        </button>
+      </div>
+      {contact !== null && tenant ? <ContactDialog tenant={tenant} actor={actor} topic={contact} onClose={() => setContact(null)} /> : null}
+    </div>
+  );
+}
+
+/** The Organisation Settings page. Mount it with a new key to start again from what was saved. */
+export function OrganisationSettingsScreen({
+  saved,
+  savedNote,
+  tenantId,
+  tenantIdHint,
+  verificationFlows,
+  additionFlows,
+  logo,
+  microsoftConnected,
+  onConfigureSignIn,
+  sidebar,
+  onSave,
+}: SettingsScreenProps) {
+  const [form, setForm] = useState<SettingsValues>(saved);
+  const [errors, setErrors] = useState<SettingsErrors>({});
   const [busy, setBusy] = useState(false);
   const [flows, setFlows] = useState(false);
-  const [contact, setContact] = useState<string | null>(null);
-  const tenant = tenantForOrganisation(actor.organisationId);
-  const dirty = JSON.stringify(form) !== JSON.stringify(inputOf(saved));
+  const dirty = JSON.stringify(form) !== JSON.stringify(saved);
 
-  const set = <K extends keyof SettingsInput>(key: K, value: SettingsInput[K]) => {
+  const set = <K extends keyof SettingsValues>(key: K, value: SettingsValues[K]) => {
     setForm((current) => ({ ...current, [key]: value }));
     setErrors((current) => ({ ...current, [key]: undefined }));
   };
@@ -78,15 +159,15 @@ function SettingsForm({ actor, saved }: { actor: MockUser; saved: OrganisationSe
   async function save() {
     setBusy(true);
     try {
-      await saveOrganisationSettings(actor, form);
-      toast.success("Organisation settings saved");
-    } catch (error) {
-      if (error instanceof SettingsError) setErrors(error.fields);
-      toast.error(error instanceof Error ? error.message : "Something went wrong");
+      const problems = await onSave(form);
+      if (problems) setErrors(problems);
     } finally {
       setBusy(false);
     }
   }
+
+  const verification = verificationFlows[form.profileVerification];
+  const addition = additionFlows[form.skillAddition];
 
   return (
     <div>
@@ -107,13 +188,11 @@ function SettingsForm({ actor, saved }: { actor: MockUser; saved: OrganisationSe
         actions={
           <>
             {dirty ? (
-              <Button type="button" variant="ghost" disabled={busy} onClick={() => (setForm(inputOf(saved)), setErrors({}))}>
+              <Button type="button" variant="ghost" disabled={busy} onClick={() => (setForm(saved), setErrors({}))}>
                 Discard changes
               </Button>
-            ) : saved.updatedAt ? (
-              <span className="text-xs text-slate-400">
-                Saved {SAVED_AT.format(new Date(saved.updatedAt))} by {saved.updatedBy}
-              </span>
+            ) : savedNote ? (
+              <span className="text-xs text-slate-400">{savedNote}</span>
             ) : null}
             <Button type="button" disabled={!dirty || busy} onClick={() => void save()}>
               {busy ? "Saving…" : "Save Global Settings"}
@@ -123,25 +202,21 @@ function SettingsForm({ actor, saved }: { actor: MockUser; saved: OrganisationSe
       />
 
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-3">
-        <div className="space-y-8 lg:col-span-2">
+        <div className={cn("space-y-8", sidebar ? "lg:col-span-2" : "lg:col-span-3")}>
           <Section title="Organisation Profile">
             <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
               <Field label="Legal Entity Name" htmlFor="org-legal-name" error={errors.legalName}>
                 <Input id="org-legal-name" value={form.legalName} maxLength={200} onChange={(e) => set("legalName", e.target.value)} aria-invalid={Boolean(errors.legalName)} />
               </Field>
-              <Field label="Tenant ID" htmlFor="org-tenant-id" hint={tenant ? undefined : "This workspace has no platform tenant record."}>
+              <Field label="Tenant ID" htmlFor="org-tenant-id" hint={tenantIdHint}>
                 <div className="flex items-center gap-2">
-                  <Input id="org-tenant-id" value={tenant?.externalId ?? actor.organisationId} readOnly className="flex-1 bg-slate-100 font-mono text-slate-500" />
+                  <Input id="org-tenant-id" value={tenantId} readOnly className="flex-1 bg-slate-100 font-mono text-slate-500" />
                   <Button
                     type="button"
                     variant="ghost"
                     size="icon"
                     aria-label="Copy tenant ID"
-                    onClick={() =>
-                      void navigator.clipboard
-                        ?.writeText(tenant?.externalId ?? actor.organisationId)
-                        .then(() => toast.success("Tenant ID copied"), () => toast.error("Copy failed"))
-                    }
+                    onClick={() => void navigator.clipboard?.writeText(tenantId).then(() => toast.success("Tenant ID copied"), () => toast.error("Copy failed"))}
                   >
                     <CopyIcon />
                   </Button>
@@ -155,7 +230,7 @@ function SettingsForm({ actor, saved }: { actor: MockUser; saved: OrganisationSe
 
           <Section title="Organisation Branding">
             <div className="flex flex-col gap-10 md:flex-row">
-              <LogoPicker logo={form.logo} error={errors.logo} onChange={(logo) => set("logo", logo)} />
+              <LogoPicker logo={form.logo} rules={logo} error={errors.logo} onChange={(next) => set("logo", next)} />
               <div className="flex-1 space-y-4">
                 <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Primary Brand Identity</p>
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -169,46 +244,36 @@ function SettingsForm({ actor, saved }: { actor: MockUser; saved: OrganisationSe
           <div className="grid grid-cols-1 gap-8 md:grid-cols-2">
             <Section title="Approval Workflows" footer={<FooterButton onClick={() => setFlows(true)}>Configure Flows</FooterButton>}>
               <div className="space-y-4">
-                <FlowRow label="Profile Verification" value={PROFILE_VERIFICATION[form.profileVerification].label} strong />
-                <FlowRow label="New Skill Addition" value={SKILL_ADDITION[form.skillAddition].label} strong={form.skillAddition !== "auto_approve"} />
+                <FlowRow label="Profile Verification" value={verification?.label ?? form.profileVerification} strong={verification?.strong ?? true} />
+                <FlowRow label="New Skill Addition" value={addition?.label ?? form.skillAddition} strong={addition?.strong ?? true} />
               </div>
             </Section>
             <Section
               title="Integrations"
               footer={
-                <Link href="/settings/users" className={cn(buttonVariants({ variant: "outline" }), footerClass)}>
-                  Manage Directory
-                </Link>
+                <div className="space-y-2">
+                  {onConfigureSignIn ? <FooterButton onClick={onConfigureSignIn}>Configure Sign-in</FooterButton> : null}
+                  <Link href="/settings/users" className={cn(buttonVariants({ variant: "outline" }), footerClass)}>
+                    Manage Directory
+                  </Link>
+                </div>
               }
             >
               <div className="space-y-4">
-                <Integration name="Microsoft Entra" connected={setupMethodFor(actor.organisationId) === "sso"} />
+                <Integration name="Microsoft Entra" connected={microsoftConnected} />
                 <Integration name="Workday HCM" connected={false} />
               </div>
             </Section>
           </div>
         </div>
 
-        <div className="space-y-6">
-          {tenant ? <Subscription tenant={tenant} onBilling={() => setContact("Billing enquiry")} /> : null}
-          <div className="relative overflow-hidden rounded-2xl bg-navy p-6 text-white shadow-xl shadow-navy/20">
-            <HeadsetIcon className="absolute -right-4 -bottom-4 size-20 text-white/10" aria-hidden />
-            <h4 className="mb-3 text-xs font-bold uppercase tracking-widest opacity-60">Enterprise Support</h4>
-            <p className="mb-6 text-[11px] leading-relaxed opacity-80">Your dedicated account manager is available for custom configuration support.</p>
-            <button
-              type="button"
-              disabled={!tenant}
-              onClick={() => setContact("")}
-              className="w-full rounded-lg bg-white/10 py-2 text-[10px] font-bold uppercase tracking-widest transition-all hover:bg-white/20 disabled:opacity-50"
-            >
-              Contact BICMAS Success
-            </button>
-          </div>
-        </div>
+        {sidebar}
       </div>
 
       {flows ? (
         <FlowsDialog
+          verificationFlows={verificationFlows}
+          additionFlows={additionFlows}
           profileVerification={form.profileVerification}
           skillAddition={form.skillAddition}
           onClose={() => setFlows(false)}
@@ -219,7 +284,6 @@ function SettingsForm({ actor, saved }: { actor: MockUser; saved: OrganisationSe
           }}
         />
       ) : null}
-      {contact !== null && tenant ? <ContactDialog tenant={tenant} actor={actor} topic={contact} onClose={() => setContact(null)} /> : null}
     </div>
   );
 }
@@ -275,7 +339,17 @@ function Integration({ name, connected }: { name: string; connected: boolean }) 
   );
 }
 
-function LogoPicker({ logo, error, onChange }: { logo: string | null; error?: string; onChange: (logo: string | null) => void }) {
+function LogoPicker({
+  logo,
+  rules,
+  error,
+  onChange,
+}: {
+  logo: string | null;
+  rules: SettingsScreenProps["logo"];
+  error?: string;
+  onChange: (logo: string | null) => void;
+}) {
   const input = useRef<HTMLInputElement>(null);
   const [problem, setProblem] = useState<string | null>(null);
   return (
@@ -288,7 +362,7 @@ function LogoPicker({ logo, error, onChange }: { logo: string | null; error?: st
           className="flex size-32 items-center justify-center overflow-hidden rounded-2xl border-2 border-dashed border-border-slate bg-slate-100 text-slate-400 transition-all hover:border-green-lime hover:bg-green-lime/5"
           aria-label={logo ? "Change logo" : "Upload logo"}
         >
-          {/* A data URL, so next/image adds nothing. An SVG in <img> cannot run scripts. */}
+          {/* A data URL or a BCMS logo, so next/image adds nothing. An SVG in <img> cannot run scripts. */}
           {/* eslint-disable-next-line @next/next/no-img-element */}
           {logo ? <img src={logo} alt="Organisation logo" className="size-full object-contain p-3" /> : <ImageIcon className="size-7" />}
         </button>
@@ -304,7 +378,7 @@ function LogoPicker({ logo, error, onChange }: { logo: string | null; error?: st
       <input
         ref={input}
         type="file"
-        accept="image/png,image/svg+xml"
+        accept={rules.accept}
         className="sr-only"
         data-testid="logo-input"
         onChange={async (e) => {
@@ -312,7 +386,7 @@ function LogoPicker({ logo, error, onChange }: { logo: string | null; error?: st
           e.target.value = "";
           if (!file) return;
           try {
-            onChange(await readLogo(file));
+            onChange(await rules.read(file));
             setProblem(null);
           } catch (err) {
             setProblem(err instanceof Error ? err.message : "That file could not be used.");
@@ -322,7 +396,7 @@ function LogoPicker({ logo, error, onChange }: { logo: string | null; error?: st
       {problem || error ? (
         <p className="mt-4 text-xs font-medium text-error-soft-foreground">{problem ?? error}</p>
       ) : (
-        <p className="mt-4 text-[9px] leading-relaxed text-slate-400">PNG or SVG, up to 512 KB. Recommended: 512x512px with transparent background.</p>
+        <p className="mt-4 text-[9px] leading-relaxed text-slate-400">{rules.hint}</p>
       )}
       {logo ? (
         <button type="button" onClick={() => onChange(null)} className="mt-2 flex items-center gap-1 text-[10px] font-bold text-slate-500 hover:text-navy">
@@ -427,14 +501,18 @@ function Usage({ label, used, limit, format, tone }: { label: string; used: numb
 }
 
 function FlowsDialog({
+  verificationFlows,
+  additionFlows,
   profileVerification,
   skillAddition,
   onApply,
   onClose,
 }: {
-  profileVerification: ProfileVerificationFlow;
-  skillAddition: SkillAdditionFlow;
-  onApply: (profileVerification: ProfileVerificationFlow, skillAddition: SkillAdditionFlow) => void;
+  verificationFlows: Record<string, FlowOption>;
+  additionFlows: Record<string, FlowOption>;
+  profileVerification: string;
+  skillAddition: string;
+  onApply: (profileVerification: string, skillAddition: string) => void;
   onClose: () => void;
 }) {
   const [verification, setVerification] = useState(profileVerification);
@@ -447,18 +525,18 @@ function FlowsDialog({
           <DialogDescription>Choose who approves changes. Save Global Settings to apply them.</DialogDescription>
         </DialogHeader>
         <div className="space-y-4">
-          <Field label="Profile Verification" htmlFor="flow-verification" hint={PROFILE_VERIFICATION[verification].hint}>
-            <select id="flow-verification" className={selectClass} value={verification} onChange={(e) => setVerification(e.target.value as ProfileVerificationFlow)}>
-              {Object.entries(PROFILE_VERIFICATION).map(([value, { label }]) => (
+          <Field label="Profile Verification" htmlFor="flow-verification" hint={verificationFlows[verification]?.hint}>
+            <select id="flow-verification" className={selectClass} value={verification} onChange={(e) => setVerification(e.target.value)}>
+              {Object.entries(verificationFlows).map(([value, { label }]) => (
                 <option key={value} value={value}>
                   {label}
                 </option>
               ))}
             </select>
           </Field>
-          <Field label="New Skill Addition" htmlFor="flow-skill" hint={SKILL_ADDITION[addition].hint}>
-            <select id="flow-skill" className={selectClass} value={addition} onChange={(e) => setAddition(e.target.value as SkillAdditionFlow)}>
-              {Object.entries(SKILL_ADDITION).map(([value, { label }]) => (
+          <Field label="New Skill Addition" htmlFor="flow-skill" hint={additionFlows[addition]?.hint}>
+            <select id="flow-skill" className={selectClass} value={addition} onChange={(e) => setAddition(e.target.value)}>
+              {Object.entries(additionFlows).map(([value, { label }]) => (
                 <option key={value} value={value}>
                   {label}
                 </option>

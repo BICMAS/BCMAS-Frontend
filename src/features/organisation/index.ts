@@ -11,3 +11,4 @@ export {
   getOrgUploads,
 } from "./services/mock-organisation";
 export { OrganisationSettingsView } from "./components/organisation-settings-view";
+export { LiveOrganisationSettings } from "./components/live-organisation-settings";
