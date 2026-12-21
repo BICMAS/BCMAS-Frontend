@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { CheckIcon, CopyIcon, MoreHorizontalIcon, UserPlusIcon } from "lucide-react";
 import { toast } from "sonner";
 
@@ -15,9 +15,11 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import { bcmsSend } from "@/lib/bcms-client";
+import { EmployeeFormDialog } from "@/features/employees/components/live-employee-form";
+import { addEmployee } from "@/features/employees/services/bcms-employees";
+import { bcmsSend, query } from "@/lib/bcms-client";
 import { useBcms, useBcmsAction, useCan } from "@/lib/bcms-client/hooks";
-import type { AccessRole, BcmsUser } from "@/lib/bcms-client/types";
+import type { AccessRole, BcmsUser, EmployeeList } from "@/lib/bcms-client/types";
 import { useSessionStore } from "@/stores/session-store";
 
 import { AccessRolesPanel } from "./access-roles-panel";
@@ -37,6 +39,9 @@ export function LiveUsersView() {
   const [dialog, setDialog] = useState<"invite" | BcmsUser | null>(null);
   const [deactivating, setDeactivating] = useState<BcmsUser | null>(null);
   const [invite, setInvite] = useState<Invite | null>(null);
+  // Someone just invited, to offer adding to the employee directory once the invite link is dealt with.
+  const [invited, setInvited] = useState<Person | null>(null);
+  const canAddEmployees = useCan("employees.manage");
 
   async function setActive(user: BcmsUser, isActive: boolean) {
     const reply = await run(() => bcmsSend("PATCH", `/users/${user.id}`, { isActive }), isActive ? `${nameOf(user)} reactivated` : `${nameOf(user)} deactivated`);
@@ -145,7 +150,10 @@ export function LiveUsersView() {
           user={dialog === "invite" ? undefined : dialog}
           isMe={dialog !== "invite" && dialog.email.toLowerCase() === me}
           onClose={() => setDialog(null)}
-          onInvited={setInvite}
+          onInvited={(next, person) => {
+            if (next) setInvite(next);
+            if (canAddEmployees) setInvited(person);
+          }}
           onDone={() => {
             setDialog(null);
             users.reload();
@@ -153,6 +161,7 @@ export function LiveUsersView() {
         />
       ) : null}
       {invite ? <InviteLinkDialog invite={invite} onClose={() => setInvite(null)} /> : null}
+      {invited && !invite && !dialog ? <DirectoryPrompt key={invited.email} person={invited} onClose={() => setInvited(null)} /> : null}
       {deactivating ? (
         <FormDialog
           title={`Deactivate ${nameOf(deactivating)}?`}
@@ -171,6 +180,45 @@ export function LiveUsersView() {
 /** BCMS no longer emails invitations: it returns the set-password link (`inviteUrl`) to pass on. */
 type InviteReply = { inviteSent: boolean; inviteUrl?: string | null };
 type Invite = { name: string; email: string; link: string; renewed: boolean };
+type Person = { name: string; email: string };
+
+/**
+ * A sign-in account is not an employee record: inviting someone does not put them in the employee
+ * directory. Offers to add them, with their name and email filled in; BCMS links the record to the
+ * account by email. Says nothing if they are already in the directory.
+ */
+function DirectoryPrompt({ person, onClose }: { person: Person; onClose: () => void }) {
+  const found = useBcms<EmployeeList>(`/employees${query({ search: person.email, status: "all", page: 1, pageSize: 5 })}`);
+  const [adding, setAdding] = useState(false);
+  const listed = found.data?.employees.some((e) => e.email.toLowerCase() === person.email);
+
+  useEffect(() => {
+    if (listed) onClose();
+  }, [listed, onClose]);
+
+  // Waits for the check; if it fails, offering anyway is harmless (BCMS refuses a duplicate email).
+  if (found.loading || listed) return null;
+  if (adding) {
+    return (
+      <EmployeeFormDialog
+        initial={{ fullName: person.name, email: person.email }}
+        onClose={onClose}
+        onSubmit={addEmployee}
+        onDone={onClose}
+      />
+    );
+  }
+  return (
+    <FormDialog
+      title={`Add ${person.name} to the employee directory?`}
+      description={`${person.name} can sign in once they set a password, but is not in the employee directory yet. Add them with an employee ID, department and job role so their skills, growth plan and line manager are tracked.`}
+      submitLabel="Add to directory"
+      cancelLabel="Not now"
+      onClose={onClose}
+      onSubmit={() => setAdding(true)}
+    />
+  );
+}
 
 /**
  * The same token on this app's own /set-password page: BCMS builds the link from its APP_URL, which may
@@ -257,7 +305,7 @@ function UserDialog({
   isMe: boolean;
   onClose: () => void;
   onDone: () => void;
-  onInvited: (invite: Invite) => void;
+  onInvited: (invite: Invite | null, person: Person) => void;
 }) {
   const roles = useBcms<{ roles: AccessRole[] }>("/roles");
   const { busy, run } = useBcmsAction();
@@ -283,7 +331,10 @@ function UserDialog({
     }
     const reply = await run(() => bcmsSend<InviteReply>("POST", "/users", input));
     if (reply.ok) {
-      showInvite(reply.data, { name: `${input.firstName} ${input.lastName}`, email: input.email, renewed: false }, onInvited);
+      const person = { name: `${input.firstName} ${input.lastName}`, email: input.email };
+      let invite: Invite | null = null;
+      showInvite(reply.data, { ...person, renewed: false }, (next) => (invite = next));
+      onInvited(invite, person);
       onDone();
     } else setErrors(reply.fields);
   }

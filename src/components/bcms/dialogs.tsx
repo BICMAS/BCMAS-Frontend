@@ -12,6 +12,7 @@ export function FormDialog({
   title,
   description,
   submitLabel,
+  cancelLabel = "Cancel",
   busy,
   disabled,
   destructive,
@@ -23,6 +24,7 @@ export function FormDialog({
   title: string;
   description?: ReactNode;
   submitLabel: string;
+  cancelLabel?: string;
   busy?: boolean;
   disabled?: boolean;
   destructive?: boolean;
@@ -49,7 +51,7 @@ export function FormDialog({
           {children}
           <DialogFooter>
             <Button type="button" variant="secondary" onClick={onClose} disabled={busy}>
-              Cancel
+              {cancelLabel}
             </Button>
             <Button type="submit" variant={destructive ? "destructive" : "default"} disabled={busy || disabled}>
               {busy ? "Working…" : submitLabel}
