@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { DownloadIcon, Loader2Icon } from "lucide-react";
 import { toast } from "sonner";
 
@@ -20,12 +20,18 @@ import { mockEmployees } from "@/features/employees/data/mock-employees";
 import type { MockUser } from "@/types/user";
 import { downloadWorkbook } from "@/lib/spreadsheet";
 
-const STATUS_VARIANT: Record<TrainingStatus, "info" | "warning" | "success" | "error"> = {
+const STATUS_VARIANT: Record<TrainingStatus, "info" | "warning" | "success" | "error" | "secondary"> = {
   Planned: "info",
   "In Progress": "warning",
   Completed: "success",
   Overdue: "error",
+  Cancelled: "secondary",
 };
+
+const STATUSES: TrainingStatus[] = ["Planned", "In Progress", "Completed", "Overdue"];
+
+/** A row, with what live rows add: allocating training to a gap and changing a row's status. */
+export type PlanRow = TrainingPlanRow & { onAllocate?: () => void; statusControl?: ReactNode };
 
 const selectClass =
   "h-10 rounded-lg border border-border-slate bg-white px-3 text-xs font-bold text-navy outline-none focus-visible:ring-2 focus-visible:ring-navy";
@@ -55,7 +61,10 @@ function withReleasedGaps(user: MockUser | null): TrainingPlanRow[] {
 }
 
 export function TrainingPlanView() {
-  const trainingPlanRows = withReleasedGaps(useCapabilityUser());
+  return <TrainingPlanScreen rows={withReleasedGaps(useCapabilityUser())} />;
+}
+
+export function TrainingPlanScreen({ rows: trainingPlanRows, actions }: { rows: PlanRow[]; actions?: ReactNode }) {
   const [query, setQuery] = useState("");
   const [department, setDepartment] = useState("all");
   const [status, setStatus] = useState("all");
@@ -82,29 +91,32 @@ export function TrainingPlanView() {
         title="Training Plan"
         description="Plan, allocate and monitor employee development activities based on identified capability gaps."
         actions={
-          <Button
-            type="button"
-            disabled={exporting || rows.length === 0}
-            onClick={async () => {
-              setExporting(true);
-              try {
-                await downloadWorkbook({
-                  filename: "bcms-training-plan.xlsx",
-                  sheetName: "Training Plan",
-                  columns: TRAINING_PLAN_COLUMNS,
-                  rows,
-                });
-                toast.success(`Exported ${rows.length} row(s) to Excel`);
-              } catch {
-                toast.error("The Excel file could not be created. Please try again.");
-              } finally {
-                setExporting(false);
-              }
-            }}
-          >
-            {exporting ? <Loader2Icon className="size-4 animate-spin" aria-hidden /> : <DownloadIcon className="size-4" aria-hidden />}
-            Download Excel
-          </Button>
+          <>
+            {actions}
+            <Button
+              type="button"
+              disabled={exporting || rows.length === 0}
+              onClick={async () => {
+                setExporting(true);
+                try {
+                  await downloadWorkbook({
+                    filename: "bcms-training-plan.xlsx",
+                    sheetName: "Training Plan",
+                    columns: TRAINING_PLAN_COLUMNS,
+                    rows,
+                  });
+                  toast.success(`Exported ${rows.length} row(s) to Excel`);
+                } catch {
+                  toast.error("The Excel file could not be created. Please try again.");
+                } finally {
+                  setExporting(false);
+                }
+              }}
+            >
+              {exporting ? <Loader2Icon className="size-4 animate-spin" aria-hidden /> : <DownloadIcon className="size-4" aria-hidden />}
+              Download Excel
+            </Button>
+          </>
         }
       />
 
@@ -143,7 +155,7 @@ export function TrainingPlanView() {
         </select>
         <select className={selectClass} value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Status filter">
           <option value="all">All Statuses</option>
-          {(["Planned", "In Progress", "Completed", "Overdue"] as const).map((s) => (
+          {(trainingPlanRows.some((r) => r.status === "Cancelled") ? [...STATUSES, "Cancelled" as const] : STATUSES).map((s) => (
             <option key={s} value={s}>
               {s}
             </option>
@@ -171,10 +183,15 @@ export function TrainingPlanView() {
                 <td className="px-4 py-3">{r.department}</td>
                 <td className="px-4 py-3">{r.jobRole}</td>
                 <td className="px-4 py-3 font-medium text-navy">{r.skillGap}</td>
-                <td className="px-4 py-3 text-center">{r.requiredProficiency}</td>
-                <td className="px-4 py-3 text-center">{r.currentProficiency}</td>
+                <td className="px-4 py-3 text-center">{r.requiredProficiency ?? "—"}</td>
+                <td className="px-4 py-3 text-center">{r.currentProficiency ?? "—"}</td>
                 <td className="px-4 py-3">
                   {r.intervention ?? <span className="text-xs font-bold text-amber-600">Awaiting allocation</span>}
+                  {r.onAllocate ? (
+                    <Button type="button" size="sm" variant="secondary" className="mt-2 block" onClick={r.onAllocate}>
+                      Allocate
+                    </Button>
+                  ) : null}
                 </td>
                 <td className="px-4 py-3 whitespace-nowrap">{r.format ?? "—"}</td>
                 <td className="px-4 py-3">{r.provider ?? "—"}</td>
@@ -190,6 +207,7 @@ export function TrainingPlanView() {
                       Unallocated
                     </Badge>
                   )}
+                  {r.statusControl}
                 </td>
               </tr>
             ))}

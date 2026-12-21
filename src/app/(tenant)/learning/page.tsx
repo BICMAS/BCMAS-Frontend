@@ -1,11 +1,12 @@
 import type { Metadata } from "next";
 
-import { LearningCatalogueView } from "@/features/ld";
+import { LiveSwitch } from "@/components/bcms/live-switch";
+import { LiveLearningLibrary, LearningCatalogueView } from "@/features/ld";
 
 export const metadata: Metadata = {
   title: "Learning Catalogue",
 };
 
 export default function Page() {
-  return <LearningCatalogueView />;
+  return <LiveSwitch live={<LiveLearningLibrary />} sample={<LearningCatalogueView />} />;
 }

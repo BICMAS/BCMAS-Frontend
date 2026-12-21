@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 
-import { GrowthPathwayView } from "@/features/ld";
+import { LiveSwitch } from "@/components/bcms/live-switch";
+import { LiveDevelopmentPlan, GrowthPathwayView } from "@/features/ld";
 import { PageSuspense } from "@/components/shared/page-suspense";
 
 export const metadata: Metadata = {
@@ -22,5 +23,5 @@ export default function Page(props: PageProps) {
 
 async function PageContent({ params }: PageProps) {
   const { planId } = await params;
-  return <GrowthPathwayView planId={planId} />;
+  return <LiveSwitch live={<LiveDevelopmentPlan employeeId={planId} />} sample={<GrowthPathwayView planId={planId} />} />;
 }

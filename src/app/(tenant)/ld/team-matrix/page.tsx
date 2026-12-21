@@ -1,11 +1,12 @@
 import type { Metadata } from "next";
 
-import { TeamMatrixView } from "@/features/ld";
+import { LiveSwitch } from "@/components/bcms/live-switch";
+import { LiveTeamMatrix, TeamMatrixView } from "@/features/ld";
 
 export const metadata: Metadata = {
   title: "Team Development Matrix",
 };
 
 export default function Page() {
-  return <TeamMatrixView />;
+  return <LiveSwitch live={<LiveTeamMatrix />} sample={<TeamMatrixView />} />;
 }
