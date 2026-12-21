@@ -47,14 +47,16 @@ export function EmployeePicker({ id, value, onChange, exclude, label }: { id: st
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-/** Adds or edits an employee. */
+/** Adds or edits an employee. `initial` fills in a new employee's name and email (e.g. someone just invited). */
 export function EmployeeFormDialog({
   employee,
+  initial,
   onClose,
   onSubmit,
   onDone,
 }: {
   employee?: Employee;
+  initial?: { fullName: string; email: string };
   onClose: () => void;
   onSubmit: (input: EmployeeInput) => Promise<BcmsReply<Outcome>>;
   onDone: (outcome: Outcome) => void;
@@ -65,8 +67,8 @@ export function EmployeeFormDialog({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [form, setForm] = useState({
     employeeCode: employee?.employeeCode ?? "",
-    fullName: employee?.fullName ?? "",
-    email: employee?.email ?? "",
+    fullName: employee?.fullName ?? initial?.fullName ?? "",
+    email: employee?.email ?? initial?.email ?? "",
     departmentId: employee?.department?.id ?? "",
     jobRoleId: employee?.jobRole?.id ?? "",
     location: employee?.location ?? "",

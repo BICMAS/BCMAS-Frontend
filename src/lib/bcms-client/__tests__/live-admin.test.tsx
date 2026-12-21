@@ -94,6 +94,62 @@ describe("Users from BCMS", () => {
     expect(screen.queryByRole("dialog", { name: /invite link/i })).toBeNull();
   });
 
+  describe("offering to add the invited person to the employee directory", () => {
+    const summary = { current: 0, aligned: 0, pending: 0, unmapped: 0, exception: 0 };
+    const nobody = { employees: [], total: 0, page: 1, pageSize: 5, summary };
+
+    it("asks once the invite link is dealt with, then adds them with their name and email filled in", async () => {
+      const bcms = fakeBcms({
+        "GET /users": { users: [ada] },
+        "GET /roles": { roles: [role] },
+        "POST /users": { user: sam, inviteSent: false, inviteUrl: bcmsLink("tok-3") },
+        "GET /employees": nobody,
+        "GET /org/departments": { departments: [] },
+        "GET /job-roles": { jobRoles: [] },
+        "POST /employees": { employee: {} },
+      });
+      await inviteSam();
+      await userEvent.click(within(await screen.findByRole("dialog", { name: "Invite link ready" })).getByRole("button", { name: "Done" }));
+      const prompt = within(await screen.findByRole("dialog", { name: "Add Sam Lee to the employee directory?" }));
+      expect(bcms.sent("GET", "/employees")[0]!.path).toContain("search=sam%40acme.example");
+      await userEvent.click(prompt.getByRole("button", { name: "Add to directory" }));
+      const form = within(await screen.findByRole("dialog", { name: "Add employee" }));
+      expect((form.getByLabelText("Full name") as HTMLInputElement).value).toBe("Sam Lee");
+      expect((form.getByLabelText("Work email") as HTMLInputElement).value).toBe("sam@acme.example");
+      await userEvent.type(form.getByLabelText("Employee ID"), "E-104");
+      await userEvent.click(form.getByRole("button", { name: "Add employee" }));
+      await waitFor(() => expect(bcms.sent("POST", "/employees")[0]?.body).toMatchObject({ employeeCode: "E-104", fullName: "Sam Lee", email: "sam@acme.example" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    });
+
+    it("can be put off", async () => {
+      const bcms = fakeBcms({ "GET /users": { users: [ada] }, "GET /roles": { roles: [role] }, "POST /users": { user: sam, inviteSent: true }, "GET /employees": nobody });
+      await inviteSam();
+      await userEvent.click(within(await screen.findByRole("dialog", { name: /employee directory/ })).getByRole("button", { name: "Not now" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(bcms.sent("POST", "/employees")).toHaveLength(0);
+    });
+
+    it("says nothing when they are already in the directory", async () => {
+      const listed = { ...nobody, employees: [{ id: OTHER, email: "sam@acme.example" }], total: 1 };
+      const bcms = fakeBcms({ "GET /users": { users: [ada] }, "GET /roles": { roles: [role] }, "POST /users": { user: sam, inviteSent: true }, "GET /employees": listed });
+      await inviteSam();
+      await waitFor(() => expect(bcms.sent("GET", "/employees")).toHaveLength(1));
+      await new Promise((r) => setTimeout(r, 50));
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("does not ask people who cannot add employees", async () => {
+      signIn({ permissions: ["users.manage"] });
+      const bcms = fakeBcms({ "GET /users": { users: [ada] }, "GET /roles": { roles: [role] }, "POST /users": { user: sam, inviteSent: true } });
+      await inviteSam();
+      await waitFor(() => expect(bcms.sent("POST", "/users")).toHaveLength(1));
+      await new Promise((r) => setTimeout(r, 50));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(bcms.sent("GET", "/employees")).toHaveLength(0);
+    });
+  });
+
   it("only puts BCMS's token on this app's own set-password page", () => {
     expect(inviteLinkOnThisApp(bcmsLink("a b"), "https://bcmas.example")).toBe("https://bcmas.example/set-password?token=a+b");
     expect(inviteLinkOnThisApp("https://evil.example/x", "https://bcmas.example")).toBeNull();
