@@ -195,6 +195,27 @@ describe("Skills profiles from BCMS", () => {
     expect(screen.queryByRole("button", { name: /Edit SQL|Add skill/ })).toBeNull();
   });
 
+  it("generates from the title alone and shows the objective and job description the AI wrote", async () => {
+    const blank = { ...role, overview: "", jobDescription: "", skills: [] };
+    const written = { ...role, overview: "Designs and builds the data platform.", jobDescription: "Owns the pipelines and reports.", skills: role.skills };
+    const bcms = fakeBcms({ [`GET /job-roles/${ID}`]: { jobRole: blank }, [`POST /job-roles/${ID}/profile/generate`]: { jobRole: written } });
+    render(<LiveRoleProfile roleId={ID} />);
+    const button = await screen.findByRole("button", { name: /Generate with AI/ });
+    expect((button as HTMLButtonElement).disabled).toBe(false);
+    await userEvent.click(button);
+    await waitFor(() => expect(bcms.sent("POST", `/job-roles/${ID}/profile/generate`)[0]?.body).toMatchObject({ overview: "", jobDescription: "" }));
+    await waitFor(() => expect((screen.getByLabelText("Role objective") as HTMLTextAreaElement).value).toBe("Designs and builds the data platform."));
+    expect((screen.getByLabelText("Job description") as HTMLTextAreaElement).value).toBe("Owns the pipelines and reports.");
+    expect(toast.success).toHaveBeenCalledWith("Profile written. Review what the AI wrote above, and each skill.");
+  });
+
+  it("still needs a knowledge source to generate", async () => {
+    fakeBcms({ [`GET /job-roles/${ID}`]: { jobRole: { ...role, skills: [], useInternalFramework: false, useIndustryStandards: false } } });
+    render(<LiveRoleProfile roleId={ID} />);
+    expect((await screen.findByRole("button", { name: /Generate with AI/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("To generate, choose at least one source.")).toBeTruthy();
+  });
+
   it("asks before generating again, because the skills are replaced", async () => {
     const bcms = fakeBcms({ [`GET /job-roles/${ID}`]: { jobRole: role }, [`POST /job-roles/${ID}/profile/generate`]: { jobRole: { ...role, skills: [] } } });
     render(<LiveRoleProfile roleId={ID} />);

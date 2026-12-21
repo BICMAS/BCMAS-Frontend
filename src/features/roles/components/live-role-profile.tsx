@@ -213,17 +213,27 @@ function Inputs({ role, onRole }: { role: JobRoleDetail; onRole: (role: JobRoleD
     useIndustryStandards: role.useIndustryStandards,
   });
   const busy = save.busy || generate.busy || read.busy;
-  const ready = Boolean(form.overview.trim() || form.jobDescription.trim()) && (form.useInternalFramework || form.useIndustryStandards);
+  // The title is enough: BCMS asks the AI for the objective and job description when they are empty.
+  const ready = form.useInternalFramework || form.useIndustryStandards;
 
   async function write() {
     setConfirming(false);
-    const reply = await generate.run(() => bcmsSend<{ jobRole: JobRoleDetail }>("POST", `/job-roles/${role.id}/profile/generate`, form), "Profile written. Review each skill.");
-    if (reply.ok) onRole(reply.data.jobRole);
+    // Whether the AI wrote into a box that was empty.
+    const wrote = (r: JobRoleDetail) => (!form.overview.trim() && !!r.overview?.trim()) || (!form.jobDescription.trim() && !!r.jobDescription?.trim());
+    const reply = await generate.run(
+      () => bcmsSend<{ jobRole: JobRoleDetail }>("POST", `/job-roles/${role.id}/profile/generate`, form),
+      ({ jobRole }) => (wrote(jobRole) ? "Profile written. Review what the AI wrote above, and each skill." : "Profile written. Review each skill."),
+    );
+    if (!reply.ok) return;
+    const { jobRole } = reply.data;
+    // Shows what the AI wrote into an empty box; BCMS never replaces what was written.
+    setForm((f) => ({ ...f, overview: jobRole.overview ?? f.overview, jobDescription: jobRole.jobDescription ?? f.jobDescription }));
+    onRole(jobRole);
   }
   return (
     <Panel
       title="What the role involves"
-      description="AI suggests skills and levels from this. You review every one."
+      description="AI suggests the skills and levels from this, and writes the objective and job description if they are empty. You review every one."
       actions={
         <>
           <Button
@@ -283,7 +293,7 @@ function Inputs({ role, onRole }: { role: JobRoleDetail; onRole: (role: JobRoleD
             <input type="checkbox" className="size-4 accent-navy" checked={form.useIndustryStandards} onChange={(e) => setForm((f) => ({ ...f, useIndustryStandards: e.target.checked }))} />
             Industry standards
           </label>
-          {!ready ? <p className="text-xs text-slate-500">To generate, add a role objective or job description and choose at least one source.</p> : null}
+          {!ready ? <p className="text-xs text-slate-500">To generate, choose at least one source.</p> : null}
         </fieldset>
       </div>
       {confirming ? (
