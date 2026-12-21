@@ -38,6 +38,8 @@ const ENDPOINTS: Endpoint[] = [
   openEndpoint("POST", "public/careers/:slug/vacancies/:id/apply", "upload"),
   openEndpoint("GET", "public/assessments/:token"),
   openEndpoint("POST", "public/assessments/:token/(?:start|submit)"),
+  // An organisation's logo, for <img> tags (public in BCMS)
+  openEndpoint("GET", "tenants/:slug/logo"),
   openEndpoint("GET", "public/interviews/:token"),
   openEndpoint("POST", "public/interviews/:token/submit"),
   openEndpoint("POST", "public/cv-bank/withdraw"),
@@ -176,6 +178,13 @@ const ENDPOINTS: Endpoint[] = [
   endpoint("GET", "insights/overview"),
   endpoint("GET", "insights/gaps"),
   endpoint("GET", "insights/learning"),
+  // Organisation settings and sign-in (organisation admins)
+  endpoint("GET", "org/settings"),
+  endpoint("PUT", "org/settings"),
+  endpoint("PUT", "org/settings/logo", "upload"),
+  endpoint("DELETE", "org/settings/logo"),
+  endpoint("GET", "org/sso"),
+  endpoint("PUT", "org/sso"),
   // Video avatar minutes. Sessions are started by /api/avatar/session.
   endpoint("GET", "avatar/usage"),
 ];
