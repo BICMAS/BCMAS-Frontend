@@ -3,7 +3,7 @@
  * identified skill gaps. Replace with the development-plan API when available.
  */
 
-export type TrainingStatus = "Planned" | "In Progress" | "Completed" | "Overdue";
+export type TrainingStatus = "Planned" | "In Progress" | "Completed" | "Overdue" | "Cancelled";
 export type LearningFormat = "E-Learning" | "Workshop" | "AI Coaching" | "Workplace Practice" | "Classroom";
 
 export type TrainingPlanRow = {
@@ -13,11 +13,13 @@ export type TrainingPlanRow = {
   department: string;
   jobRole: string;
   skillGap: string;
-  requiredProficiency: number;
-  currentProficiency: number;
+  /** Null when not known (BCMS training records carry no levels). */
+  requiredProficiency: number | null;
+  currentProficiency: number | null;
   /** null when no intervention has been allocated yet. */
   intervention: string | null;
-  format: LearningFormat | null;
+  /** A LearningFormat in the sample plan; BCMS's resource type when live. */
+  format: LearningFormat | string | null;
   provider: string | null;
   startDate: string | null;
   completionDate: string | null;
@@ -146,8 +148,8 @@ export const TRAINING_PLAN_COLUMNS: { header: string; width: number; value: (r: 
   { header: "Department", width: 22, value: (r) => r.department },
   { header: "Job Role", width: 28, value: (r) => r.jobRole },
   { header: "Identified Skill Gap", width: 26, value: (r) => r.skillGap },
-  { header: "Required Proficiency", width: 12, value: (r) => r.requiredProficiency },
-  { header: "Current Proficiency", width: 12, value: (r) => r.currentProficiency },
+  { header: "Required Proficiency", width: 12, value: (r) => r.requiredProficiency ?? "" },
+  { header: "Current Proficiency", width: 12, value: (r) => r.currentProficiency ?? "" },
   { header: "Development Intervention", width: 36, value: (r) => r.intervention ?? "Awaiting allocation" },
   { header: "Learning Format", width: 18, value: (r) => r.format ?? "" },
   { header: "Training Provider", width: 28, value: (r) => r.provider ?? "" },

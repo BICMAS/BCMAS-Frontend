@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 
 import { PageHeader } from "@/components/shared/page-header";
@@ -20,11 +20,6 @@ const CATEGORY_LABELS: Record<Category, string> = {
 
 const CATEGORY_ORDER: Category[] = ["internal", "practice", "coaching", "elearning", "workshop"];
 
-const filters: { id: "all" | Category; label: string }[] = [
-  { id: "all", label: "All Resources" },
-  ...CATEGORY_ORDER.map((id) => ({ id, label: CATEGORY_LABELS[id] })),
-];
-
 /** Skill name from a resource tag such as "AI Governance (L4)". */
 function skillName(tag: string): string {
   return tag.replace(/\s*\(L[\d\-–]+\)\s*$/, "").trim();
@@ -32,29 +27,95 @@ function skillName(tag: string): string {
 
 const ADMIN_PORTALS = new Set(["organisation_admin", "hr_ld_admin"]);
 
+/** A resource card. `skills` feed "Skills by category"; `action` is the card's button. */
+export type LibraryItem = {
+  id: string;
+  title: string;
+  description: string;
+  provider: string;
+  category: string;
+  tags: string[];
+  skills: string[];
+  meta: string;
+  href?: string | null;
+  action: { label: string; disabled?: boolean; onClick: () => void } | null;
+};
+
 export function LearningCatalogueView() {
   const user = useHydratedUser();
   // Admins can reassign a resource's category; everyone else browses.
   const canEdit = Boolean(user && ADMIN_PORTALS.has(user.portal));
-  const [filter, setFilter] = useState<"all" | Category>("all");
   const [categories, setCategories] = useState<Record<string, Category>>(() =>
     Object.fromEntries(catalogue.map((item) => [item.id, item.category])),
   );
+  const items: LibraryItem[] = catalogue.map((item) => ({
+    id: item.id,
+    title: item.title,
+    description: item.description,
+    provider: item.provider,
+    category: categories[item.id]!,
+    tags: item.tags,
+    skills: item.tags.map(skillName),
+    meta: item.meta,
+    action: {
+      label: item.action,
+      onClick: () =>
+        toast.success(`${item.action}ed`, {
+          description: `${item.title} is linked to the active growth plan.`,
+        }),
+    },
+  }));
+
+  return (
+    <LearningCatalogueScreen
+      categories={CATEGORY_ORDER.map((id) => ({ id, label: CATEGORY_LABELS[id] }))}
+      items={items}
+      canEdit={canEdit}
+      onCategoryChange={(item, next) => {
+        setCategories((prev) => ({ ...prev, [item.id]: next as Category }));
+        toast.success(`${item.title} moved to ${CATEGORY_LABELS[next as Category]}`);
+      }}
+      onRegister={() => toast.message("Asset registration is a mock in this build.")}
+    />
+  );
+}
+
+export function LearningCatalogueScreen({
+  categories: categoryList,
+  items: allItems,
+  canEdit,
+  onCategoryChange,
+  onRegister,
+  children,
+}: {
+  categories: { id: string; label: string }[];
+  items: LibraryItem[];
+  canEdit: boolean;
+  onCategoryChange: (item: LibraryItem, category: string) => void;
+  /** Without it there is no Register Asset button. */
+  onRegister?: () => void;
+  /** Dialogs the live page opens. */
+  children?: ReactNode;
+}) {
+  const [filter, setFilter] = useState<string>("all");
+  const CATEGORY_ORDER = categoryList.map((c) => c.id);
+  const CATEGORY_LABELS: Record<string, string> = Object.fromEntries(categoryList.map((c) => [c.id, c.label]));
+  const filters = [{ id: "all", label: "All Resources" }, ...categoryList];
+  const categories: Record<string, string> = Object.fromEntries(allItems.map((item) => [item.id, item.category]));
 
   const items = useMemo(
-    () => catalogue.filter((item) => filter === "all" || categories[item.id] === filter),
-    [filter, categories],
+    () => allItems.filter((item) => filter === "all" || item.category === filter),
+    [filter, allItems],
   );
 
   /** Skills covered by each category (from the resources currently allocated to it). */
   const skillsByCategory = useMemo(() => {
-    const map = new Map<Category, Set<string>>(CATEGORY_ORDER.map((c) => [c, new Set<string>()]));
-    for (const item of catalogue) {
-      const category = categories[item.id]!;
-      for (const tag of item.tags) map.get(category)!.add(skillName(tag));
+    const map = new Map<string, Set<string>>(categoryList.map((c) => [c.id, new Set<string>()]));
+    for (const item of allItems) {
+      for (const skill of item.skills) map.get(item.category)?.add(skill);
     }
     return map;
-  }, [categories]);
+  }, [allItems, categoryList]);
 
   const shownCategories = filter === "all" ? CATEGORY_ORDER : [filter];
 
@@ -64,13 +125,11 @@ export function LearningCatalogueView() {
         title="Learning and Development Library"
         description="Explore learning resources and development interventions designed to address identified employee skill gaps and strengthen workforce capabilities."
         actions={
-          <Button
-            type="button"
-            variant="secondary"
-            onClick={() => toast.message("Asset registration is a mock in this build.")}
-          >
-            Register Asset
-          </Button>
+          onRegister ? (
+            <Button type="button" variant="secondary" onClick={onRegister}>
+              Register Asset
+            </Button>
+          ) : undefined
         }
       />
       <div className="flex gap-4 overflow-x-auto border-b border-border-slate" role="tablist" aria-label="Resource categories">
@@ -128,7 +187,15 @@ export function LearningCatalogueView() {
             <p className="text-[10px] font-bold tracking-widest text-slate-400 uppercase">
               {CATEGORY_LABELS[categories[item.id]!]} · {item.provider}
             </p>
-            <h2 className="mt-2 text-lg font-bold text-navy">{item.title}</h2>
+            <h2 className="mt-2 text-lg font-bold text-navy">
+              {item.href ? (
+                <a href={item.href} target="_blank" rel="noreferrer" className="hover:underline">
+                  {item.title}
+                </a>
+              ) : (
+                item.title
+              )}
+            </h2>
             <p className="mt-2 flex-1 text-sm text-slate-500">{item.description}</p>
             <div className="mt-4 flex flex-wrap gap-2">
               {item.tags.map((tag) => (
@@ -149,11 +216,7 @@ export function LearningCatalogueView() {
                   id={`category-${item.id}`}
                   className="h-9 w-full rounded-lg border border-border-slate bg-white px-2 text-xs font-bold text-navy outline-none focus-visible:ring-2 focus-visible:ring-navy"
                   value={categories[item.id]}
-                  onChange={(e) => {
-                    const next = e.target.value as Category;
-                    setCategories((prev) => ({ ...prev, [item.id]: next }));
-                    toast.success(`${item.title} moved to ${CATEGORY_LABELS[next]}`);
-                  }}
+                  onChange={(e) => onCategoryChange(item, e.target.value)}
                 >
                   {CATEGORY_ORDER.map((c) => (
                     <option key={c} value={c}>
@@ -165,17 +228,11 @@ export function LearningCatalogueView() {
             ) : null}
             <div className="mt-4 flex items-center justify-between">
               <span className="text-[10px] font-bold text-navy">{item.meta}</span>
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={() =>
-                  toast.success(`${item.action}ed`, {
-                    description: `${item.title} is linked to the active growth plan.`,
-                  })
-                }
-              >
-                {item.action}
-              </Button>
+              {item.action ? (
+                <Button type="button" variant="ghost" disabled={item.action.disabled} onClick={item.action.onClick}>
+                  {item.action.label}
+                </Button>
+              ) : null}
             </div>
           </article>
         ))}
@@ -185,6 +242,7 @@ export function LearningCatalogueView() {
           </p>
         ) : null}
       </div>
+      {children}
     </div>
   );
 }

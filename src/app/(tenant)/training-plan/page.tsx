@@ -1,11 +1,12 @@
 import type { Metadata } from "next";
 
-import { TrainingPlanView } from "@/features/ld";
+import { LiveSwitch } from "@/components/bcms/live-switch";
+import { LiveTrainingPlan, TrainingPlanView } from "@/features/ld";
 
 export const metadata: Metadata = {
   title: "Training Plan",
 };
 
 export default function Page() {
-  return <TrainingPlanView />;
+  return <LiveSwitch live={<LiveTrainingPlan />} sample={<TrainingPlanView />} />;
 }

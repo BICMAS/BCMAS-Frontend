@@ -163,6 +163,15 @@ const ENDPOINTS: Endpoint[] = [
   endpoint("GET", "notifications"),
   endpoint("POST", "notifications/read-all"),
   endpoint("POST", "notifications/:id/read"),
+  // Learning library, training plan and development plans (the L&D Library feature)
+  endpoint("GET", "learning/resources"),
+  endpoint("POST", "learning/resources"),
+  endpoint("PATCH", "learning/resources/:id"),
+  endpoint("GET", "training-plan"),
+  endpoint("POST", "training-plan"),
+  endpoint("PATCH", "training-plan/:id"),
+  endpoint("GET", "development-plans"),
+  endpoint("GET", "development-plans/:id"),
   // Video avatar minutes. Sessions are started by /api/avatar/session.
   endpoint("GET", "avatar/usage"),
 ];
