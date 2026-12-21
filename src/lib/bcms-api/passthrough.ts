@@ -150,6 +150,10 @@ const ENDPOINTS: Endpoint[] = [
   endpoint("POST", "cv-bank/:id/invite"),
   // Approved organisation assessments, for a vacancy's assessment
   endpoint("GET", "org-assessments"),
+  // The signed-in person's notifications
+  endpoint("GET", "notifications"),
+  endpoint("POST", "notifications/read-all"),
+  endpoint("POST", "notifications/:id/read"),
   // Video avatar minutes. Sessions are started by /api/avatar/session.
   endpoint("GET", "avatar/usage"),
 ];
