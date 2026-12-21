@@ -1,11 +1,12 @@
 import type { Metadata } from "next";
 
-import { ExecutiveInsightsView } from "@/features/insights";
+import { LiveSwitch } from "@/components/bcms/live-switch";
+import { LiveExecutiveInsights, ExecutiveInsightsView } from "@/features/insights";
 
 export const metadata: Metadata = {
   title: "Executive Insights",
 };
 
 export default function Page() {
-  return <ExecutiveInsightsView />;
+  return <LiveSwitch live={<LiveExecutiveInsights />} sample={<ExecutiveInsightsView />} />;
 }

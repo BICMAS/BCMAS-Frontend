@@ -15,20 +15,20 @@ import { downloadWorkbookSheets } from "@/lib/spreadsheet";
 import { cn } from "@/lib/utils";
 import type { MockUser } from "@/types/user";
 
-const NAVY = "#102B4E";
-const LIME = "#72C900";
-const DEEP = "#258A35";
-const AMBER = "#F59E0B";
-const GRID = "#F1F5F9";
-const TICK = { fontSize: 10, fill: "#94A3B8" };
+export const NAVY = "#102B4E";
+export const LIME = "#72C900";
+export const DEEP = "#258A35";
+export const AMBER = "#F59E0B";
+export const GRID = "#F1F5F9";
+export const TICK = { fontSize: 10, fill: "#94A3B8" };
 /** Below Level 1, then Levels 1–5 (reference palette). */
 const LEVEL_COLORS = [AMBER, "#E2E8F0", "#CBD5E1", LIME, DEEP, NAVY];
 const SHOWN_GAPS = 5;
 
 /** Department health colour: strong, on track, needs attention. */
 const healthColor = (match: number | null) => (match === null ? "#E2E8F0" : match >= 80 ? DEEP : match >= 70 ? LIME : AMBER);
-const pct = (value: number | null) => (value === null ? "—" : `${value}%`);
-const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
+export const pct = (value: number | null) => (value === null ? "—" : `${value}%`);
+export const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
 
 export function ExecutiveInsightsView() {
   return <WithCapabilityUser>{(user) => <ExecutiveInsights user={user} />}</WithCapabilityUser>;
@@ -246,7 +246,7 @@ function ExecutiveInsights({ user }: { user: MockUser }) {
   );
 }
 
-function Kpi({ label, value, children }: { label: string; value: string; children: React.ReactNode }) {
+export function Kpi({ label, value, children }: { label: string; value: string; children: React.ReactNode }) {
   return (
     <div className="rounded-2xl border border-border-slate bg-white p-6 shadow-sm">
       <p className="text-[10px] font-bold tracking-widest text-slate-400 uppercase">{label}</p>
@@ -258,7 +258,7 @@ function Kpi({ label, value, children }: { label: string; value: string; childre
   );
 }
 
-function Panel({ title, note, children }: { title: string; note: string; children: React.ReactNode }) {
+export function Panel({ title, note, children }: { title: string; note: string; children: React.ReactNode }) {
   return (
     <section aria-label={title} className="rounded-2xl border border-border-slate bg-white p-6 shadow-sm">
       <h2 className="font-bold text-navy">{title}</h2>

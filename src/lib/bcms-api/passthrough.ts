@@ -172,6 +172,10 @@ const ENDPOINTS: Endpoint[] = [
   endpoint("PATCH", "training-plan/:id"),
   endpoint("GET", "development-plans"),
   endpoint("GET", "development-plans/:id"),
+  // Organisation insights (reports.view and the Reports feature)
+  endpoint("GET", "insights/overview"),
+  endpoint("GET", "insights/gaps"),
+  endpoint("GET", "insights/learning"),
   // Video avatar minutes. Sessions are started by /api/avatar/session.
   endpoint("GET", "avatar/usage"),
 ];
