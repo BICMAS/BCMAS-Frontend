@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 
-import { GrowthJourneyView } from "@/features/me";
+import { LiveSwitch } from "@/components/bcms/live-switch";
+import { LiveGoal, GrowthJourneyView } from "@/features/me";
 import { PageSuspense } from "@/components/shared/page-suspense";
 
 export const metadata: Metadata = {
@@ -22,5 +23,5 @@ export default function GrowthJourneyPage(props: PageProps) {
 
 async function GrowthJourneyPageContent({ params }: PageProps) {
   const { goalId } = await params;
-  return <GrowthJourneyView goalId={goalId} />;
+  return <LiveSwitch live={<LiveGoal goalId={goalId} />} sample={<GrowthJourneyView goalId={goalId} />} />;
 }

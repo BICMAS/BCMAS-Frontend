@@ -6,3 +6,4 @@ export { GrowthHubView } from "./components/growth-hub-view";
 export { GrowthJourneyView } from "./components/growth-journey-view";
 export { MySkillsView } from "./components/my-skills-view";
 export { ProgressTimelineView } from "./components/progress-timeline-view";
+export { LiveGoal, LiveGrowthHub, LiveProgress } from "./components/live-growth";

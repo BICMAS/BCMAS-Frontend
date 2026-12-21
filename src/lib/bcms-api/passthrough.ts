@@ -87,6 +87,15 @@ const ENDPOINTS: Endpoint[] = [
   endpoint("POST", "manager/team/members/:id/capabilities/verify"),
   endpoint("GET", "me/capabilities"),
   endpoint("PUT", "me/capabilities"),
+  // The employee's own goals, evidence locker and growth timeline
+  endpoint("GET", "me/goals"),
+  endpoint("POST", "me/goals"),
+  endpoint("GET", "me/goals/:id"),
+  endpoint("PATCH", "me/goals/:id"),
+  endpoint("GET", "me/evidence"),
+  endpoint("POST", "me/evidence", "upload"),
+  endpoint("GET", "me/evidence/:id/files/:id", "json", UPLOAD_TIMEOUT),
+  endpoint("GET", "me/timeline"),
   // Assessment cycles, assessments and second reviews
   endpoint("GET", "assessment-cycles"),
   endpoint("POST", "assessment-cycles"),
