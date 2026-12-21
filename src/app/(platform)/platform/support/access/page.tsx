@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 
-import { AssumedAccessView } from "@/features/platform";
+import { LiveSwitch } from "@/components/bcms/live-switch";
+import { LiveAssumedAccess, AssumedAccessView } from "@/features/platform";
 
 export const metadata: Metadata = {
   title: "Assumed Access",
@@ -10,7 +11,7 @@ export const metadata: Metadata = {
 export default function Page() {
   return (
     <Suspense fallback={null}>
-      <AssumedAccessView />
+      <LiveSwitch live={<LiveAssumedAccess />} sample={<AssumedAccessView />} />
     </Suspense>
   );
 }

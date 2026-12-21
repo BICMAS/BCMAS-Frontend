@@ -187,6 +187,14 @@ const ENDPOINTS: Endpoint[] = [
   endpoint("PUT", "org/sso"),
   // Video avatar minutes. Sessions are started by /api/avatar/session.
   endpoint("GET", "avatar/usage"),
+  // Platform audit log and support (super admins). Support sessions start through
+  // /api/bcms/platform/support/sessions, which keeps BCMS's tenant token on the server.
+  endpoint("GET", "platform/audit"),
+  endpoint("GET", "platform/support/tickets"),
+  endpoint("POST", "platform/support/tickets"),
+  endpoint("PATCH", "platform/support/tickets/:id"),
+  endpoint("GET", "platform/support/sessions"),
+  endpoint("POST", "platform/support/sessions/:id/end"),
 ];
 
 export function findEndpoint(method: string, path: string): Endpoint | null {

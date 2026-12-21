@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 
-import { PlatformAuditView } from "@/features/platform";
+import { LiveSwitch } from "@/components/bcms/live-switch";
+import { LivePlatformAudit, PlatformAuditView } from "@/features/platform";
 
 export const metadata: Metadata = {
   title: "Platform Audit Logs",
@@ -10,7 +11,7 @@ export const metadata: Metadata = {
 export default function Page() {
   return (
     <Suspense fallback={null}>
-      <PlatformAuditView />
+      <LiveSwitch live={<LivePlatformAudit />} sample={<PlatformAuditView />} />
     </Suspense>
   );
 }
