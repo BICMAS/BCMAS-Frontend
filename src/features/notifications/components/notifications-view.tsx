@@ -9,11 +9,13 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { LoadingSkeleton } from "@/components/shared/loading-skeleton";
 import { PageHeader } from "@/components/shared/page-header";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { useNotificationsStore } from "@/features/notifications/store";
 import type { AppNotification } from "@/features/notifications/types";
 import { cn } from "@/lib/utils";
+import { useSessionStore } from "@/stores/session-store";
 
 const iconMap = {
   assessment: ClipboardCheckIcon,
@@ -117,7 +119,10 @@ function NotificationCard({ item }: { item: AppNotification }) {
 export function NotificationsView() {
   const items = useNotificationsStore((s) => s.items);
   const markAllRead = useNotificationsStore((s) => s.markAllRead);
-  const unread = items.filter((i) => !i.read).length;
+  const live = useNotificationsStore((s) => s.live);
+  const loadLive = useNotificationsStore((s) => s.loadLive);
+  const portal = useSessionStore((s) => s.user.portal);
+  const unread = live ? live.unread : items.filter((i) => !i.read).length;
   const newer = items.filter((i) => i.section === "new");
   const earlier = items.filter((i) => i.section === "earlier");
 
@@ -141,7 +146,16 @@ export function NotificationsView() {
         }
       />
 
-      {items.length === 0 ? (
+      {live?.status === "loading" && items.length === 0 ? (
+        <LoadingSkeleton variant="table" rows={4} />
+      ) : live?.status === "error" && items.length === 0 ? (
+        <div className="rounded-2xl border border-border-slate bg-white p-10 text-center text-sm text-slate-500">
+          <p className="mb-4">{live.error}</p>
+          <Button type="button" variant="secondary" onClick={() => void loadLive(portal)}>
+            Try again
+          </Button>
+        </div>
+      ) : items.length === 0 ? (
         <div className="rounded-2xl border border-border-slate bg-white p-10 text-center text-sm text-slate-500">
           You are all caught up. No notifications.
         </div>

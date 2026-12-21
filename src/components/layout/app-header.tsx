@@ -15,7 +15,7 @@ import { UserMenu } from "@/components/layout/user-menu";
 import { SearchField } from "@/components/shared/search-field";
 import { StatusIndicator } from "@/components/shared/status-indicator";
 import { Button } from "@/components/ui/button";
-import { useNotificationsStore } from "@/features/notifications";
+import { useLiveNotifications, useNotificationsStore } from "@/features/notifications";
 import type { NavigationConfig } from "@/types/navigation";
 import type { MockUser } from "@/types/user";
 import { cn } from "@/lib/utils";
@@ -40,8 +40,9 @@ export function AppHeader({
   className,
 }: AppHeaderProps) {
   const isPlatform = variant === "platform";
+  useLiveNotifications(!isPlatform);
   const unreadCount = useNotificationsStore((s) =>
-    s.items.filter((item) => !item.read).length,
+    s.live ? s.live.unread : s.items.filter((item) => !item.read).length,
   );
 
   if (isPlatform) {
