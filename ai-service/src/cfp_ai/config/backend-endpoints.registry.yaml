@@ -1,8 +1,9 @@
 # CFP AI Service — Backend Endpoint Registry
 #
 # STATUS: every endpoint below is PROPOSED and REQUIRES CONFIRMATION BY THE BACKEND TEAM,
-# except the talent assessment endpoints BCMS has built (BE-060, 061, 063, 067, 068, 069, 072,
-# 073): CONFIRMED, to become available once BCMS deploys them and the contract tests pass.
+# except the endpoints BCMS has built for talent assessment (BE-060, 061, 063, 067, 068, 069,
+# 072, 073) and the skill lookup (BE-022): CONFIRMED, to become available once BCMS deploys them
+# and the contract tests pass.
 # No backend API has been inspected: the frontend repository contains mock services only.
 #
 # This file is loaded by the AI service at startup (BackendEndpointRegistry). It is
@@ -125,7 +126,8 @@ endpoints:
     auth: user_token
     purpose: Direct lookup of a skill's level indicators (grounding)
     used_by: [C2, C4, D2, T1, T3, T4, T5]
-    status: { dev: mocked, staging: proposed, prod: proposed }
+    status: { dev: mocked, staging: confirmed, prod: confirmed }
+    contract_ref: BCMS README, "/api/ai/v1" notes on /skills/:skillId (BCMS branch ai-skill-lookup)
   - id: BE-023
     method: GET
     path: /roles/{role_id}/profile?version={version}
