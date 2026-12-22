@@ -1,11 +1,12 @@
 import type { Metadata } from "next";
 
-import { LdDashboardView } from "@/features/ld";
+import { LiveSwitch } from "@/components/bcms/live-switch";
+import { LdDashboardView, LiveLdDashboard } from "@/features/ld";
 
 export const metadata: Metadata = {
   title: "L&D Dashboard",
 };
 
 export default function Page() {
-  return <LdDashboardView />;
+  return <LiveSwitch live={<LiveLdDashboard />} sample={<LdDashboardView />} />;
 }

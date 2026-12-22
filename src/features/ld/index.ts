@@ -6,3 +6,4 @@ export { LearningCatalogueView } from "@/features/ld/components/learning-catalog
 export { TeamMatrixView } from "@/features/ld/components/team-matrix-view";
 export { TrainingPlanView } from "./components/training-plan-view";
 export { LiveDevelopmentPlan, LiveLearningLibrary, LiveTeamMatrix, LiveTrainingPlan } from "./components/live-learning";
+export { LiveLdDashboard } from "./components/live-ld-dashboard";
