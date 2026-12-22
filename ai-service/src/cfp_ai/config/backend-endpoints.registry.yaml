@@ -1,6 +1,8 @@
 # CFP AI Service — Backend Endpoint Registry
 #
-# STATUS: every endpoint below is PROPOSED and REQUIRES CONFIRMATION BY THE BACKEND TEAM.
+# STATUS: every endpoint below is PROPOSED and REQUIRES CONFIRMATION BY THE BACKEND TEAM,
+# except the talent assessment endpoints BCMS has built (BE-060, 061, 063, 067, 068, 069, 072,
+# 073): CONFIRMED, to become available once BCMS deploys them and the contract tests pass.
 # No backend API has been inspected: the frontend repository contains mock services only.
 #
 # This file is loaded by the AI service at startup (BackendEndpointRegistry). It is
@@ -252,7 +254,8 @@ endpoints:
     auth: user_token  # or candidate_token for T2
     purpose: Assessment, rubric (skill_id + required level), pinned versions
     used_by: [T2, T3, T4]
-    status: { dev: mocked, staging: proposed, prod: proposed }
+    status: { dev: mocked, staging: confirmed, prod: confirmed }
+    contract_ref: BCMS README, "AI Talent Assessment" (BCMS branch talent-assessments)
   - id: BE-061
     method: GET
     path: /talent/assessments/{assessment_id}/responses
@@ -260,7 +263,8 @@ endpoints:
     auth: user_token
     purpose: Submitted responses to score / summarise
     used_by: [T3, T4]
-    status: { dev: mocked, staging: proposed, prod: proposed }
+    status: { dev: mocked, staging: confirmed, prod: confirmed }
+    contract_ref: BCMS README, "AI Talent Assessment" (BCMS branch talent-assessments)
   - id: BE-062
     method: POST
     path: /talent/assessments/{assessment_id}/responses
@@ -276,7 +280,8 @@ endpoints:
     auth: user_token
     purpose: Commit reviewer-confirmed score with score_source
     used_by: [T3]
-    status: { dev: mocked, staging: proposed, prod: proposed }
+    status: { dev: mocked, staging: confirmed, prod: confirmed }
+    contract_ref: BCMS README, "AI Talent Assessment" (BCMS branch talent-assessments)
   - id: BE-064
     method: GET
     path: /talent/library?updated_since={ts}
@@ -308,7 +313,8 @@ endpoints:
     auth: user_token
     purpose: Attach an accepted AI-assisted report to the assessment record
     used_by: [T4]
-    status: { dev: mocked, staging: proposed, prod: proposed }
+    status: { dev: mocked, staging: confirmed, prod: confirmed }
+    contract_ref: BCMS README, "AI Talent Assessment" (BCMS branch talent-assessments)
   - id: BE-068
     method: GET
     path: /talent/assessments/{assessment_id}/items
@@ -316,7 +322,8 @@ endpoints:
     auth: user_token
     purpose: Assessment instrument (questions, keyed SJT options, marking guides, expected indicators) for evidence-based scoring
     used_by: [T3]
-    status: { dev: mocked, staging: proposed, prod: proposed }
+    status: { dev: mocked, staging: confirmed, prod: confirmed }
+    contract_ref: BCMS README, "AI Talent Assessment" (BCMS branch talent-assessments)
 
   - id: BE-069
     method: GET
@@ -325,7 +332,8 @@ endpoints:
     auth: user_token  # or candidate_token
     purpose: Participant view of the assessment instrument (questions, options WITHOUT keys or marking guides)
     used_by: [frontend assessment player]
-    status: { dev: mocked, staging: proposed, prod: proposed }
+    status: { dev: mocked, staging: confirmed, prod: confirmed }
+    contract_ref: BCMS README, "AI Talent Assessment" (BCMS branch talent-assessments)
   - id: BE-072
     method: GET
     path: /me/assessments
@@ -333,7 +341,8 @@ endpoints:
     auth: user_token
     purpose: Assessments assigned to the signed-in employee (status, due date, item count)
     used_by: [frontend assessment player]
-    status: { dev: mocked, staging: proposed, prod: proposed }
+    status: { dev: mocked, staging: confirmed, prod: confirmed }
+    contract_ref: BCMS README, "AI Talent Assessment" (BCMS branch talent-assessments)
   - id: BE-073
     method: POST
     path: /talent/assessments/{assessment_id}/responses
@@ -341,7 +350,8 @@ endpoints:
     auth: user_token  # or candidate_token
     purpose: Participant submits item responses (text, selected option, rating); the backend records them; the AI evaluates later (T3)
     used_by: [frontend assessment player]
-    status: { dev: mocked, staging: proposed, prod: proposed }
+    status: { dev: mocked, staging: confirmed, prod: confirmed }
+    contract_ref: BCMS README, "AI Talent Assessment" (BCMS branch talent-assessments)
 
   # ── Evidence ─────────────────────────────────────────────────────────────
   - id: BE-070

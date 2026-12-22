@@ -1,13 +1,14 @@
 /**
  * Assessment delivery (taking an assessment) — owned by the conventional backend, not the AI
  * service: participants read the instrument WITHOUT answer keys and submit responses to the
- * assessment record. Those endpoints are PROPOSED and not confirmed by the backend team:
+ * assessment record. BCMS provides them (see bcms-assessment-delivery.ts):
  *
  *   BE-072  GET  /me/assessments                                  (assigned assessments)
  *   BE-069  GET  /talent/assessments/{assessment_id}/delivery     (items without keys)
  *   BE-073  POST /talent/assessments/{assessment_id}/responses    (participant responses)
  *
- * `BackendAssessmentDelivery` reports "not connected" instead of pretending; the isolated mock
+ * `BcmsAssessmentDelivery` is used for someone signed in through BCMS. `BackendAssessmentDelivery`
+ * (anyone else outside the mock) reports "not connected" instead of pretending; the isolated mock
  * provides local development data. The AI service then evaluates submitted responses (T3).
  */
 import { AiApiError } from "../api/errors";
@@ -66,7 +67,7 @@ export function isComplete(item: DeliveryItem, response: ItemResponse | undefine
   return Boolean(response.response_text?.trim());
 }
 
-/** Live mode: the backend endpoints are not confirmed, so nothing is called and nothing is faked. */
+/** Not signed in through BCMS: there is no assessment record to call, so nothing is faked. */
 export class BackendAssessmentDelivery implements AssessmentDelivery {
   readonly connected = false;
 

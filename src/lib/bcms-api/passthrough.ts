@@ -92,6 +92,15 @@ const ENDPOINTS: Endpoint[] = [
   endpoint("GET", "manager/team/members/:id/capabilities"),
   endpoint("POST", "manager/team/members/:id/capabilities/verify"),
   endpoint("GET", "me/capabilities"),
+  // AI Talent Assessment: an employee's assessments (BE-072), and HR giving them out
+  endpoint("GET", "me/assessments"),
+  endpoint("GET", "talent/assessments"),
+  endpoint("POST", "talent/assessments"),
+  endpoint("DELETE", "talent/assessments/:id"),
+  endpoint("GET", "talent/assessments/:id/delivery"),
+  endpoint("POST", "talent/assessments/:id/responses"),
+  endpoint("PATCH", "talent/assessments/:id/rubric/:id"),
+  endpoint("POST", "talent/assessments/:id/reports"),
   endpoint("PUT", "me/capabilities"),
   // The employee's own goals, evidence locker and growth timeline
   endpoint("GET", "me/goals"),

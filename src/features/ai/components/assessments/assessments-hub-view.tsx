@@ -12,21 +12,28 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { liveAuthEnabled } from "@/features/authentication/services/live-auth";
+import { useBcms, useCan } from "@/lib/bcms-client/hooks";
+import { useSessionStore } from "@/stores/session-store";
 
 import type { AssessmentDelivery, AssignedAssessment } from "../../delivery";
 import { useAi } from "../../hooks/ai-client-context";
 import { useAiAction } from "../../hooks/use-ai-query";
 import { AiErrorState, AiInlineError, MockModeBanner, StatusBadge } from "../shared/ai-states";
+import { GiveAssessmentButton } from "./give-assessment";
 import { ScoringPanel } from "./scoring-panel";
 import { useAssessmentDelivery } from "./use-delivery";
 
 export function AssessmentsHubView({ delivery: injected }: { delivery?: AssessmentDelivery }) {
   const { client, identity } = useAi();
   const assessor = identity.roles.includes("hr_ld_admin");
+  const live = useSessionStore((s) => liveAuthEnabled() && s.liveUser !== null);
+  const canGive = useCan("assessments.manage");
   return (
     <div className="mx-auto max-w-6xl space-y-8">
       <PageHeader
         title="AI Talent Assessment"
+        actions={live && canGive ? <GiveAssessmentButton /> : null}
         description={
           assessor
             ? "Evaluate submitted assessments with evidence-based AI scoring. Every score traces to your framework's criteria and needs your decision."
@@ -103,6 +110,15 @@ function EvaluatePanel() {
   const [assessmentId, setAssessmentId] = useState("");
   const [view, setView] = useState<ScoringView | null>(null);
   const score = useAiAction((c, id: string) => c.scoreAssessment(id, { rubric_row_ids: null }));
+  // Signed in through BCMS: suggest the submitted assessments, by person and title.
+  const live = useSessionStore((s) => liveAuthEnabled() && s.liveUser !== null);
+  const canView = useCan("assessments.view");
+  const canManage = useCan("assessments.manage");
+  const canSee = canView || canManage;
+  const submitted = useBcms<{ assessments: { id: string; title: string; status: string; employee: { name: string } }[] }>(
+    live && canSee ? "/talent/assessments" : null,
+  );
+  const ready = (submitted.data?.assessments ?? []).filter((a) => a.status === "submitted" || a.status === "reviewed");
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -125,7 +141,22 @@ function EvaluatePanel() {
           <form onSubmit={submit} className="flex flex-wrap items-end gap-3">
             <div className="space-y-1">
               <Label htmlFor="assessment-id">Assessment ID</Label>
-              <Input id="assessment-id" value={assessmentId} onChange={(e) => setAssessmentId(e.target.value)} placeholder="e.g. dev-james" />
+              <Input
+                id="assessment-id"
+                list={ready.length ? "submitted-assessments" : undefined}
+                value={assessmentId}
+                onChange={(e) => setAssessmentId(e.target.value)}
+                placeholder="e.g. dev-james"
+              />
+              {ready.length ? (
+                <datalist id="submitted-assessments">
+                  {ready.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.employee.name}: {a.title} ({a.status})
+                    </option>
+                  ))}
+                </datalist>
+              ) : null}
             </div>
             <Button type="submit" disabled={score.pending || !assessmentId.trim()}>
               {score.pending ? "Evaluating responses…" : "Evaluate"}
