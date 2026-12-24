@@ -9,6 +9,7 @@ const department = z
     name: z.string().trim().min(2).max(80),
     shortName: z.string().trim().min(1).max(40).nullable().optional(),
     isCore: z.boolean().optional(),
+    parentId: id.nullable().optional(),
   })
   .strict();
 export const departmentBody = department;

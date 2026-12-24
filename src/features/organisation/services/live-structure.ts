@@ -16,6 +16,11 @@ export function departmentRecordFrom(department: BcmsDepartment, roles: RoleReco
     roleCount: department.roleCount,
     teamSize: department.teamSize,
     healthPercent: department.healthPercent,
+    parentId: department.parentId,
+    level: department.level,
+    path: department.path,
+    childCount: department.childCount,
+    withSubDepartments: department.withSubDepartments,
     roles: roles
       .filter((role) => role.departmentId === department.id && role.isActive !== false)
       .map((role) => ({

@@ -44,10 +44,47 @@ describe("departments", () => {
   it("lists them, and says why when BCMS refuses", async () => {
     expect(await listDepartments(CONFIG, "tok", asFetch(async () => json({ departments: [DEPARTMENT] })))).toEqual({
       ok: true,
-      departments: [{ id: DEPARTMENT.id, name: "Customer Success", shortName: null, isCore: false, roleCount: 1, teamSize: 4, healthPercent: 50 }],
+      departments: [
+        {
+          id: DEPARTMENT.id,
+          name: "Customer Success",
+          shortName: null,
+          isCore: false,
+          roleCount: 1,
+          teamSize: 4,
+          healthPercent: 50,
+          // A BCMS without sub-departments: every department is top level.
+          parentId: null,
+          level: 1,
+          path: ["Customer Success"],
+          childCount: 0,
+          withSubDepartments: { departments: 1, roleCount: 1, teamSize: 4 },
+        },
+      ],
     });
     expect(await listDepartments(CONFIG, "tok", asFetch(async () => json({}, 403)))).toMatchObject({ ok: false, status: 403 });
     expect(await listDepartments(CONFIG, "tok", asFetch(async () => json({ nothing: true })))).toMatchObject({ ok: false, status: 502 });
+  });
+
+  it("reads where a sub-department sits", async () => {
+    const networks = {
+      ...DEPARTMENT,
+      id: "d2",
+      name: "Networks",
+      parent: { id: "d1", name: "IT Infrastructure" },
+      level: 3,
+      path: ["Technology", "IT Infrastructure", "Networks"],
+      childCount: 2,
+      withSubDepartments: { departments: 3, roleCount: 5, teamSize: 12 },
+    };
+    const result = await listDepartments(CONFIG, "tok", asFetch(async () => json({ departments: [networks] })));
+    expect(result.ok && result.departments[0]).toMatchObject({
+      parentId: "d1",
+      level: 3,
+      path: ["Technology", "IT Infrastructure", "Networks"],
+      childCount: 2,
+      withSubDepartments: { departments: 3, roleCount: 5, teamSize: 12 },
+    });
   });
 
   it("exports the CSV unchanged, byte-order mark included", async () => {
@@ -70,6 +107,14 @@ describe("departments", () => {
     expect((await patchRoute(request("PATCH", { shortName: null, isCore: true }), context("d1"))).status).toBe(200);
     expect(sent(upstream)).toEqual({ url: "https://api.example/api/v1/org/departments/d1", method: "PATCH", body: { shortName: null, isCore: true } });
 
+    // A parent department moves it; null moves it to the top level.
+    upstream.mockClear();
+    expect((await createRoute(request("POST", { name: "Networks", parentId: DEPARTMENT.id }))).status).toBe(201);
+    expect(sent(upstream).body).toEqual({ name: "Networks", parentId: DEPARTMENT.id });
+    upstream.mockClear();
+    expect((await patchRoute(request("PATCH", { parentId: null }), context("d1"))).status).toBe(200);
+    expect(sent(upstream).body).toEqual({ parentId: null });
+
     upstream.mockReset().mockResolvedValue(new Response(null, { status: 204 }));
     const gone = await deleteRoute(request("DELETE"), context("d1"));
     expect(await gone.json()).toEqual({ deleted: true });
@@ -83,6 +128,7 @@ describe("departments", () => {
     expect((await deleteRoute(request("DELETE"), context("../users"))).status).toBe(400);
     expect((await createRoute(request("POST", { name: "" }))).status).toBe(400);
     expect((await patchRoute(request("PATCH", { other: 1 }), context("d1"))).status).toBe(400);
+    expect((await patchRoute(request("PATCH", { parentId: "../x" }), context("d1"))).status).toBe(400);
     jar.get.mockReturnValue(undefined);
     expect((await createRoute(request("POST", { name: "Finance" }))).status).toBe(401);
     expect(upstream).not.toHaveBeenCalled();
