@@ -45,9 +45,9 @@ def registry(env: Environment = Environment.TEST, **status_overrides: str) -> Ba
 def test_registry_loads_proposed_and_confirmed_endpoints() -> None:
     prod = BackendEndpointRegistry.load(REGISTRY_PATH, Environment.PROD)
     assert len(prod.ids()) == 44
-    # BCMS serves 13 of the AI service's reads (available, see test_bcms_contract.py); the frontend's
+    # BCMS serves 16 of the AI service's reads (available, see test_bcms_contract.py); the frontend's
     # writes it has built are confirmed.
-    assert prod.counts() == {"proposed": 24, "confirmed": 7, "available": 13}
+    assert prod.counts() == {"proposed": 21, "confirmed": 7, "available": 16}
     assert {e for e in prod.ids() if prod.is_callable(e)} == {
         "BE-004",
         "BE-010",
@@ -57,6 +57,9 @@ def test_registry_loads_proposed_and_confirmed_endpoints() -> None:
         "BE-023",
         "BE-024",
         "BE-030",
+        "BE-040",
+        "BE-041",
+        "BE-042",
         "BE-050",
         "BE-051",
         "BE-060",
@@ -177,8 +180,8 @@ async def test_http_client_never_calls_unconfirmed_endpoint() -> None:
 
     client = http_client(handler, reg=BackendEndpointRegistry.load(REGISTRY_PATH, Environment.PROD))
     with pytest.raises(BackendError) as err:
-        # BE-041 (learning catalogue) is still proposed: BCMS does not serve it yet.
-        await client.get_catalogue_item(make_principal("james"), "cat-1")
+        # BE-031 (assessment history) is still proposed: BCMS does not serve it yet.
+        await client.get_assessment_history(make_principal("james"), "emp-8721")
     assert err.value.kind == "not_callable"
     assert err.value.to_app_error().code == "backend_dependency_unconfirmed"
 

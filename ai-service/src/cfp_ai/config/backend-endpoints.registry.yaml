@@ -2,8 +2,8 @@
 #
 # STATUS: BCMS serves the AI service's reads under /api/ai/v1. Those it has deployed and that pass
 # the contract test (tests/test_bcms_contract.py, against answers recorded from BCMS's own tests)
-# are AVAILABLE in staging and prod: BE-004, 010, 011, 012, 022, 023, 024, 030, 050, 051, 060, 061
-# and 068. The frontend's writes BCMS has built (BE-052, 053, 063, 067, 069, 072, 073) are
+# are AVAILABLE in staging and prod: BE-004, 010, 011, 012, 022, 023, 024, 030, 040, 041, 042, 050,
+# 051, 060, 061 and 068. The frontend's writes BCMS has built (BE-052, 053, 063, 067, 069, 072, 073) are
 # CONFIRMED. Everything else is PROPOSED and still needs the backend team.
 #
 # This file is loaded by the AI service at startup (BackendEndpointRegistry). It is
@@ -203,7 +203,8 @@ endpoints:
     auth: user_token  # service_token for indexing; user_token for skill-filtered reads (coaching, D3)
     purpose: Index the learning catalogue for RAG; skill-filtered reads for learning recommendations
     used_by: [indexing, C5, D3]
-    status: { dev: mocked, staging: proposed, prod: proposed }
+    status: { dev: mocked, staging: available, prod: available }
+    contract_ref: BCMS README, "/api/ai/v1" (Learning, BE-040 … BE-042)
   - id: BE-041
     method: GET
     path: /learning/catalogue/{item_id}
@@ -211,7 +212,8 @@ endpoints:
     auth: user_token
     purpose: Validate catalogue IDs referenced in drafts
     used_by: [C2, D1, D3, D4, D5]
-    status: { dev: mocked, staging: proposed, prod: proposed }
+    status: { dev: mocked, staging: available, prod: available }
+    contract_ref: BCMS README, "/api/ai/v1" (Learning, BE-040 … BE-042)
   - id: BE-042
     method: GET
     path: /employees/{employee_id}/learning-records
@@ -219,7 +221,8 @@ endpoints:
     auth: user_token
     purpose: Avoid re-recommending completed learning; progress review
     used_by: [D1, D3, D4]
-    status: { dev: mocked, staging: proposed, prod: proposed }
+    status: { dev: mocked, staging: available, prod: available }
+    contract_ref: BCMS README, "/api/ai/v1" (Learning, BE-040 … BE-042)
 
   # ── Development plans ────────────────────────────────────────────────────
   - id: BE-050

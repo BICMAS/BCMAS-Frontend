@@ -98,6 +98,6 @@ uv run ruff check src tests && uv run ruff format --check src tests
 ## Not yet implemented
 
 - 6 of the 18 public capabilities (C4 scenario drafting, D5 cohort pathways, D6 manager recommendations, T2 assessment role-play, T5 evidence analysis, T6 insights). They are declared and report `ai_disabled` until implemented.
-- Most of the backend: BCMS serves 13 of the reads (`available`, checked by `tests/test_bcms_contract.py`). The others are `proposed` and never called, so capabilities that need them report `unavailable`: D1 plan drafting, D3 learning recommendations and D5 cohort pathways need the learning catalogue (BE-040, BE-041); T5 needs evidence (BE-070, BE-071); T6 needs talent insights (BE-066).
+- Most of the backend: BCMS serves 16 of the reads (`available`, checked by `tests/test_bcms_contract.py`). The others are `proposed` and never called, so capabilities that need them report `unavailable`: T5 needs evidence (BE-070, BE-071) and T6 talent insights (BE-066). Optional context such as assessment history (BE-031) and performance summaries (BE-032) is left out of plans until BCMS serves it.
 - Durable shared storage (Postgres and pgvector): memory, the audit log, rate-limit counters, drafts, execution history, LangGraph checkpoints, RAG index. Workflow state can use SQLite (single replica); everything else is in-memory today.
 - Async jobs (ARQ): drafts and reviews run synchronously today. The service-account token (BE-003).
