@@ -24,7 +24,7 @@ import {
   type CreateDepartmentInput,
 } from "@/features/organisation/schemas/department-schema";
 import { createBcmsDepartment, updateBcmsDepartment } from "@/features/organisation/services/bcms-structure";
-import { MAX_DEPARTMENT_LEVEL, subtreeIds, treeOrder } from "@/features/organisation/services/department-tree";
+import { indentedName, MAX_DEPARTMENT_LEVEL, subtreeIds, treeOrder } from "@/features/organisation/services/department-tree";
 import { createDepartment } from "@/features/organisation/services/mock-organisation";
 import type { Department } from "@/features/organisation/types";
 
@@ -145,8 +145,7 @@ export function AddDepartmentDialog({
                     <option value="">None (top level)</option>
                     {parents.map((d) => (
                       <option key={d.id} value={d.id}>
-                        {"\u00a0\u00a0".repeat((d.level ?? 1) - 1)}
-                        {d.name}
+                        {indentedName(d.name, (d.level ?? 1) - 1)}
                       </option>
                     ))}
                   </NativeSelect>

@@ -34,7 +34,8 @@ type CreateRoleDialogProps = {
   /** Sample roles only. */
   onCreated?: (role: RoleRecord) => void;
   /** BCMS's departments: the role is then saved to BCMS. */
-  liveDepartments?: ReadonlyArray<{ id: string; name: string }>;
+  /** `label` is the name indented under its parent department. */
+  liveDepartments?: ReadonlyArray<{ id: string; name: string; label?: string }>;
   /** Which BCMS role was saved (null when BCMS does not say). */
   onSaved?: (id: string | null) => void;
   /** The BCMS role being edited; a new one is added without it. Give the dialog a `key` per role. */
@@ -139,7 +140,7 @@ export function CreateRoleDialog({
                   <option value="">Select department</option>
                   {departments.map((dept) => (
                     <option key={dept.id} value={dept.id}>
-                      {dept.name}
+                      {"label" in dept && dept.label ? dept.label : dept.name}
                     </option>
                   ))}
                 </select>

@@ -141,7 +141,7 @@ function NewCycleDialog({ mode, onClose, onDone }: { mode: "create" | "schedule"
           <option value="all">Entire organisation</option>
           {departments.map((d) => (
             <option key={d.id} value={d.id}>
-              {d.name}
+              {d.label}
             </option>
           ))}
         </NativeSelect>

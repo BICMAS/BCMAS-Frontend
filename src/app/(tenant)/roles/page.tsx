@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { PageSuspense } from "@/components/shared/page-suspense";
 import { LiveProblem } from "@/features/organisation/components/live-problem";
 import { loadLiveStructure } from "@/features/organisation/services/live-structure";
+import { indentedDepartments } from "@/features/organisation/services/department-tree";
 import { listRoles, RolesDirectoryView } from "@/features/roles";
 
 export const metadata: Metadata = {
@@ -39,7 +40,7 @@ async function RolesDirectory({ searchParams }: { searchParams: SearchParams }) 
   const live = await loadLiveStructure();
   if (live && !live.ok) return <LiveProblem title="Roles Directory" path="/roles" problem={live} />;
   if (live) {
-    const departments = live.departments.map(({ id, name }) => ({ id, name }));
+    const departments = indentedDepartments(live.departments).map(({ id, name, label }) => ({ id, name, label }));
     return <RolesDirectoryView initialRoles={live.roles} initialStatus={initialStatus} liveDepartments={departments} />;
   }
   const roles = await listRoles();

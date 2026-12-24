@@ -4,6 +4,7 @@ import { notFound, redirect } from "next/navigation";
 import { getRole, RoleDetailView } from "@/features/roles";
 import { loadLiveRole } from "@/features/roles/services/live-role";
 import { loadLiveStructure } from "@/features/organisation/services/live-structure";
+import { indentedDepartments } from "@/features/organisation/services/department-tree";
 import { PageSuspense } from "@/components/shared/page-suspense";
 
 export const metadata: Metadata = {
@@ -33,7 +34,7 @@ async function RoleDetailPageContent({ params }: PageProps) {
   if (live) {
     if (live.ok) {
       const structure = await loadLiveStructure();
-      const departments = structure?.ok ? structure.departments.map(({ id, name }) => ({ id, name })) : [];
+      const departments = structure?.ok ? indentedDepartments(structure.departments).map(({ id, name, label }) => ({ id, name, label })) : [];
       const departmentName = departments.find((d) => d.id === live.role.departmentId)?.name ?? live.role.departmentName;
       return <RoleDetailView role={{ ...live.role, departmentName }} liveDepartments={departments} />;
     }

@@ -106,7 +106,7 @@ export function LiveEmployeesView() {
           <option value="">All departments</option>
           {departments.map((d) => (
             <option key={d.id} value={d.id}>
-              {d.name}
+              {d.label}
             </option>
           ))}
         </NativeSelect>

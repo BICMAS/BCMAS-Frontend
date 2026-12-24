@@ -15,6 +15,7 @@ import { downloadText } from "@/features/capability/use-capability";
 import { query } from "@/lib/bcms-client";
 import { useBcms, type BcmsResource } from "@/lib/bcms-client/hooks";
 import { LEVEL_NAMES } from "@/lib/bcms-client/levels";
+import { indentedDepartments } from "@/features/organisation/services/department-tree";
 import { downloadWorkbookSheets } from "@/lib/spreadsheet";
 import { cn } from "@/lib/utils";
 import { useSessionStore } from "@/stores/session-store";
@@ -35,7 +36,7 @@ import {
 import { AMBER, DEEP, GRID, Kpi, LIME, NAVY, Panel, pct, plural, TICK } from "./executive-insights-view";
 import { LearningReportScreen, type LearningReport } from "./learning-report-view";
 
-type Departments = { departments: { id: string; name: string }[] };
+type Departments = { departments: { id: string; name: string; parent?: { id: string } | null }[] };
 
 const SHOWN_GAPS = 5;
 const people = (n: number) => `${n.toLocaleString()} ${n === 1 ? "person" : "people"}`;
@@ -70,13 +71,13 @@ function usePeriod() {
 
 function DepartmentSelect({ value, onChange }: { value: string; onChange: (id: string) => void }) {
   const departments = useBcms<Departments>("/org/departments");
-  const list = departments.data?.departments ?? [];
+  const list = useMemo(() => indentedDepartments(departments.data?.departments ?? []), [departments.data]);
   return (
     <select aria-label="Department" className={SELECT} value={value} onChange={(e) => onChange(e.target.value)}>
       <option value="">All departments</option>
       {list.map((d) => (
         <option key={d.id} value={d.id}>
-          {d.name}
+          {d.label}
         </option>
       ))}
     </select>
