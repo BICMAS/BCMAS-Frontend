@@ -222,7 +222,8 @@ endpoints:
     auth: user_token
     purpose: Active plans as context
     used_by: [D1, D6]
-    status: { dev: mocked, staging: proposed, prod: proposed }
+    status: { dev: mocked, staging: confirmed, prod: confirmed }
+    contract_ref: BCMS README, "Development plans from the AI" (GET /api/ai/v1/development-plans?employee_id=)
   - id: BE-051
     method: GET
     path: /development-plans/{plan_id}
@@ -230,7 +231,8 @@ endpoints:
     auth: user_token
     purpose: Plan to review
     used_by: [D4]
-    status: { dev: mocked, staging: proposed, prod: proposed }
+    status: { dev: mocked, staging: confirmed, prod: confirmed }
+    contract_ref: BCMS README, "Development plans from the AI" (GET /api/ai/v1/development-plans/:id)
   - id: BE-052
     method: POST
     path: /development-plans
@@ -238,7 +240,8 @@ endpoints:
     auth: user_token
     purpose: Commit an accepted plan / cohort draft (with source provenance)
     used_by: [D1, D5]
-    status: { dev: mocked, staging: proposed, prod: proposed }
+    status: { dev: mocked, staging: confirmed, prod: confirmed }
+    contract_ref: BCMS README, "Development plans from the AI" (POST /api/v1/development-plans; one employee's plan, not cohort drafts)
   - id: BE-053
     method: PATCH
     path: /development-plans/{plan_id}
@@ -246,7 +249,8 @@ endpoints:
     auth: user_token
     purpose: Commit an accepted plan adjustment
     used_by: [D4]
-    status: { dev: mocked, staging: proposed, prod: proposed }
+    status: { dev: mocked, staging: confirmed, prod: confirmed }
+    contract_ref: BCMS README, "Development plans from the AI" (PATCH /api/v1/development-plans/:id)
 
   # ── Talent assessment ────────────────────────────────────────────────────
   - id: BE-060
