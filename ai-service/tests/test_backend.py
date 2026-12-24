@@ -45,8 +45,9 @@ def registry(env: Environment = Environment.TEST, **status_overrides: str) -> Ba
 def test_registry_loads_proposed_and_confirmed_endpoints() -> None:
     prod = BackendEndpointRegistry.load(REGISTRY_PATH, Environment.PROD)
     assert len(prod.ids()) == 44
-    # BCMS has built the talent assessment endpoints and the skill lookup; nothing is callable yet.
-    assert prod.counts() == {"proposed": 35, "confirmed": 9}
+    # BCMS has built the talent assessment endpoints, the skill lookup and development plans;
+    # nothing is callable yet.
+    assert prod.counts() == {"proposed": 31, "confirmed": 13}
     assert not any(prod.is_callable(e) for e in prod.ids())
 
 

@@ -190,6 +190,9 @@ const ENDPOINTS: Endpoint[] = [
   endpoint("PATCH", "training-plan/:id"),
   endpoint("GET", "development-plans"),
   endpoint("GET", "development-plans/:id"),
+  // Saving an approved AI development plan (BE-052) and approved changes to it (BE-053)
+  endpoint("POST", "development-plans"),
+  endpoint("PATCH", "development-plans/:id"),
   // Organisation insights (reports.view and the Reports feature)
   endpoint("GET", "insights/overview"),
   endpoint("GET", "insights/gaps"),
