@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DepartmentsWorkspace } from "@/features/organisation/components/departments-workspace";
-import { ancestorsOf, childrenOf, subtreeIds, treeOrder } from "@/features/organisation/services/department-tree";
+import { ancestorsOf, childrenOf, indentedDepartments, subtreeIds, treeOrder } from "@/features/organisation/services/department-tree";
 import type { Department } from "@/features/organisation/types";
 
 const refresh = vi.fn();
@@ -55,6 +55,16 @@ describe("department tree", () => {
     expect(ancestorsOf(departments, "net").map((d) => d.id)).toEqual(["tech", "infra"]);
     expect(childrenOf(departments, "tech").map((d) => d.id)).toEqual(["apps", "infra"]);
     expect([...subtreeIds(departments, "tech")].sort()).toEqual(["apps", "infra", "net", "tech"]);
+  });
+
+  it("indents dropdown labels, from BCMS's parent or the app's parentId", () => {
+    const fromBcms = indentedDepartments([
+      { id: "net", name: "Networks", parent: { id: "infra" } },
+      { id: "tech", name: "Technology", parent: null },
+      { id: "infra", name: "IT Infrastructure", parent: { id: "tech" } },
+    ]);
+    expect(fromBcms.map((d) => d.label)).toEqual(["Technology", "\u00a0\u00a0\u00a0IT Infrastructure", "\u00a0".repeat(6) + "Networks"]);
+    expect(indentedDepartments(departments).map((d) => d.label.trim())).toEqual(["Finance", "Technology", "Applications", "IT Infrastructure", "Networks"]);
   });
 });
 

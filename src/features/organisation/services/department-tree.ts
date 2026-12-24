@@ -62,3 +62,20 @@ export function subtreeIds(departments: Node[], id: string): Set<string> {
   }
   return ids;
 }
+
+/** Three non-breaking spaces per level: plain spaces would collapse in an <option>. */
+const INDENT = "\u00a0\u00a0\u00a0";
+
+/** A department's name indented by how deep it sits, for <option> lists. */
+export const indentedName = (name: string, depth: number) => INDENT.repeat(Math.max(0, depth)) + name;
+
+type Listed = { id: string; name: string; parentId?: string | null; parent?: { id: string } | null };
+
+/**
+ * Departments in tree order, each with `label`: its name indented under its parent. Takes BCMS's
+ * `/org/departments` items (`parent: { id }`) or the app's records (`parentId`).
+ */
+export function indentedDepartments<T extends Listed>(departments: readonly T[]): (T & { label: string })[] {
+  const nodes = departments.map((d) => ({ ...d, parentId: d.parentId ?? d.parent?.id ?? null }));
+  return treeOrder(nodes).map((d) => ({ ...d, label: indentedName(d.name, ancestorsOf(nodes, d.id).length) }));
+}

@@ -37,6 +37,23 @@ afterEach(() => {
 });
 
 describe("Employees from BCMS", () => {
+  it("lists sub-departments under their parent in the department filter", async () => {
+    fakeBcms({
+      ...LISTS,
+      "GET /org/departments": {
+        departments: [
+          { id: "d3", name: "Networks", parent: { id: "d2", name: "IT" } },
+          { id: "d1", name: "Finance", parent: null },
+          { id: "d2", name: "IT", parent: null },
+        ],
+      },
+    });
+    render(<LiveEmployeesView />);
+    const filter = screen.getByRole("combobox", { name: "Department" }) as HTMLSelectElement;
+    await waitFor(() => expect(filter.options).toHaveLength(4));
+    expect([...filter.options].map((o) => o.textContent)).toEqual(["All departments", "Finance", "IT", "\u00a0\u00a0\u00a0Networks"]);
+  });
+
   it("adds an employee, and checks the form first", async () => {
     const bcms = fakeBcms({ ...LISTS, "POST /employees": { employee: ADA } });
     render(<LiveEmployeesView />);

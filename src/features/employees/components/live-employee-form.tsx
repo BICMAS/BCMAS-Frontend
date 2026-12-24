@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 
 import { FormDialog } from "@/components/bcms/dialogs";
 import { NativeSelect } from "@/components/bcms/parts";
@@ -11,9 +11,15 @@ import { query } from "@/lib/bcms-client";
 import { useBcms, useBcmsAction, useDebounced } from "@/lib/bcms-client/hooks";
 import type { Employee, EmployeeInput, EmployeeList, JobRoleSummary, Named } from "@/lib/bcms-client/types";
 
+import { indentedDepartments } from "@/features/organisation/services/department-tree";
+
 import type { Outcome } from "../services/bcms-employees";
 
-export const useDepartments = () => useBcms<{ departments: Named[] }>("/org/departments").data?.departments ?? [];
+/** BCMS's departments in tree order, each `label` indented under its parent, for dropdowns. */
+export function useDepartments() {
+  const list = useBcms<{ departments: (Named & { parent?: { id: string } | null })[] }>("/org/departments").data?.departments;
+  return useMemo(() => indentedDepartments(list ?? []), [list]);
+}
 export const useJobRoles = () => useBcms<{ jobRoles: JobRoleSummary[] }>("/job-roles").data?.jobRoles ?? [];
 
 /** Finds a current employee by name, email or employee ID. */
@@ -132,7 +138,7 @@ export function EmployeeFormDialog({
             <option value="">Not set</option>
             {departments.map((d) => (
               <option key={d.id} value={d.id}>
-                {d.name}
+                {d.label}
               </option>
             ))}
           </NativeSelect>

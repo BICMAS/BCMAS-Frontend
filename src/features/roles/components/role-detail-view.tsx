@@ -30,7 +30,8 @@ import { cn } from "@/lib/utils";
 type RoleDetailViewProps = {
   role: RoleRecord;
   /** BCMS's departments, when the role is BCMS's. BCMS keeps no profile history, so that is left out. */
-  liveDepartments?: ReadonlyArray<{ id: string; name: string }>;
+  /** `label` is the name indented under its parent department. */
+  liveDepartments?: ReadonlyArray<{ id: string; name: string; label?: string }>;
 };
 
 export function RoleDetailView({ role, liveDepartments }: RoleDetailViewProps) {

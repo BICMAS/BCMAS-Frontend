@@ -62,7 +62,8 @@ type RolesDirectoryViewProps = {
   /** Pre-selected status filter, e.g. from `/roles?status=approved`. */
   initialStatus?: string;
   /** BCMS's departments. With them the roles are BCMS's too: changes are saved there and the page reloads its data. */
-  liveDepartments?: ReadonlyArray<{ id: string; name: string }>;
+  /** `label` is the name indented under its parent department. */
+  liveDepartments?: ReadonlyArray<{ id: string; name: string; label?: string }>;
 };
 
 export function RolesDirectoryView({
@@ -396,7 +397,7 @@ export function RolesDirectoryView({
               <option value="all">All Departments</option>
               {(liveDepartments ?? SAMPLE_DEPARTMENTS).map((d) => (
                 <option key={d.id} value={d.id}>
-                  {d.name}
+                  {"label" in d && d.label ? d.label : d.name}
                 </option>
               ))}
             </select>
