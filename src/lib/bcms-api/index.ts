@@ -1474,9 +1474,19 @@ export type BcmsDepartment = {
   roleCount: number;
   teamSize: number;
   healthPercent: number;
+  /** The department it sits under; null at the top level. */
+  parentId: string | null;
+  /** 1 at the top level, 2 for its sub-departments, and so on (BCMS allows 5). */
+  level: number;
+  /** Names from the top level down to this department. */
+  path: string[];
+  childCount: number;
+  /** Totals for the department and everything under it. */
+  withSubDepartments: { departments: number; roleCount: number; teamSize: number };
 };
 
-export type DepartmentInput = { name: string; shortName?: string | null; isCore?: boolean };
+/** `parentId: null` moves a department to the top level. */
+export type DepartmentInput = { name: string; shortName?: string | null; isCore?: boolean; parentId?: string | null };
 export type DepartmentsResult = { ok: true; departments: BcmsDepartment[] } | OrgFailure;
 /** The department is null when BCMS saved it but did not return it. */
 export type DepartmentResult = { ok: true; department: BcmsDepartment | null } | OrgFailure;
@@ -1495,6 +1505,25 @@ export function departmentFrom(value: unknown): BcmsDepartment | null {
     roleCount: count(value.roleCount),
     teamSize: count(value.teamSize),
     healthPercent: percentOf(value.healthPercent),
+    ...treeOf(value, name),
+  };
+}
+
+/** Where a department sits. BCMS before sub-departments sent none of this: every department is then top level. */
+function treeOf(value: Record<string, unknown>, name: string): Pick<BcmsDepartment, "parentId" | "level" | "path" | "childCount" | "withSubDepartments"> {
+  const parentId = isObject(value.parent) ? text(value.parent.id) : text(value.parentId);
+  const path = Array.isArray(value.path) && value.path.every((p) => typeof p === "string") && value.path.length ? (value.path as string[]) : [name];
+  const totals = isObject(value.withSubDepartments) ? value.withSubDepartments : null;
+  return {
+    parentId,
+    level: typeof value.level === "number" && value.level >= 1 ? Math.floor(value.level) : path.length,
+    path,
+    childCount: count(value.childCount),
+    withSubDepartments: {
+      departments: totals ? count(totals.departments) || 1 : 1,
+      roleCount: totals ? count(totals.roleCount) : count(value.roleCount),
+      teamSize: totals ? count(totals.teamSize) : count(value.teamSize),
+    },
   };
 }
 

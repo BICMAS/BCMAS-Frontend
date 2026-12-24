@@ -7,7 +7,9 @@ import {
   BanIcon,
   BriefcaseIcon,
   CloudIcon,
+  ChevronRightIcon,
   CodeIcon,
+  CornerDownRightIcon,
   DatabaseIcon,
   DownloadIcon,
   Loader2Icon,
@@ -44,6 +46,7 @@ import { AddDepartmentDialog } from "@/features/organisation/components/add-depa
 import { ConfirmDialog, type Confirmation } from "@/features/organisation/components/confirm-dialog";
 import { RoleStatusBadge } from "@/features/organisation/components/role-status-badge";
 import { deleteBcmsDepartment, downloadBcmsDepartments, updateBcmsJobRole } from "@/features/organisation/services/bcms-structure";
+import { ancestorsOf, childrenOf, MAX_DEPARTMENT_LEVEL, treeOrder } from "@/features/organisation/services/department-tree";
 import {
   deactivateRole,
   exportDepartments,
@@ -74,10 +77,12 @@ export function DepartmentsWorkspace({
 }: DepartmentsWorkspaceProps) {
   const router = useRouter();
   const [sampleDepartments, setDepartments] = useState(initialDepartments);
-  const departments = live ? initialDepartments : sampleDepartments;
+  // BCMS departments in tree order: each followed by its sub-departments.
+  const departments = useMemo(() => (live ? treeOrder(initialDepartments) : sampleDepartments), [live, initialDepartments, sampleDepartments]);
+  const [subParent, setSubParent] = useState<Department | null>(null);
   const [editing, setEditing] = useState<Department | null>(null);
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
-  const [selectedId, setSelectedId] = useState(initialDepartments[0]?.id ?? "");
+  const [selectedId, setSelectedId] = useState(departments[0]?.id ?? "");
   const [query, setQuery] = useState("");
   const [exporting, setExporting] = useState(false);
   const [createOpen, setCreateOpen] = useState(openCreateOnMount);
@@ -96,6 +101,9 @@ export function DepartmentsWorkspace({
     filtered[0] ??
     departments.find((d) => d.id === selectedId) ??
     null;
+  const searching = query.trim() !== "";
+  const ancestors = selected && live ? ancestorsOf(departments, selected.id) : [];
+  const subDepartments = selected && live ? childrenOf(departments, selected.id) : [];
 
   const onExport = async () => {
     setExporting(true);
@@ -224,11 +232,15 @@ export function DepartmentsWorkspace({
             ) : (
               filtered.map((dept) => {
                 const active = selected?.id === dept.id;
+                // Indented under its parent; a search shows the path instead, as parents may be filtered out.
+                const depth = searching ? 0 : Math.min((dept.level ?? 1) - 1, MAX_DEPARTMENT_LEVEL - 1);
+                const within = (dept.path ?? []).slice(0, -1);
                 return (
                   <button
                     key={dept.id}
                     type="button"
                     onClick={() => setSelectedId(dept.id)}
+                    style={depth ? { paddingLeft: `${20 + depth * 16}px` } : undefined}
                     className={cn(
                       "w-full cursor-pointer p-5 text-left transition-all",
                       active
@@ -236,8 +248,14 @@ export function DepartmentsWorkspace({
                         : "border-l-4 border-l-transparent hover:bg-slate-50",
                     )}
                   >
+                    {searching && within.length ? (
+                      <p className="mb-1 text-[10px] font-semibold text-slate-400">{within.join(" › ")}</p>
+                    ) : null}
                     <div className="mb-3 flex items-start justify-between gap-2">
-                      <h3 className="font-bold text-navy">{dept.name}</h3>
+                      <h3 className="flex items-center gap-1.5 font-bold text-navy">
+                        {depth ? <CornerDownRightIcon className="size-3.5 shrink-0 text-slate-300" aria-hidden /> : null}
+                        {dept.name}
+                      </h3>
                       {dept.tag === "core" ? (
                         <Badge
                           variant="success"
@@ -279,6 +297,11 @@ export function DepartmentsWorkspace({
                         </p>
                       </div>
                     </div>
+                    {dept.childCount ? (
+                      <p className="mt-2 text-xs text-slate-500">
+                        {dept.childCount} sub-department{dept.childCount === 1 ? "" : "s"}
+                      </p>
+                    ) : null}
                   </button>
                 );
               })
@@ -296,6 +319,19 @@ export function DepartmentsWorkspace({
             <>
               <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                 <div>
+                  {ancestors.length ? (
+                    <nav aria-label="Where this department sits" className="mb-1 flex flex-wrap items-center gap-1 text-xs text-slate-500">
+                      {ancestors.map((a) => (
+                        <span key={a.id} className="flex items-center gap-1">
+                          <button type="button" className="font-semibold hover:text-navy hover:underline" onClick={() => setSelectedId(a.id)}>
+                            {a.name}
+                          </button>
+                          <ChevronRightIcon className="size-3" aria-hidden />
+                        </span>
+                      ))}
+                      <span className="font-semibold text-navy">{selected.name}</span>
+                    </nav>
+                  ) : null}
                   <h3 className="text-xl font-bold text-navy">
                     Roles in {selected.name}
                   </h3>
@@ -310,6 +346,16 @@ export function DepartmentsWorkspace({
                       <Button type="button" variant="secondary" onClick={() => setEditing(selected)}>
                         <PenIcon className="size-4" aria-hidden />
                         Edit
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        disabled={(selected.level ?? 1) >= MAX_DEPARTMENT_LEVEL}
+                        title={(selected.level ?? 1) >= MAX_DEPARTMENT_LEVEL ? `Departments can be nested ${MAX_DEPARTMENT_LEVEL} levels deep` : undefined}
+                        onClick={() => setSubParent(selected)}
+                      >
+                        <PlusIcon className="size-4" aria-hidden />
+                        Add Sub-department
                       </Button>
                       <Button type="button" variant="secondary" onClick={() => askToDelete(selected)}>
                         <Trash2Icon className="size-4" aria-hidden />
@@ -329,6 +375,41 @@ export function DepartmentsWorkspace({
                   </Link>
                 </div>
               </div>
+
+              {subDepartments.length ? (
+                <section aria-labelledby="sub-departments" className="mb-6 rounded-xl border border-border-slate bg-white p-5 shadow-sm">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <h4 id="sub-departments" className="text-sm font-bold tracking-wider text-navy uppercase">
+                      Sub-departments
+                    </h4>
+                    {selected.withSubDepartments ? (
+                      <p className="text-xs text-slate-500">
+                        Including sub-departments: {selected.withSubDepartments.roleCount} role{selected.withSubDepartments.roleCount === 1 ? "" : "s"},{" "}
+                        {selected.withSubDepartments.teamSize} {selected.withSubDepartments.teamSize === 1 ? "person" : "people"}
+                      </p>
+                    ) : null}
+                  </div>
+                  <ul className="mt-3 flex flex-wrap gap-2">
+                    {subDepartments.map((d) => (
+                      <li key={d.id}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setQuery("");
+                            setSelectedId(d.id);
+                          }}
+                          className="rounded-lg border border-border-slate px-3 py-1.5 text-sm font-semibold text-navy hover:bg-slate-50"
+                        >
+                          {d.name}
+                          <span className="ml-2 text-xs font-normal text-slate-500">
+                            {d.roleCount} role{d.roleCount === 1 ? "" : "s"} · {d.teamSize} {d.teamSize === 1 ? "person" : "people"}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ) : null}
 
               {selected.roles.length === 0 ? (
                 <EmptyState
@@ -416,6 +497,7 @@ export function DepartmentsWorkspace({
         open={createOpen}
         onOpenChange={setCreateOpen}
         live={live}
+        departments={live ? departments : []}
         onSaved={(id) => {
           if (id) setSelectedId(id);
           router.refresh();
@@ -435,7 +517,26 @@ export function DepartmentsWorkspace({
           }}
           live
           department={editing}
+          departments={departments}
           onSaved={() => router.refresh()}
+          onCreated={() => {}}
+        />
+      ) : null}
+
+      {subParent ? (
+        <AddDepartmentDialog
+          key={`sub-${subParent.id}`}
+          open
+          onOpenChange={(open) => {
+            if (!open) setSubParent(null);
+          }}
+          live
+          departments={departments}
+          parentId={subParent.id}
+          onSaved={(id) => {
+            if (id) setSelectedId(id);
+            router.refresh();
+          }}
           onCreated={() => {}}
         />
       ) : null}

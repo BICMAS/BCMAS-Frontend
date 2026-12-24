@@ -52,6 +52,13 @@ export type Department = {
   teamSize: number;
   healthPercent: number;
   roles: DepartmentRole[];
+  /** Where a BCMS department sits among sub-departments; the sample departments leave these out. */
+  parentId?: string | null;
+  level?: number;
+  path?: string[];
+  childCount?: number;
+  /** Totals for the department and everything under it. */
+  withSubDepartments?: { departments: number; roleCount: number; teamSize: number };
 };
 
 export type OrgChartNode = {
