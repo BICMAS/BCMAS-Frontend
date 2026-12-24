@@ -1,0 +1,78 @@
+"""BCMS's /api/ai/v1 answers against the DTOs the HTTP backend client validates.
+
+``fixtures/bcms_ai_answers.jsonl`` holds answers recorded from BCMS's own tests (see
+``fixtures/capture_bcms_ai.mjs``). Every endpoint the AI service calls and the registry marks
+``available`` in prod must have at least one recorded answer here, and every answer must validate,
+so an endpoint is only switched on once BCMS's real output is known to fit.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+import pytest
+from pydantic import BaseModel
+
+from cfp_ai.integrations.backend import dto
+from cfp_ai.integrations.backend.registry import BackendEndpointRegistry
+from cfp_ai.settings import DEFAULT_CONFIG_DIR, Environment
+
+ANSWERS = Path(__file__).parent / "fixtures" / "bcms_ai_answers.jsonl"
+REGISTRY_PATH = DEFAULT_CONFIG_DIR / "backend-endpoints.registry.yaml"
+
+# Path pattern (after /api/ai/v1), endpoint, DTO, and whether BCMS answers a { items } page.
+ROUTES: list[tuple[str, str, type[BaseModel], bool]] = [
+    (r"/me", "BE-004", dto.MeDTO, False),
+    (r"/employees/[^/]+", "BE-010", dto.EmployeeDTO, False),
+    (r"/managers/[^/]+/direct-reports", "BE-011", dto.DirectReportDTO, True),
+    (r"/org/units", "BE-012", dto.OrgUnitDTO, True),
+    (r"/skills/[^/]+", "BE-022", dto.SkillDTO, False),
+    (r"/roles/[^/]+/profile", "BE-023", dto.RoleProfileDTO, False),
+    (r"/roles/[^/]+", "BE-024", dto.RoleDTO, False),
+    (r"/employees/[^/]+/capabilities", "BE-030", dto.CapabilityLevelDTO, True),
+    (r"/development-plans", "BE-050", dto.DevelopmentPlanDTO, True),
+    (r"/development-plans/[^/]+", "BE-051", dto.DevelopmentPlanDTO, False),
+    (r"/talent/assessments/[^/]+", "BE-060", dto.TalentAssessmentDTO, False),
+    (r"/talent/assessments/[^/]+/responses", "BE-061", dto.AssessmentResponseDTO, True),
+    (r"/talent/assessments/[^/]+/items", "BE-068", dto.AssessmentItemDTO, True),
+]
+
+
+def _answers() -> list[dict[str, Any]]:
+    return [json.loads(line) for line in ANSWERS.read_text().splitlines() if line.strip()]
+
+
+def _route(path: str) -> tuple[str, type[BaseModel], bool]:
+    bare = path.split("?")[0]
+    for pattern, endpoint_id, model, is_list in ROUTES:
+        if re.fullmatch(pattern, bare):
+            return endpoint_id, model, is_list
+    raise AssertionError(f"no DTO for recorded path {bare}")
+
+
+@pytest.mark.parametrize("answer", _answers(), ids=lambda a: a["path"].split("?")[0])
+def test_recorded_bcms_answer_fits_the_dto(answer: dict[str, Any]) -> None:
+    endpoint_id, model, is_list = _route(answer["path"])
+    body = answer["body"]
+    if is_list:
+        assert isinstance(body, dict) and isinstance(body.get("items"), list), f"{endpoint_id}: not a page"
+        assert "next_cursor" in body, f"{endpoint_id}: page without next_cursor"
+        for item in body["items"]:
+            model.model_validate(item)
+    else:
+        model.model_validate(body)
+
+
+def test_every_available_read_has_a_recorded_answer() -> None:
+    prod = BackendEndpointRegistry.load(REGISTRY_PATH, Environment.PROD)
+    recorded = {_route(a["path"])[0] for a in _answers()}
+    available = set()
+    for endpoint_id in prod.ids():
+        entry = prod.entry(endpoint_id)
+        if entry is not None and entry.caller == "ai_service" and prod.status(endpoint_id) == "available":
+            available.add(endpoint_id)
+    assert available, "nothing is available in prod"
+    assert available <= recorded, f"available without a recorded BCMS answer: {sorted(available - recorded)}"

@@ -161,3 +161,26 @@ def test_settings_require_introspect_url() -> None:
             auth_mode=AuthMode.INTROSPECT,
             introspect_url="http://bcms.example.com/api/v1/auth/me",
         )
+
+
+async def test_ai_features_follow_the_organisations_plan() -> None:
+    verifier, _ = _verifier(
+        _me(
+            {
+                "id": "u1",
+                "role": {"name": "HRBP"},
+                "organisation": {
+                    "id": "org-1",
+                    "features": ["ld_library", "assessments", "talent_assessment"],
+                },
+            }
+        )
+    )
+    principal = await verifier.verify(_token())
+    # ld_library unlocks development plans and talent_assessment the talent agents; no coaching here.
+    assert principal.entitlements == frozenset({"ai_dev_plans", "ai_talent_assessment"})
+
+
+async def test_an_organisation_with_no_features_gets_no_ai() -> None:
+    verifier, _ = _verifier(_me({"id": "u1", "organisation": {"id": "org-1", "features": []}}))
+    assert (await verifier.verify(_token())).entitlements == frozenset()

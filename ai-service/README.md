@@ -62,6 +62,10 @@ OpenAPI docs: http://localhost:8000/docs (dev/test only).
 
 To use a real model, set `CFP_AI_LLM_DEFAULT_PROVIDER=anthropic` and `ANTHROPIC_API_KEY`. For OpenAI, set `CFP_AI_LLM_DEFAULT_PROVIDER=openai`, `OPENAI_API_KEY` and `CFP_AI_OPENAI_DEFAULT_MODEL` (there is deliberately no default OpenAI model).
 
+### Against BCMS (Railway)
+
+`.env.production.example` is set up for BCMS on Railway: sign-ins are checked with BCMS's `GET /api/v1/auth/me` (`CFP_AI_AUTH_MODE=introspect`), reads go to `https://bcms-backend.up.railway.app/api/ai/v1` with the user's own token, and each organisation's BCMS features decide its AI features. Build the image without `KEEP_MOCK_BACKEND`, set `CFP_AI_ENV=prod`, and remove `CFP_AI_DEV_JWT_SECRET`: the service refuses to start in prod with dev tokens, the mock backend or the fake model. The app needs `AI_SERVICE_URL` pointing at this service, and no `AI_DEV_AUTH`.
+
 ### Docker
 
 Deployment, environment variables and operations: `docs/ai/DEPLOYMENT_GUIDE.md`, `docs/ai/ENVIRONMENT_SETUP.md`, `docs/ai/AI_OPERATIONS_GUIDE.md`. Production template: `.env.production.example`. Kubernetes and alert rules: `deploy/`.
@@ -94,7 +98,6 @@ uv run ruff check src tests && uv run ruff format --check src tests
 ## Not yet implemented
 
 - 6 of the 18 public capabilities (C4 scenario drafting, D5 cohort pathways, D6 manager recommendations, T2 assessment role-play, T5 evidence analysis, T6 insights). They are declared and report `ai_disabled` until implemented.
-- A connection to the real backend: no backend API documentation has been received, so every endpoint is `proposed` outside dev/test and is never called (see BACKEND_INTEGRATION_SPEC.md §11–§12, and `python -m cfp_ai.integrations.backend.openapi_check` for when the OpenAPI arrives).
+- Most of the backend: BCMS serves 13 of the reads (`available`, checked by `tests/test_bcms_contract.py`). The others are `proposed` and never called, so capabilities that need them report `unavailable`: D1 plan drafting, D3 learning recommendations and D5 cohort pathways need the learning catalogue (BE-040, BE-041); T5 needs evidence (BE-070, BE-071); T6 needs talent insights (BE-066).
 - Durable shared storage (Postgres and pgvector): memory, the audit log, rate-limit counters, drafts, execution history, LangGraph checkpoints, RAG index. Workflow state can use SQLite (single replica); everything else is in-memory today.
 - Async jobs (ARQ): drafts and reviews run synchronously today. The service-account token (BE-003).
-- Any backend endpoint marked `available`. None is confirmed by the backend team yet.
