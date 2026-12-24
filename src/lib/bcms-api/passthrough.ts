@@ -194,6 +194,7 @@ const ENDPOINTS: Endpoint[] = [
   endpoint("GET", "insights/overview"),
   endpoint("GET", "insights/gaps"),
   endpoint("GET", "insights/learning"),
+  endpoint("GET", "insights/cycles"),
   // Organisation settings and sign-in (organisation admins)
   endpoint("GET", "org/settings"),
   endpoint("PUT", "org/settings"),

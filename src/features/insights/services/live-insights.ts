@@ -55,6 +55,35 @@ export type InsightsLearning = {
   topResources: { id: string; title: string; completions: number }[];
 };
 
+/** `GET /insights/cycles`: the latest completed cycles with released results, oldest first. */
+export type InsightsCycles = {
+  cycles: {
+    id: string;
+    name: string;
+    endsOn: string | null;
+    people: number;
+    capabilityScore: number | null;
+    /** Some people's required levels differ from their previous assessment. */
+    requirementsChanged: boolean;
+    changedRequirements: number;
+    departments: { id: string; name: string; shortName: string; parentId: string | null; level: number; people: number; capabilityScore: number | null }[];
+  }[];
+  /** Each person's latest two released assessments. */
+  improvements: {
+    compared: number;
+    gapsClosed: number;
+    list: {
+      employee: { id: string; name: string };
+      skill: { skillKey: string; name: string };
+      from: number;
+      to: number;
+      requiredLevel: number;
+      fromCycle: string;
+      toCycle: string;
+    }[];
+  };
+};
+
 /** The periods offered: the last 12 months (BCMS's default), this year and last year. */
 export type PeriodChoice = { id: string; name: string; from?: string; to?: string };
 
