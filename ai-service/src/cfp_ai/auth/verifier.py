@@ -183,6 +183,24 @@ def _role_names(user: Mapping[str, Any]) -> list[str]:
     return names
 
 
+# BCMS organisation feature keys (src/lib/subscriptionTiers.js) and the AI entitlements they unlock.
+_FEATURE_ENTITLEMENTS = {
+    "ai_coaching": "ai_coaching",
+    "ld_library": "ai_dev_plans",
+    "talent_assessment": "ai_talent_assessment",
+}
+
+
+def _entitlements(org: Mapping[str, Any] | None) -> list[str] | None:
+    """The AI features the organisation's plan includes, or None when the backend does not say."""
+    features = org.get("features") if org else None
+    if not isinstance(features, list):
+        return None
+    return sorted(
+        {_FEATURE_ENTITLEMENTS[f] for f in features if isinstance(f, str) and f in _FEATURE_ENTITLEMENTS}
+    )
+
+
 def _unverified_exp(token: str) -> int | None:
     """The token's own ``exp``, read without verifying it: used only to stop caching it sooner."""
     try:
@@ -293,8 +311,11 @@ class IntrospectionTokenVerifier:
         until = now + self._cache_s
         if exp is not None:
             until = min(until, exp)
+        # Without features in the answer, CFP_AI_DEFAULT_ENTITLEMENTS applies.
+        entitlements = _entitlements(org)
         principal = _principal_from_claims(
             {
+                **({"ai_entitlements": entitlements} if entitlements is not None else {}),
                 "sub": user_id,
                 "tenant_id": tenant_id,
                 "roles": roles,

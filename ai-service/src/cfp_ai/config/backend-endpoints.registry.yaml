@@ -1,10 +1,10 @@
 # CFP AI Service — Backend Endpoint Registry
 #
-# STATUS: every endpoint below is PROPOSED and REQUIRES CONFIRMATION BY THE BACKEND TEAM,
-# except the endpoints BCMS has built for talent assessment (BE-060, 061, 063, 067, 068, 069,
-# 072, 073) and the skill lookup (BE-022): CONFIRMED, to become available once BCMS deploys them
-# and the contract tests pass.
-# No backend API has been inspected: the frontend repository contains mock services only.
+# STATUS: BCMS serves the AI service's reads under /api/ai/v1. Those it has deployed and that pass
+# the contract test (tests/test_bcms_contract.py, against answers recorded from BCMS's own tests)
+# are AVAILABLE in staging and prod: BE-004, 010, 011, 012, 022, 023, 024, 030, 050, 051, 060, 061
+# and 068. The frontend's writes BCMS has built (BE-052, 053, 063, 067, 069, 072, 073) are
+# CONFIRMED. Everything else is PROPOSED and still needs the backend team.
 #
 # This file is loaded by the AI service at startup (BackendEndpointRegistry). It is
 # the single switch that decides whether the AI service may call an endpoint:
@@ -58,7 +58,8 @@ endpoints:
     auth: user_token
     purpose: Resolve user_id ↔ employee_id and roles when not present in token claims
     used_by: ["*"]
-    status: { dev: mocked, staging: proposed, prod: proposed }
+    status: { dev: mocked, staging: available, prod: available }
+    contract_ref: BCMS README, "/api/ai/v1" (data for the AI service)
   - id: BE-005
     method: GET
     path: /tenants/{tenant_id}/entitlements
@@ -84,7 +85,8 @@ endpoints:
     auth: user_token
     purpose: Subject profile (name, role, department, manager)
     used_by: [C5, C6, D1, D2, D3, D5, D6, T2]
-    status: { dev: mocked, staging: proposed, prod: proposed }
+    status: { dev: mocked, staging: available, prod: available }
+    contract_ref: BCMS README, "/api/ai/v1" (data for the AI service)
   - id: BE-011
     method: GET
     path: /managers/{manager_id}/direct-reports
@@ -92,7 +94,8 @@ endpoints:
     auth: user_token
     purpose: Direct-report relation checks; team context
     used_by: [C6, D6, T5]
-    status: { dev: mocked, staging: proposed, prod: proposed }
+    status: { dev: mocked, staging: available, prod: available }
+    contract_ref: BCMS README, "/api/ai/v1" (data for the AI service)
   - id: BE-012
     method: GET
     path: /org/units?parent_id={unit_id}&updated_since={ts}
@@ -100,7 +103,8 @@ endpoints:
     auth: user_token
     purpose: Organisational structure (division / department / team hierarchy, unit managers), filtered to what the caller may see
     used_by: [workflows, context]
-    status: { dev: mocked, staging: proposed, prod: proposed }
+    status: { dev: mocked, staging: available, prod: available }
+    contract_ref: BCMS README, "/api/ai/v1" (data for the AI service)
 
   # ── Competency framework ─────────────────────────────────────────────────
   - id: BE-020
@@ -126,7 +130,7 @@ endpoints:
     auth: user_token
     purpose: Direct lookup of a skill's level indicators (grounding)
     used_by: [C2, C4, D2, T1, T3, T4, T5]
-    status: { dev: mocked, staging: confirmed, prod: confirmed }
+    status: { dev: mocked, staging: available, prod: available }
     contract_ref: BCMS README, "/api/ai/v1" notes on /skills/:skillId (BCMS branch ai-skill-lookup)
   - id: BE-023
     method: GET
@@ -135,7 +139,8 @@ endpoints:
     auth: user_token
     purpose: Role requirements (skill_id + required level) for gap computation and rubrics
     used_by: [C1, C3, C5, D1, D2, T1]
-    status: { dev: mocked, staging: proposed, prod: proposed }
+    status: { dev: mocked, staging: available, prod: available }
+    contract_ref: BCMS README, "/api/ai/v1" (data for the AI service)
 
   - id: BE-024
     method: GET
@@ -144,7 +149,8 @@ endpoints:
     auth: user_token
     purpose: Role record including overview and job description text (grounding for plans and assessment items)
     used_by: [D1, T1, framework_intelligence]
-    status: { dev: mocked, staging: proposed, prod: proposed }
+    status: { dev: mocked, staging: available, prod: available }
+    contract_ref: BCMS README, "/api/ai/v1" (data for the AI service)
   - id: BE-025
     method: GET
     path: /roles?status={status}&updated_since={ts}
@@ -170,7 +176,8 @@ endpoints:
     auth: user_token
     purpose: Verified and self-assessed levels per skill
     used_by: [C3, C5, C6, D1, D2, D3, D4, D5, D6]
-    status: { dev: mocked, staging: proposed, prod: proposed }
+    status: { dev: mocked, staging: available, prod: available }
+    contract_ref: BCMS README, "/api/ai/v1" (data for the AI service)
   - id: BE-031
     method: GET
     path: /employees/{employee_id}/assessment-history
@@ -222,7 +229,7 @@ endpoints:
     auth: user_token
     purpose: Active plans as context
     used_by: [D1, D6]
-    status: { dev: mocked, staging: confirmed, prod: confirmed }
+    status: { dev: mocked, staging: available, prod: available }
     contract_ref: BCMS README, "Development plans from the AI" (GET /api/ai/v1/development-plans?employee_id=)
   - id: BE-051
     method: GET
@@ -231,7 +238,7 @@ endpoints:
     auth: user_token
     purpose: Plan to review
     used_by: [D4]
-    status: { dev: mocked, staging: confirmed, prod: confirmed }
+    status: { dev: mocked, staging: available, prod: available }
     contract_ref: BCMS README, "Development plans from the AI" (GET /api/ai/v1/development-plans/:id)
   - id: BE-052
     method: POST
@@ -260,7 +267,7 @@ endpoints:
     auth: user_token  # or candidate_token for T2
     purpose: Assessment, rubric (skill_id + required level), pinned versions
     used_by: [T2, T3, T4]
-    status: { dev: mocked, staging: confirmed, prod: confirmed }
+    status: { dev: mocked, staging: available, prod: available }
     contract_ref: BCMS README, "AI Talent Assessment" (BCMS branch talent-assessments)
   - id: BE-061
     method: GET
@@ -269,7 +276,7 @@ endpoints:
     auth: user_token
     purpose: Submitted responses to score / summarise
     used_by: [T3, T4]
-    status: { dev: mocked, staging: confirmed, prod: confirmed }
+    status: { dev: mocked, staging: available, prod: available }
     contract_ref: BCMS README, "AI Talent Assessment" (BCMS branch talent-assessments)
   - id: BE-062
     method: POST
@@ -328,7 +335,7 @@ endpoints:
     auth: user_token
     purpose: Assessment instrument (questions, keyed SJT options, marking guides, expected indicators) for evidence-based scoring
     used_by: [T3]
-    status: { dev: mocked, staging: confirmed, prod: confirmed }
+    status: { dev: mocked, staging: available, prod: available }
     contract_ref: BCMS README, "AI Talent Assessment" (BCMS branch talent-assessments)
 
   - id: BE-069
