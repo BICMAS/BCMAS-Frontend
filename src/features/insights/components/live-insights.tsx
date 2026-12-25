@@ -13,7 +13,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { downloadText } from "@/features/capability/use-capability";
 import { query } from "@/lib/bcms-client";
-import { useBcms, type BcmsResource } from "@/lib/bcms-client/hooks";
+import { useBcms, useCan, type BcmsResource } from "@/lib/bcms-client/hooks";
+import type { TeamOverview } from "@/lib/bcms-client/types";
 import { LEVEL_NAMES } from "@/lib/bcms-client/levels";
 import { downloadWorkbookSheets } from "@/lib/spreadsheet";
 import { cn } from "@/lib/utils";
@@ -27,7 +28,6 @@ import {
   periodChoices,
   periodLabel,
   type Health,
-  type InsightsGap,
   type InsightsGaps,
   type InsightsLearning,
   type InsightsOverview,
@@ -43,7 +43,7 @@ const SELECT = "h-10 rounded-lg border border-border-slate bg-white px-3 text-sm
 const HEALTH_COLOR: Record<Health, string> = { healthy: DEEP, needs_attention: LIME, at_risk: AMBER, no_data: "#E2E8F0" };
 /** Levels 0 (none) to 7. */
 const LEVEL_COLORS = [AMBER, "#E2E8F0", "#CBD5E1", "#94A3B8", LIME, DEEP, "#1E4D7B", NAVY];
-const PRIORITY = { critical: ["Critical", "error"], moderate: ["Moderate", "warning"] } as const;
+const PRIORITY = { critical: ["Critical", "error"], moderate: ["Moderate", "warning"], minor: ["Minor", "secondary"] } as const;
 
 /** Waits for every resource; shows the first problem, with Try again reloading them all. */
 function Waiting({ resources }: { resources: Pick<BcmsResource<unknown>, "error" | "reload">[] }) {
@@ -380,9 +380,41 @@ async function exportSummary(o: InsightsOverview, g: InsightsGaps) {
 // Gap Analysis
 // ---------------------------------------------------------------------------------------------
 
-/** Capability gaps by department from BCMS (`/insights/overview` and `/insights/gaps`). */
+/** One skill's gap, from the organisation's insights or the manager's team. */
+type GapRow = {
+  skillKey: string;
+  name: string;
+  category: string | null;
+  averageGap: number;
+  belowRequired: number;
+  assessed: number;
+  priority: keyof typeof PRIORITY;
+  /** Under the name in Largest Capability Gap. */
+  detail: string;
+};
+
+type GapScreen = {
+  scopeName: string;
+  /** People with verified results. */
+  people: number;
+  score: number | null;
+  rows: GapRow[];
+  strongest: { category: string; text: string } | null;
+};
+
+/**
+ * Team Capability & Gaps. HR, with reports.view, see the organisation (`/insights`). A line manager,
+ * or anyone without reports.view, sees only their direct reports (`/manager/team/overview`), which
+ * BCMS allows every manager.
+ */
 export function LiveGapAnalysis() {
   const isManager = useSessionStore((s) => s.user.portal) === "line_manager";
+  const canSeeOrganisation = useCan("reports.view");
+  return isManager || !canSeeOrganisation ? <LiveTeamGapAnalysis /> : <LiveOrganisationGapAnalysis />;
+}
+
+/** Capability gaps by department from BCMS (`/insights/overview` and `/insights/gaps`). */
+function LiveOrganisationGapAnalysis() {
   const [departmentId, setDepartmentId] = useState("");
   const overview = useBcms<InsightsOverview>("/insights/overview");
   const gaps = useBcms<InsightsGaps>(`/insights/gaps${query({ departmentId: departmentId || undefined, limit: 50 })}`);
@@ -391,9 +423,133 @@ export function LiveGapAnalysis() {
   const departments = o?.departments.filter((d) => d.people > 0) ?? [];
   const chosen = departments.find((d) => d.id === departmentId);
   const scope = chosen ? { name: chosen.name, people: chosen.people, score: chosen.capabilityScore } : o ? { name: "All departments", people: o.people, score: o.capabilityScore } : null;
-  const deficits = g?.largestGaps ?? [];
   const strongest = [...(g?.byCategory ?? [])].filter((c) => c.averageGap !== null && c.assessed > 0).sort((a, b) => a.averageGap! - b.averageGap!)[0] ?? null;
+  const screen: GapScreen | null =
+    g && scope
+      ? {
+          scopeName: scope.name,
+          people: scope.people,
+          score: scope.score,
+          rows: g.largestGaps.map((s) => ({
+            skillKey: s.skillKey,
+            name: s.name,
+            category: s.category,
+            averageGap: s.averageGap,
+            belowRequired: s.belowRequired,
+            assessed: s.assessed,
+            priority: gapPriority(s),
+            detail: `Average level ${s.averageVerified ?? "—"}, required ${s.averageRequired ?? "—"}`,
+          })),
+          strongest: strongest
+            ? {
+                category: strongest.category,
+                text: `Average gap ${strongest.averageGap} level${strongest.averageGap === 1 ? "" : "s"}, ${strongest.assessed - strongest.belowRequired} of ${strongest.assessed} at the required level`,
+              }
+            : null,
+        }
+      : null;
 
+  return (
+    <GapAnalysisScreen
+      isManager={false}
+      screen={o && screen ? screen : null}
+      waiting={<Waiting resources={[overview, gaps]} />}
+      empty={o ? !o.people : false}
+      report={(rows) => rows.map((s) => {
+        const source = g?.largestGaps.find((x) => x.skillKey === s.skillKey);
+        return `${s.name}: average level ${source?.averageVerified ?? "—"} of ${source?.averageRequired ?? "—"}, gap ${s.averageGap}, ${metPct(s)}% met`;
+      })}
+      chooser={
+        <div className="flex flex-wrap gap-2">
+          {[{ id: "", name: "All departments" }, ...departments].map((d) => (
+            <button
+              key={d.id || "all"}
+              type="button"
+              aria-pressed={departmentId === d.id}
+              className={
+                departmentId === d.id
+                  ? "rounded-lg bg-navy px-3 py-2 text-xs font-bold text-white"
+                  : "rounded-lg border border-border-slate bg-white px-3 py-2 text-xs font-bold text-navy"
+              }
+              onClick={() => setDepartmentId(d.id)}
+            >
+              {d.name}
+            </button>
+          ))}
+        </div>
+      }
+    />
+  );
+}
+
+/** The signed-in manager's direct reports, from BCMS's Manager Hub (`/manager/team/overview`). */
+function LiveTeamGapAnalysis() {
+  const overview = useBcms<TeamOverview>("/manager/team/overview?gapLimit=all");
+  const t = overview.data;
+  const rows: GapRow[] = (t?.skillGaps.items ?? []).map((s) => ({
+    skillKey: s.skillKey,
+    name: s.name,
+    category: s.category,
+    averageGap: s.averageGap,
+    belowRequired: s.employeesAffected,
+    assessed: s.employeesAssessed,
+    priority: s.priority,
+    detail: `Average gap ${s.averageGap} level${s.averageGap === 1 ? "" : "s"}, ${s.employeesAffected} of ${s.employeesAssessed} below the required level`,
+  }));
+  // Only skills below the required level are listed, so "strongest" is the category whose shortfalls are smallest.
+  const byCategory = new Map<string, number[]>();
+  for (const r of rows) if (r.category) byCategory.set(r.category, [...(byCategory.get(r.category) ?? []), r.averageGap]);
+  const strongest =
+    [...byCategory.entries()]
+      .map(([category, list]) => ({ category, gap: Math.round((10 * list.reduce((a, b) => a + b, 0)) / list.length) / 10 }))
+      .sort((a, b) => a.gap - b.gap)[0] ?? null;
+  const team = t?.team.name ? `${t.team.name} team` : "Your team";
+  const screen: GapScreen | null = t
+    ? {
+        scopeName: team,
+        people: t.cards.averageCapabilityScore.employeesWithResults,
+        score: t.cards.averageCapabilityScore.percent,
+        rows,
+        strongest: strongest
+          ? { category: strongest.category, text: `Smallest shortfalls: average gap ${strongest.gap} level${strongest.gap === 1 ? "" : "s"} where below the required level` }
+          : null,
+      }
+    : null;
+
+  return (
+    <GapAnalysisScreen
+      isManager
+      screen={screen}
+      waiting={<Waiting resources={[overview]} />}
+      empty={t ? t.cards.averageCapabilityScore.employeesWithResults === 0 : false}
+      emptyText={
+        t && t.cards.teamSize === 0
+          ? "You have no direct reports in BCMS yet. Ask HR to set you as their manager."
+          : "No verified results for your team yet. Figures appear when you verify your team's assessments."
+      }
+      report={(list) => list.map((s) => `${s.name}: gap ${s.averageGap}, ${s.belowRequired} of ${s.assessed} below required, ${metPct(s)}% met`)}
+    />
+  );
+}
+
+function GapAnalysisScreen({
+  isManager,
+  screen,
+  waiting,
+  empty,
+  emptyText = "No verified results yet. Figures appear when managers verify their team's assessments.",
+  report,
+  chooser,
+}: {
+  isManager: boolean;
+  screen: GapScreen | null;
+  waiting: React.ReactNode;
+  empty: boolean;
+  emptyText?: string;
+  report: (rows: GapRow[]) => string[];
+  chooser?: React.ReactNode;
+}) {
+  const deficits = screen?.rows ?? [];
   return (
     <div className="mx-auto max-w-6xl space-y-6">
       <PageHeader
@@ -408,62 +564,36 @@ export function LiveGapAnalysis() {
           <Button
             type="button"
             variant="secondary"
-            disabled={!scope?.people || !g}
+            disabled={!screen?.people}
             onClick={() =>
-              scope &&
-              downloadText("capability-gaps.txt", [
-                `${scope.name}: ${pct(scope.score)} average match, ${scope.people} people`,
-                ...deficits.map((s) => `${s.name}: average level ${s.averageVerified ?? "—"} of ${s.averageRequired ?? "—"}, gap ${s.averageGap}, ${metPct(s)}% met`),
-              ])
+              screen &&
+              downloadText("capability-gaps.txt", [`${screen.scopeName}: ${pct(screen.score)} average match, ${screen.people} people`, ...report(deficits)])
             }
           >
             Full Report
           </Button>
         }
       />
-      {!o || !g || !scope ? (
-        <Waiting resources={[overview, gaps]} />
-      ) : !o.people ? (
-        <p className="rounded-2xl border border-dashed border-border-slate p-8 text-center text-sm text-slate-500">
-          No verified results yet. Figures appear when managers verify their team&apos;s assessments.
-        </p>
+      {empty ? (
+        <p className="rounded-2xl border border-dashed border-border-slate p-8 text-center text-sm text-slate-500">{emptyText}</p>
+      ) : !screen ? (
+        waiting
       ) : (
         <>
-          <div className="flex flex-wrap gap-2">
-            {[{ id: "", name: "All departments" }, ...departments].map((d) => (
-              <button
-                key={d.id || "all"}
-                type="button"
-                aria-pressed={departmentId === d.id}
-                className={
-                  departmentId === d.id
-                    ? "rounded-lg bg-navy px-3 py-2 text-xs font-bold text-white"
-                    : "rounded-lg border border-border-slate bg-white px-3 py-2 text-xs font-bold text-navy"
-                }
-                onClick={() => setDepartmentId(d.id)}
-              >
-                {d.name}
-              </button>
-            ))}
-          </div>
+          {chooser}
           <p className="text-xs text-slate-500">
-            Based on {scope.people} {scope.people === 1 ? "person" : "people"} with verified results.
-            {scope.people < 5 ? " A small group: read averages with care." : ""}
+            Based on {screen.people} {screen.people === 1 ? "person" : "people"} with verified results.
+            {screen.people < 5 ? " A small group: read averages with care." : ""}
           </p>
           <div className="grid gap-4 md:grid-cols-3">
             <div className="rounded-2xl bg-navy p-6 text-white">
-              <p className="text-4xl font-bold">{pct(scope.score)}</p>
+              <p className="text-4xl font-bold">{pct(screen.score)}</p>
               <p className="text-sm">{isManager ? "Avg Team Capability Match" : "Average capability match"}</p>
             </div>
             <div className="rounded-2xl border border-border-slate bg-white p-6">
               <p className="text-[10px] font-bold tracking-widest text-slate-400 uppercase">Strongest Team Capability</p>
-              <p className="mt-2 text-lg font-bold text-navy">{strongest ? categoryLabel(strongest.category) : "None"}</p>
-              {strongest ? (
-                <p className="text-sm text-slate-500">
-                  Average gap {strongest.averageGap} level{strongest.averageGap === 1 ? "" : "s"}, {strongest.assessed - strongest.belowRequired} of{" "}
-                  {strongest.assessed} at the required level
-                </p>
-              ) : null}
+              <p className="mt-2 text-lg font-bold text-navy">{screen.strongest ? categoryLabel(screen.strongest.category) : "None"}</p>
+              {screen.strongest ? <p className="text-sm text-slate-500">{screen.strongest.text}</p> : null}
             </div>
             <GapHighlight gap={deficits[0] ?? null} />
           </div>
@@ -509,7 +639,7 @@ export function LiveGapAnalysis() {
                       {s.belowRequired} of {s.assessed}
                     </td>
                     <td className="px-6 py-4">
-                      <Badge variant={PRIORITY[gapPriority(s)][1]}>{PRIORITY[gapPriority(s)][0]}</Badge>
+                      <Badge variant={PRIORITY[s.priority][1]}>{PRIORITY[s.priority][0]}</Badge>
                     </td>
                   </tr>
                 ))}
@@ -535,7 +665,7 @@ export function LiveGapAnalysis() {
                         <span className="block text-sm font-bold text-navy">Close the {s.name} gap</span>
                         <span className="text-xs text-slate-500">Review development plans for the {people(s.belowRequired)} below the required level.</span>
                       </span>
-                      <Badge variant={PRIORITY[gapPriority(s)][1]}>{PRIORITY[gapPriority(s)][0]}</Badge>
+                      <Badge variant={PRIORITY[s.priority][1]}>{PRIORITY[s.priority][0]}</Badge>
                     </Link>
                   </li>
                 ))}
@@ -548,16 +678,12 @@ export function LiveGapAnalysis() {
   );
 }
 
-function GapHighlight({ gap }: { gap: InsightsGap | null }) {
+function GapHighlight({ gap }: { gap: GapRow | null }) {
   return (
     <div className="rounded-2xl border border-border-slate bg-white p-6">
       <p className="text-[10px] font-bold tracking-widest text-slate-400 uppercase">Largest Capability Gap</p>
       <p className="mt-2 text-lg font-bold text-navy">{gap?.name ?? "None"}</p>
-      {gap ? (
-        <p className="text-sm text-slate-500">
-          Average level {gap.averageVerified ?? "—"}, required {gap.averageRequired ?? "—"}
-        </p>
-      ) : null}
+      {gap ? <p className="text-sm text-slate-500">{gap.detail}</p> : null}
     </div>
   );
 }
