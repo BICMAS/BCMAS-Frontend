@@ -7,14 +7,15 @@
 #               openai:    CFP_AI_OPENAI_DEFAULT_MODEL (no default — must be set explicitly)
 # Changing a route's model or effort requires an eval run (AI_TECHNICAL_SPEC.md §10.2).
 
-# OpenAI model tiers (CFP_AI_LLM_DEFAULT_PROVIDER=openai):
-#   gpt-luna  fastest   → effort: low routes
-#   gpt-terra mid       → effort: medium routes, via CFP_AI_OPENAI_DEFAULT_MODEL
-#   gpt-sol   strongest → effort: high routes
-# Each map names the model for OpenAI only; Anthropic and fake keep their default model.
+# OpenAI model tiers (CFP_AI_LLM_DEFAULT_PROVIDER=openai). Model names are settings, not set here:
+#   fast    → effort: low routes,    CFP_AI_OPENAI_FAST_MODEL   (e.g. a Luna model)
+#   default → effort: medium routes, CFP_AI_OPENAI_DEFAULT_MODEL (e.g. a Terra model)
+#   strong  → effort: high routes,   CFP_AI_OPENAI_STRONG_MODEL (e.g. a Sol model)
+# fast and strong fall back to the default model when unset.
+# Each map names the tier for OpenAI only; Anthropic and fake keep their default model.
 x-models:
-  luna: &LUNA { openai: gpt-luna }
-  sol: &SOL { openai: gpt-sol }
+  luna: &LUNA { openai: fast }
+  sol: &SOL { openai: strong }
 
 defaults:
   provider: default
@@ -102,7 +103,5 @@ routes:
 # Used for the cost estimate metric only (USD per million tokens). Add models as they are adopted.
 prices_per_mtok:
   claude-opus-5-5: { input: 4.00, output: 20.00 }
-  # Fill in from OpenAI's price list; until then these models show no cost estimate.
-  gpt-luna: { input: 0.10, output: 0.50 }
-  gpt-terra: { input: 1.00, output: 5.00 }
-  gpt-sol: { input: 2.00, output: 10.00 }
+  # OpenAI: add the models set in CFP_AI_OPENAI_*_MODEL, with prices from OpenAI's price list.
+  # Until then those models show no cost estimate.

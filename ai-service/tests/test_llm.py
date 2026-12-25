@@ -84,14 +84,31 @@ def test_openai_routes_unusable_without_explicit_model() -> None:
     assert table.unusable == {}
 
 
-def test_openai_routes_use_luna_terra_sol_by_effort() -> None:
+def test_openai_routes_use_the_fast_default_and_strong_models_by_effort() -> None:
     table = load_routes(
         DEFAULT_CONFIG_DIR / "llm_routes.yaml",
-        make_settings(llm_default_provider="openai", openai_default_model="gpt-terra"),
+        make_settings(
+            llm_default_provider="openai",
+            openai_default_model="org-terra",
+            openai_fast_model="org-luna",
+            openai_strong_model="org-sol",
+        ),
     )
+    assert table.unusable == {}
     for route in table.routes.values():
-        expected = {"low": "gpt-luna", "medium": "gpt-terra", "high": "gpt-sol"}[route.effort]
+        expected = {"low": "org-luna", "medium": "org-terra", "high": "org-sol"}[route.effort]
         assert (route.route_id, route.provider, route.model) == (route.route_id, "openai", expected)
+
+
+def test_openai_fast_and_strong_fall_back_to_the_default_model() -> None:
+    table = load_routes(
+        DEFAULT_CONFIG_DIR / "llm_routes.yaml",
+        make_settings(llm_default_provider="openai", openai_default_model="org-terra"),
+    )
+    assert table.unusable == {}
+    assert {route.model for route in table.routes.values()} == {"org-terra"}
+    # The table names tiers, never an OpenAI model of its own.
+    assert not any(model.startswith("gpt-") for model in table.prices_per_mtok)
 
 
 @pytest.mark.parametrize("provider,model", [("anthropic", "claude-opus-5-5"), ("fake", "fake-model")])
