@@ -148,8 +148,11 @@ export type TeamOverview = {
     teamSize: number;
     averageCapabilityScore: { percent: number | null; employeesWithResults: number };
     pendingVerification: number;
-    skillsImproved: { value: number | null; available: boolean };
+    /** value is null when no report has two released assessments to compare. */
+    skillsImproved: { value: number | null; available: boolean; employeesCompared?: number };
   };
+  /** The Manager Action Centre. pending is null when the action is not available. */
+  actions?: { key: string; label: string; pending: number | null; available: boolean; employeeIds?: string[] }[];
   skillGaps: { total: number; items: SkillGap[] };
   pendingVerification: { count: number; employees: { employeeId: string; fullName: string; jobRole: string | { title: string } | null; skillsToDecide: number; submittedAt: string | null }[] };
 };

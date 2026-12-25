@@ -27,7 +27,7 @@ export function LiveTeamDashboard() {
   const [exporting, setExporting] = useState(false);
   return (
     <Loaded resource={overview}>
-      {({ team, cards, skillGaps, pendingVerification }) => (
+      {({ team, cards, actions, skillGaps, pendingVerification }) => (
         <div className="space-y-6">
           <PageHeader
             title="Team Dashboard"
@@ -58,8 +58,11 @@ export function LiveTeamDashboard() {
             <StatCard label="Team size" value={String(cards.teamSize)} />
             <StatCard label="Average capability" value={percent(cards.averageCapabilityScore.percent)} />
             <StatCard label="Waiting for you" value={String(cards.pendingVerification)} />
-            {cards.skillsImproved.available ? <StatCard label="Skills improved" value={String(cards.skillsImproved.value ?? 0)} /> : null}
+            {cards.skillsImproved.available ? (
+              <StatCard label="Skills improved" value={cards.skillsImproved.value === null ? "—" : String(cards.skillsImproved.value)} />
+            ) : null}
           </div>
+          <ActionCentre actions={(actions ?? []).filter((a) => a.available)} />
           <div className="grid gap-6 lg:grid-cols-2">
             <Panel title="Waiting for your verification">
               {pendingVerification.employees.length === 0 ? (
@@ -89,6 +92,39 @@ export function LiveTeamDashboard() {
         </div>
       )}
     </Loaded>
+  );
+}
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** Where each Manager Action Centre action is done, and how its count reads. */
+const ACTIONS: Record<string, { href: string; detail: (n: number) => string }> = {
+  complete_assessments: { href: "/manager/team", detail: (n) => `${plural(n, "person has", "people have")} skills not yet assessed` },
+  verify_capabilities: { href: "/verification/team", detail: (n) => `${plural(n, "person is", "people are")} waiting for your verification` },
+  review_development_plans: { href: "/ai/plans", detail: (n) => `${plural(n, "plan needs", "plans need")} attention` },
+  follow_up_learning: { href: "/training-plan", detail: (n) => `${plural(n, "learning activity is", "learning activities are")} overdue` },
+};
+
+/** The Manager Action Centre: what BCMS says needs the manager, each linking to where it is done. */
+function ActionCentre({ actions }: { actions: NonNullable<TeamOverview["actions"]> }) {
+  const shown = actions.filter((a) => a.key in ACTIONS);
+  if (!shown.length) return null;
+  return (
+    <Panel title="Manager Action Centre" description="Pending actions that need your attention.">
+      <ul className="divide-y divide-border-slate text-sm">
+        {shown.map((a) => (
+          <li key={a.key} className="flex items-center justify-between gap-3 py-3">
+            <div>
+              <p className="font-bold text-navy">{a.label}</p>
+              <p className="text-xs text-slate-500">{a.pending ? ACTIONS[a.key]!.detail(a.pending) : "Nothing pending"}</p>
+            </div>
+            <Link href={ACTIONS[a.key]!.href} className={buttonVariants({ size: "sm", variant: a.pending ? "default" : "secondary" })}>
+              Open
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </Panel>
   );
 }
 
