@@ -2,7 +2,7 @@
 
 // import { DevRoleSwitcher } from "@/components/layout/dev-role-switcher";
 import { SidebarNav } from "@/components/layout/sidebar-nav";
-import { TenantSwitcher } from "@/components/layout/tenant-switcher";
+//import { TenantSwitcher } from "@/components/layout/tenant-switcher";
 import { StatusIndicator } from "@/components/shared/status-indicator";
 import { cn } from "@/lib/utils";
 import type { NavigationConfig } from "@/types/navigation";
@@ -19,7 +19,6 @@ export function AppSidebar({
   navigation,
   collapsed,
   variant = "tenant",
-  showTenantSwitcher = true,
   className,
 }: AppSidebarProps) {
   const isPlatform = variant === "platform";

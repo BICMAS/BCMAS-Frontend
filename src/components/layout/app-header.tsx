@@ -10,7 +10,7 @@ import {
 import { toast } from "sonner";
 
 import { BrandLogo } from "@/components/layout/brand-logo";
-import { TenantSwitcher } from "@/components/layout/tenant-switcher";
+//import { TenantSwitcher } from "@/components/layout/tenant-switcher";
 import { UserMenu } from "@/components/layout/user-menu";
 import { SearchField } from "@/components/shared/search-field";
 import { StatusIndicator } from "@/components/shared/status-indicator";
