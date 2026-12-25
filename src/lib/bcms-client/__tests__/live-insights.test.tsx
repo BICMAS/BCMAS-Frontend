@@ -203,12 +203,56 @@ describe("LiveGapAnalysis", () => {
     expect(bcms.sent("GET", "/insights/gaps").some((c) => c.path === `/insights/gaps?departmentId=${OPS}&limit=50`)).toBe(true);
   });
 
-  it("gives line managers actions for the largest gaps", async () => {
+  const teamOverview = (teamSize = 4, withResults = 3) => ({
+    team: { managerName: "Samuel Ojo", name: "Finance", department: { id: "d-fin", name: "Finance" } },
+    cards: {
+      teamSize,
+      averageCapabilityScore: { percent: withResults ? 72 : null, employeesWithResults: withResults },
+      pendingVerification: 0,
+      skillsImproved: { value: null, available: false },
+    },
+    skillGaps: {
+      total: 2,
+      items: withResults
+        ? [
+            { skillKey: "cloud", name: "Cloud Security", category: "technical", averageGap: 2.5, employeesAffected: 2, employeesAssessed: 3, priority: "critical" },
+            { skillKey: "comms", name: "Communication", category: "behavioural", averageGap: 1, employeesAffected: 1, employeesAssessed: 3, priority: "minor" },
+          ]
+        : [],
+    },
+    pendingVerification: { count: 0, employees: [] },
+  });
+
+  it("shows line managers their own team from the Manager Hub, not the organisation", async () => {
     useSessionStore.setState((s) => ({ user: { ...s.user, portal: "line_manager" } }));
-    fakeBcms({ "GET /insights/overview": overview(), "GET /insights/gaps": gaps() });
+    const bcms = fakeBcms({ "GET /manager/team/overview": teamOverview() });
     render(<LiveGapAnalysis />);
     expect(await screen.findByText("Team Developmental Actions")).toBeTruthy();
     expect(screen.getByRole("link", { name: /Close the Cloud Security gap/ }).getAttribute("href")).toBe("/ai/plans");
+    expect(screen.getByText("72%")).toBeTruthy();
+    expect(screen.getByText(/Based on 3 people/)).toBeTruthy();
+    expect(screen.getByText("Average gap 2.5 levels, 2 of 3 below the required level")).toBeTruthy();
+    expect(screen.getAllByText("Minor").length).toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: "All departments" })).toBeNull();
+    expect(bcms.sent("GET", "/manager/team/overview")[0]!.path).toBe("/manager/team/overview?gapLimit=all");
+    expect(bcms.sent("GET", "/insights/overview")).toEqual([]);
+    expect(bcms.sent("GET", "/insights/gaps")).toEqual([]);
+  });
+
+  it("tells a manager with no direct reports what to do", async () => {
+    useSessionStore.setState((s) => ({ user: { ...s.user, portal: "line_manager" } }));
+    fakeBcms({ "GET /manager/team/overview": teamOverview(0, 0) });
+    render(<LiveGapAnalysis />);
+    expect(await screen.findByText(/You have no direct reports in BCMS yet/)).toBeTruthy();
+  });
+
+  it("shows the team to anyone whose role cannot see organisation insights", async () => {
+    useSessionStore.setState({ liveUser: { id: "u", permissions: ["employees.view"] } as never });
+    const bcms = fakeBcms({ "GET /manager/team/overview": teamOverview() });
+    render(<LiveGapAnalysis />);
+    expect(await screen.findByText("Cloud Security", { selector: "td" })).toBeTruthy();
+    expect(bcms.sent("GET", "/insights/overview")).toEqual([]);
+    useSessionStore.setState({ liveUser: null });
   });
 });
 
