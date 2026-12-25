@@ -7,6 +7,7 @@ import { LoadingSkeleton } from "@/components/shared/loading-skeleton";
 import { PageHeader } from "@/components/shared/page-header";
 import { FrameworkSettingsView } from "@/features/skills/components/framework-settings-view";
 import { GenerateSkillsButton } from "@/features/skills/components/generate-skills-dialog";
+import { NewSkillDialog } from "@/features/skills/components/new-skill-dialog";
 import { SkillDetailView } from "@/features/skills/components/skill-detail-view";
 import { SkillsLibraryView } from "@/features/skills/components/skills-library-view";
 import {
@@ -49,6 +50,7 @@ export function LiveSkillsLibrary() {
   const jobRoles = useBcms<{ jobRoles: JobRoleSummary[] }>(canEdit ? "/job-roles" : null);
   // The library view keeps its own list, so it starts again from BCMS after skills are added.
   const [revision, setRevision] = useState(0);
+  const [creating, setCreating] = useState(false);
   const { reload } = skills;
 
   const roles = useMemo(
@@ -71,14 +73,18 @@ export function LiveSkillsLibrary() {
 
   if (!skills.data) return <Waiting title="Skills Library" error={skills.error} onRetry={skills.reload} />;
   return (
-    <SkillsLibraryView
-      key={`${revision}-${skills.data.skills.length}`}
-      initialSkills={skills.data.skills.map((s) => skillFromBcms(s, DEFAULT_FRAMEWORK))}
-      onDuplicate={onDuplicate}
-      showDuplicateSuggestions={false}
-      canEdit={canEdit}
-      extraActions={canEdit ? <GenerateSkillsButton existing={existing} roles={roles} onAdded={onAdded} /> : null}
-    />
+    <>
+      <SkillsLibraryView
+        key={`${revision}-${skills.data.skills.length}`}
+        initialSkills={skills.data.skills.map((s) => skillFromBcms(s, DEFAULT_FRAMEWORK))}
+        onDuplicate={onDuplicate}
+        showDuplicateSuggestions={false}
+        canEdit={canEdit}
+        extraActions={canEdit ? <GenerateSkillsButton existing={existing} roles={roles} onAdded={onAdded} /> : null}
+        onNewSkill={() => setCreating(true)}
+      />
+      {creating ? <NewSkillDialog onCreated={onAdded} onClose={() => setCreating(false)} /> : null}
+    </>
   );
 }
 

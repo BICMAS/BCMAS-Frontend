@@ -72,6 +72,19 @@ export type SkillChanges = { name?: string; description?: string; isActive?: boo
 
 export const updateSkill = (id: string, changes: SkillChanges) => bcmsSend<{ skill: BcmsSkill }>("PATCH", skillPath(id), changes);
 
+export type NewSkill = { name: string; category: SkillCategory; description: string };
+
+/**
+ * A new library skill. BCMS creates it active (published); a draft is then made inactive, as BCMS
+ * has no draft status of its own. If that second step fails, the skill is still saved, as published.
+ */
+export async function createSkill(skill: NewSkill, publish: boolean): Promise<BcmsReply<{ skill: BcmsSkill }>> {
+  const created = await bcmsSend<{ skill: BcmsSkill }>("POST", "/skills", skill);
+  if (!created.ok || publish) return created;
+  const draft = await updateSkill(created.data.skill.id, { isActive: false });
+  return draft.ok ? draft : created;
+}
+
 /**
  * A copy of the skill, inactive like the sample's draft copy. BCMS refuses a name it already has, so
  * "(Copy)" is followed by a number when needed.
