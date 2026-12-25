@@ -1,6 +1,6 @@
 "use client";
 
-import { DevRoleSwitcher } from "@/components/layout/dev-role-switcher";
+// import { DevRoleSwitcher } from "@/components/layout/dev-role-switcher";
 import { SidebarNav } from "@/components/layout/sidebar-nav";
 import { TenantSwitcher } from "@/components/layout/tenant-switcher";
 import { StatusIndicator } from "@/components/shared/status-indicator";
@@ -52,11 +52,11 @@ export function AppSidebar({
           isPlatform ? "border-white/5" : "border-border-slate",
         )}
       >
-        {!collapsed && showTenantSwitcher && !isPlatform ? (
+       {/* {!collapsed && showTenantSwitcher && !isPlatform ? (
           <TenantSwitcher compact className="w-full" />
         ) : null}
 
-        <DevRoleSwitcher collapsed={collapsed} />
+         <DevRoleSwitcher collapsed={collapsed} /> */}
 
         <div
           className={cn(

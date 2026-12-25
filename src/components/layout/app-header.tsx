@@ -114,8 +114,8 @@ export function AppHeader({
         />
         <BrandLogo variant="compact" className="sm:hidden" />
 
-        <div className="mx-1 hidden h-6 w-px bg-border-slate lg:block" />
-        <TenantSwitcher className="hidden md:inline-flex" />
+        {/*<div className="mx-1 hidden h-6 w-px bg-border-slate lg:block" />
+        <TenantSwitcher className="hidden md:inline-flex" />*/}
       </div>
 
       <div className="mx-8 hidden max-w-md flex-1 lg:flex">
