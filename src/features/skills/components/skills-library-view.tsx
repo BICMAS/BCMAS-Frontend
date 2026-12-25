@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { CopyIcon, PenIcon, PlusIcon } from "lucide-react";
 import { toast } from "sonner";
 
@@ -29,6 +29,8 @@ type SkillsLibraryViewProps = {
   showDuplicateSuggestions?: boolean;
   /** Whether the person may change skills; hides Duplicate when not. */
   canEdit?: boolean;
+  /** More header buttons, before New Skill (the live library's Generate with AI). */
+  extraActions?: ReactNode;
 };
 
 const categoryVariant = {
@@ -37,7 +39,13 @@ const categoryVariant = {
   knowledge: "secondary",
 } as const;
 
-export function SkillsLibraryView({ initialSkills, onDuplicate, showDuplicateSuggestions = true, canEdit = true }: SkillsLibraryViewProps) {
+export function SkillsLibraryView({
+  initialSkills,
+  onDuplicate,
+  showDuplicateSuggestions = true,
+  canEdit = true,
+  extraActions,
+}: SkillsLibraryViewProps) {
   const router = useRouter();
   const portal = useHydratedUser()?.portal;
   const [skills, setSkills] = useState(initialSkills);
@@ -239,6 +247,7 @@ export function SkillsLibraryView({ initialSkills, onDuplicate, showDuplicateSug
                 Framework settings
               </Link>
             )}
+            {extraActions}
             <Button
               type="button"
               onClick={() =>

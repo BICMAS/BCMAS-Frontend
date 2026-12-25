@@ -231,6 +231,8 @@ def register_agents(capabilities: CapabilityRegistry, *, local: bool) -> None:
     from cfp_ai.agents.dev_plan.recommend_learning import RecommendLearningCapability
     from cfp_ai.agents.dev_plan.review_plan import SPEC as REVIEW_PLAN
     from cfp_ai.agents.dev_plan.review_plan import ReviewPlanCapability
+    from cfp_ai.agents.framework.library_skills import SPEC as LIBRARY_SKILLS
+    from cfp_ai.agents.framework.library_skills import SuggestLibrarySkillsCapability
     from cfp_ai.agents.framework.role_profile import SPEC as ROLE_PROFILE
     from cfp_ai.agents.framework.role_profile import GenerateRoleProfileCapability
     from cfp_ai.agents.talent.cv_analysis import SPEC as CV_ANALYSIS
@@ -259,6 +261,7 @@ def register_agents(capabilities: CapabilityRegistry, *, local: bool) -> None:
     capabilities.implement(CV_ANALYSIS, AnalyzeCvCapability)
     capabilities.implement(INTERVIEW, ScoreInterviewCapability)
     capabilities.implement(ROLE_PROFILE, GenerateRoleProfileCapability)
+    capabilities.implement(LIBRARY_SKILLS, SuggestLibrarySkillsCapability)
     if local:
         from cfp_ai.agents.system.diagnostics import SPEC, DiagnosticsCapability
 

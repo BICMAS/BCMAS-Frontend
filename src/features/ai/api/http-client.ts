@@ -207,7 +207,7 @@ export class HttpAiClient implements AiClient {
     this.json("POST", `/v1/talent/assessments/${encodeURIComponent(assessmentId)}/report-drafts`);
 }
 
-async function toError(response: Response): Promise<AiApiError> {
+export async function toError(response: Response): Promise<AiApiError> {
   try {
     const payload = (await response.json()) as { error?: ErrorBody };
     const retryAfter = Number(response.headers.get("retry-after"));
