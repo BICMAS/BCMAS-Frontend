@@ -2,8 +2,9 @@
 #
 # STATUS: BCMS serves the AI service's reads under /api/ai/v1. Those it has deployed and that pass
 # the contract test (tests/test_bcms_contract.py, against answers recorded from BCMS's own tests)
-# are AVAILABLE in staging and prod: BE-004, 010, 011, 012, 022, 023, 024, 030, 040, 041, 042, 050,
-# 051, 060, 061 and 068. The frontend's writes BCMS has built (BE-052, 053, 063, 067, 069, 072, 073) are
+# are AVAILABLE in staging and prod: BE-004, 010, 011, 012, 020, 021, 022, 023, 024, 025, 026, 030,
+# 031, 032, 040, 041, 042, 050, 051, 060, 061, 068, 070 and 071. BCMS answers BE-021 and BE-025 only
+# with a user's token: the service token they are listed with needs BE-003. The frontend's writes BCMS has built (BE-052, 053, 063, 067, 069, 072, 073) are
 # CONFIRMED. Everything else is PROPOSED and still needs the backend team.
 #
 # This file is loaded by the AI service at startup (BackendEndpointRegistry). It is
@@ -114,7 +115,8 @@ endpoints:
     auth: user_token
     purpose: Tenant's single proficiency scale
     used_by: ["*"]
-    status: { dev: mocked, staging: proposed, prod: proposed }
+    status: { dev: mocked, staging: available, prod: available }
+    contract_ref: BCMS README, "/api/ai/v1" (Framework, skills, roles, history, goals and evidence; BCMS #13)
   - id: BE-021
     method: GET
     path: /skills?status=published&updated_since={ts}
@@ -122,7 +124,8 @@ endpoints:
     auth: service_token
     purpose: Index skills, levels and indicators for RAG
     used_by: [indexing]
-    status: { dev: mocked, staging: proposed, prod: proposed }
+    status: { dev: mocked, staging: available, prod: available }
+    contract_ref: BCMS README, "/api/ai/v1" (Framework, skills, roles, history, goals and evidence; BCMS #13)
   - id: BE-022
     method: GET
     path: /skills/{skill_id}
@@ -158,7 +161,8 @@ endpoints:
     auth: service_token
     purpose: List roles (with job descriptions) for indexing and Phase-5 JD → profile workflows
     used_by: [indexing, framework_intelligence]
-    status: { dev: mocked, staging: proposed, prod: proposed }
+    status: { dev: mocked, staging: available, prod: available }
+    contract_ref: BCMS README, "/api/ai/v1" (Framework, skills, roles, history, goals and evidence; BCMS #13)
   - id: BE-026
     method: GET
     path: /skills?q={text}&category={category}&status=published
@@ -166,7 +170,8 @@ endpoints:
     auth: user_token
     purpose: Competency dictionary search/list with the user's token (BE-021 is the service-token index feed)
     used_by: [T1, coaching]
-    status: { dev: mocked, staging: proposed, prod: proposed }
+    status: { dev: mocked, staging: available, prod: available }
+    contract_ref: BCMS README, "/api/ai/v1" (Framework, skills, roles, history, goals and evidence; BCMS #13)
 
   # ── Capability state ─────────────────────────────────────────────────────
   - id: BE-030
@@ -185,7 +190,8 @@ endpoints:
     auth: user_token
     purpose: Trend context for plans
     used_by: [D1]
-    status: { dev: mocked, staging: proposed, prod: proposed }
+    status: { dev: mocked, staging: available, prod: available }
+    contract_ref: BCMS README, "/api/ai/v1" (Framework, skills, roles, history, goals and evidence; BCMS #13)
   - id: BE-032
     method: GET
     path: /employees/{employee_id}/performance-summary
@@ -193,7 +199,8 @@ endpoints:
     auth: user_token
     purpose: Authorised performance information (goal status, ratings the caller may see; withheld fields declared; no review free text)
     used_by: [context]
-    status: { dev: mocked, staging: proposed, prod: proposed }
+    status: { dev: mocked, staging: available, prod: available }
+    contract_ref: BCMS README, "/api/ai/v1" (Framework, skills, roles, history, goals and evidence; BCMS #13)
 
   # ── Learning ─────────────────────────────────────────────────────────────
   - id: BE-040
@@ -377,7 +384,8 @@ endpoints:
     auth: user_token
     purpose: Evidence metadata (skill, note, file ref)
     used_by: [T5]
-    status: { dev: mocked, staging: proposed, prod: proposed }
+    status: { dev: mocked, staging: available, prod: available }
+    contract_ref: BCMS README, "/api/ai/v1" (Framework, skills, roles, history, goals and evidence; BCMS #13)
   - id: BE-071
     method: GET
     path: /files/{file_id}/content
@@ -385,7 +393,8 @@ endpoints:
     auth: user_token
     purpose: Short-lived signed URL or stream of evidence content (read, never stored)
     used_by: [T5]
-    status: { dev: mocked, staging: proposed, prod: proposed }
+    status: { dev: mocked, staging: available, prod: available }
+    contract_ref: BCMS README, "/api/ai/v1" (Framework, skills, roles, history, goals and evidence; BCMS #13)
 
   # ── Events & integration ─────────────────────────────────────────────────
   - id: BE-080
