@@ -1,4 +1,4 @@
-"""Offline responder for the role profile route (dev and tests). Not real analysis."""
+"""Offline responders for the framework routes (dev and tests). Not real analysis."""
 
 from __future__ import annotations
 
@@ -35,4 +35,41 @@ def role_profile(request: LlmRequest, output_model: type[BaseModel] | None) -> d
     }
 
 
-RESPONDERS = {"framework.role_profile": role_profile}
+_LIBRARY = (
+    ("Stakeholder management", "behavioural"),
+    ("Data literacy", "knowledge"),
+    ("Process improvement", "technical"),
+    ("Coaching others", "behavioural"),
+    ("Regulatory awareness", "knowledge"),
+    ("Project planning", "technical"),
+    ("Customer focus", "behavioural"),
+    ("Financial acumen", "knowledge"),
+    ("Digital collaboration", "technical"),
+    ("Problem solving", "behavioural"),
+    ("Change management", "behavioural"),
+    ("Information security", "knowledge"),
+)
+
+
+def library_skills(request: LlmRequest, output_model: type[BaseModel] | None) -> dict[str, Any]:
+    facts = extract_input_json(request)
+    existing = {s.strip().lower() for s in facts["existing_skills"]}
+    wanted = [
+        (name, category)
+        for name, category in _LIBRARY
+        if category in facts["categories"] and name.lower() not in existing
+    ]
+    return {
+        "skills": [
+            {
+                "name": name,
+                "category": category,
+                "description": f"{name} across the organisation (offline example).",
+                "reason": "Offline example, not real analysis.",
+            }
+            for name, category in wanted[: facts["count"]]
+        ]
+    }
+
+
+RESPONDERS = {"framework.role_profile": role_profile, "framework.library_skills": library_skills}

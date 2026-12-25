@@ -71,6 +71,7 @@ routes:
 
   # Framework intelligence (the backend waits 120 s)
   framework.role_profile: { effort: medium, max_tokens: 6000, timeout_s: 90 }
+  framework.library_skills: { effort: medium, max_tokens: 6000, timeout_s: 90 }
 
   # Talent Assessment Agent
   talent.draft_items:

@@ -1,11 +1,12 @@
 "use client";
 
-import { useCallback } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 import { BcmsProblem } from "@/components/bcms/parts";
 import { LoadingSkeleton } from "@/components/shared/loading-skeleton";
 import { PageHeader } from "@/components/shared/page-header";
 import { FrameworkSettingsView } from "@/features/skills/components/framework-settings-view";
+import { GenerateSkillsButton } from "@/features/skills/components/generate-skills-dialog";
 import { SkillDetailView } from "@/features/skills/components/skill-detail-view";
 import { SkillsLibraryView } from "@/features/skills/components/skills-library-view";
 import {
@@ -24,6 +25,7 @@ import {
 } from "@/features/skills/services/live-skills";
 import type { FrameworkLevel, SkillRecord } from "@/features/skills/types";
 import type { BcmsFailure } from "@/lib/bcms-client";
+import type { JobRoleSummary } from "@/lib/bcms-client/types";
 import { useBcms, useBcmsAction, useCan } from "@/lib/bcms-client/hooks";
 
 /** Changing skills and the framework needs structure.manage; BCMS checks again on every call. */
@@ -43,6 +45,21 @@ export function LiveSkillsLibrary() {
   const skills = useBcms<{ skills: BcmsSkill[] }>(SKILLS_PATH);
   const canEdit = useCan(MANAGE);
   const { run } = useBcmsAction();
+  // Generate with AI bases its suggestions on the job roles; only fetched for people who can add skills.
+  const jobRoles = useBcms<{ jobRoles: JobRoleSummary[] }>(canEdit ? "/job-roles" : null);
+  // The library view keeps its own list, so it starts again from BCMS after skills are added.
+  const [revision, setRevision] = useState(0);
+  const { reload } = skills;
+
+  const roles = useMemo(
+    () => (jobRoles.data?.jobRoles ?? []).filter((r) => r.isActive).map((r) => ({ title: r.title, department: r.department?.name ?? null })),
+    [jobRoles.data],
+  );
+  const existing = useMemo(() => (skills.data?.skills ?? []).map((s) => s.name), [skills.data]);
+  const onAdded = useCallback(() => {
+    reload();
+    setRevision((n) => n + 1);
+  }, [reload]);
 
   const onDuplicate = useCallback(
     async (skill: SkillRecord) => {
@@ -55,10 +72,12 @@ export function LiveSkillsLibrary() {
   if (!skills.data) return <Waiting title="Skills Library" error={skills.error} onRetry={skills.reload} />;
   return (
     <SkillsLibraryView
+      key={`${revision}-${skills.data.skills.length}`}
       initialSkills={skills.data.skills.map((s) => skillFromBcms(s, DEFAULT_FRAMEWORK))}
       onDuplicate={onDuplicate}
       showDuplicateSuggestions={false}
       canEdit={canEdit}
+      extraActions={canEdit ? <GenerateSkillsButton existing={existing} roles={roles} onAdded={onAdded} /> : null}
     />
   );
 }
