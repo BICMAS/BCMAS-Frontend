@@ -104,6 +104,21 @@ def test_json_formatter_redacts_message_and_extra_fields() -> None:
     assert payload["service"] == "svc"
 
 
+def test_json_formatter_has_a_readable_message() -> None:
+    """Hosts such as Railway show only ``message``: the event and what explains it, still redacted."""
+    record = logging.LogRecord("t", logging.ERROR, __file__, 1, "request failed", None, None)
+    record.error_code = "internal_error"
+    record.detail = "BadRequestError 400 for james.miller@gec.example"
+    payload = json.loads(JsonFormatter("svc", "test").format(record))
+    assert payload["event"] == "request failed"
+    assert payload["message"].startswith(
+        "request failed (error_code=internal_error, detail=BadRequestError 400"
+    )
+    assert "james.miller" not in payload["message"]
+    plain = logging.LogRecord("t", logging.INFO, __file__, 1, "started", None, None)
+    assert json.loads(JsonFormatter("svc", "test").format(plain))["message"] == "started"
+
+
 # ── contract parity with the reviewed documents ──────────────────────────────
 
 
