@@ -31,6 +31,8 @@ type SkillsLibraryViewProps = {
   canEdit?: boolean;
   /** More header buttons, before New Skill (the live library's Generate with AI). */
   extraActions?: ReactNode;
+  /** Opens the live library's New Skill form; the sample shows a message instead. */
+  onNewSkill?: () => void;
 };
 
 const categoryVariant = {
@@ -45,6 +47,7 @@ export function SkillsLibraryView({
   showDuplicateSuggestions = true,
   canEdit = true,
   extraActions,
+  onNewSkill,
 }: SkillsLibraryViewProps) {
   const router = useRouter();
   const portal = useHydratedUser()?.portal;
@@ -248,18 +251,22 @@ export function SkillsLibraryView({
               </Link>
             )}
             {extraActions}
-            <Button
-              type="button"
-              onClick={() =>
-                toast.message("Create skill", {
-                  description:
-                    "Open any skill and use Duplicate, or add via framework governance later.",
-                })
-              }
-            >
-              <PlusIcon className="size-4" aria-hidden />
-              New Skill
-            </Button>
+            {canEdit ? (
+              <Button
+                type="button"
+                onClick={
+                  onNewSkill ??
+                  (() =>
+                    toast.message("Create skill", {
+                      description:
+                        "Open any skill and use Duplicate, or add via framework governance later.",
+                    }))
+                }
+              >
+                <PlusIcon className="size-4" aria-hidden />
+                New Skill
+              </Button>
+            ) : null}
           </>
         }
       />
