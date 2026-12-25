@@ -72,7 +72,18 @@ class JsonFormatter(logging.Formatter):
                 payload[key] = _redact_value(value)
         if record.exc_info:
             payload["exc"] = redact(self.formatException(record.exc_info))
+        payload["message"] = _summary(payload)
         return json.dumps({k: v for k, v in payload.items() if v is not None}, default=str)
+
+
+# Fields worth seeing without opening the entry (Railway and similar hosts show only ``message``).
+_SUMMARY_FIELDS = ("error_code", "route", "detail", "request_id")
+
+
+def _summary(payload: dict[str, Any]) -> str:
+    """The line a log viewer shows: the event, then the fields that explain it (already redacted)."""
+    extras = [f"{key}={payload[key]}" for key in _SUMMARY_FIELDS if payload.get(key) is not None]
+    return f"{payload['event']} ({', '.join(extras)})" if extras else str(payload["event"])
 
 
 class TextFormatter(logging.Formatter):
