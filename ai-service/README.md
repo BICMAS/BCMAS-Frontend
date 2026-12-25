@@ -60,7 +60,7 @@ curl -s -X POST localhost:8000/v1/_dev/diagnostics -H "authorization: Bearer $TO
 
 OpenAPI docs: http://localhost:8000/docs (dev/test only).
 
-To use a real model, set `CFP_AI_LLM_DEFAULT_PROVIDER=anthropic` and `ANTHROPIC_API_KEY`. For OpenAI, set `CFP_AI_LLM_DEFAULT_PROVIDER=openai`, `OPENAI_API_KEY` and `CFP_AI_OPENAI_DEFAULT_MODEL` (there is deliberately no default OpenAI model).
+To use a real model, set `CFP_AI_LLM_DEFAULT_PROVIDER=anthropic` and `ANTHROPIC_API_KEY`. For OpenAI, set `CFP_AI_LLM_DEFAULT_PROVIDER=openai`, `OPENAI_API_KEY` and `CFP_AI_OPENAI_DEFAULT_MODEL` (there is deliberately no default OpenAI model). Low-effort routes use `CFP_AI_OPENAI_FAST_MODEL` and high-effort routes `CFP_AI_OPENAI_STRONG_MODEL`; both fall back to the default model. Give model IDs as OpenAI's model list writes them, version included (for example `gpt-5.6-terra`): a name OpenAI does not know fails with `internal_error` and `NotFoundError 404` in the log.
 
 ### Against BCMS (Railway)
 

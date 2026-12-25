@@ -120,6 +120,10 @@ class Settings(BaseSettings):
     )
     # No default: the OpenAI model must be chosen explicitly by whoever enables it.
     openai_default_model: str | None = None
+    # Models for the routes marked fast (low effort) and strong (high effort) in llm_routes.yaml.
+    # Unset: those routes use openai_default_model too.
+    openai_fast_model: str | None = None
+    openai_strong_model: str | None = None
     openai_base_url: str | None = None
     llm_max_retries: int = 2
     # Cost management: monthly token budget (input + output) per tenant; None = unlimited.

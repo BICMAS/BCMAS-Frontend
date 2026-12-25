@@ -2,10 +2,12 @@
 
 Each route may say ``provider: default`` / ``model: default``; these resolve to
 ``CFP_AI_LLM_DEFAULT_PROVIDER`` and that provider's default model. ``model`` may
-also map providers to models (``{openai: gpt-luna}``); a provider not in the map
+also map providers to models (``{openai: fast}``); a provider not in the map
 uses its default model, so switching provider never sends another vendor's model
-name. Routes on a
-provider without a configured model (OpenAI has no default by design) are
+name. For OpenAI, ``fast`` and ``strong`` are tiers, resolved from
+``CFP_AI_OPENAI_FAST_MODEL`` and ``CFP_AI_OPENAI_STRONG_MODEL`` (each falling back
+to the default model), so model names live in settings, not in this table. Routes
+on a provider without a configured model (OpenAI has no default by design) are
 reported as unusable rather than guessed.
 """
 
@@ -41,6 +43,18 @@ def _default_model(provider: str, settings: Settings) -> str | None:
     return "fake-model"
 
 
+# Model tiers a route may name instead of a model; each falls back to the provider's default model.
+_TIERS = frozenset({"fast", "strong"})
+
+
+def _tier_model(provider: str, tier: str, settings: Settings) -> str | None:
+    if provider == LlmProviderName.OPENAI:
+        chosen = settings.openai_fast_model if tier == "fast" else settings.openai_strong_model
+        if chosen:
+            return chosen
+    return _default_model(provider, settings)
+
+
 def load_routes(path: Path, settings: Settings) -> RouteTable:
     raw: dict[str, Any] = yaml.safe_load(path.read_text(encoding="utf-8"))
     defaults: dict[str, Any] = raw.get("defaults", {})
@@ -53,11 +67,15 @@ def load_routes(path: Path, settings: Settings) -> RouteTable:
             provider = settings.llm_default_provider.value
         model_spec = merged.get("model", "default")
         if isinstance(model_spec, dict):
-            # Per-provider model, e.g. {openai: gpt-luna}; other providers use their default.
+            # Per-provider model, e.g. {openai: fast}; other providers use their default.
             model_spec = model_spec.get(provider, "default")
         model = str(model_spec)
-        if model == "default":
-            resolved = _default_model(provider, settings)
+        if model == "default" or model in _TIERS:
+            resolved = (
+                _default_model(provider, settings)
+                if model == "default"
+                else _tier_model(provider, model, settings)
+            )
             if resolved is None:
                 unusable[route_id] = f"no default model configured for provider {provider}"
                 continue
