@@ -29,10 +29,15 @@ ROUTES: list[tuple[str, str, type[BaseModel], bool]] = [
     (r"/employees/[^/]+", "BE-010", dto.EmployeeDTO, False),
     (r"/managers/[^/]+/direct-reports", "BE-011", dto.DirectReportDTO, True),
     (r"/org/units", "BE-012", dto.OrgUnitDTO, True),
+    (r"/framework/levels", "BE-020", dto.FrameworkLevelDTO, True),
+    (r"/skills", "BE-026", dto.SkillDTO, True),
     (r"/skills/[^/]+", "BE-022", dto.SkillDTO, False),
     (r"/roles/[^/]+/profile", "BE-023", dto.RoleProfileDTO, False),
     (r"/roles/[^/]+", "BE-024", dto.RoleDTO, False),
+    (r"/roles", "BE-025", dto.RoleDTO, True),
     (r"/employees/[^/]+/capabilities", "BE-030", dto.CapabilityLevelDTO, True),
+    (r"/employees/[^/]+/assessment-history", "BE-031", dto.AssessmentHistoryDTO, True),
+    (r"/employees/[^/]+/performance-summary", "BE-032", dto.PerformanceSummaryDTO, False),
     (r"/learning/catalogue", "BE-040", dto.CatalogueItemDTO, True),
     (r"/learning/catalogue/[^/]+", "BE-041", dto.CatalogueItemDTO, False),
     (r"/employees/[^/]+/learning-records", "BE-042", dto.LearningRecordDTO, True),
@@ -41,7 +46,14 @@ ROUTES: list[tuple[str, str, type[BaseModel], bool]] = [
     (r"/talent/assessments/[^/]+", "BE-060", dto.TalentAssessmentDTO, False),
     (r"/talent/assessments/[^/]+/responses", "BE-061", dto.AssessmentResponseDTO, True),
     (r"/talent/assessments/[^/]+/items", "BE-068", dto.AssessmentItemDTO, True),
+    (r"/evidence/[^/]+", "BE-070", dto.EvidenceDTO, False),
 ]
+
+# Endpoints recorded under another's path: BE-021 (the service-token index feed) reads the same
+# /skills list as BE-026.
+SAME_ANSWER = {"BE-021": "BE-026"}
+# BE-071 answers with the file itself, not JSON, so there is no DTO to check.
+NOT_JSON = {"BE-071"}
 
 
 def _answers() -> list[dict[str, Any]]:
@@ -76,6 +88,7 @@ def test_every_available_read_has_a_recorded_answer() -> None:
     for endpoint_id in prod.ids():
         entry = prod.entry(endpoint_id)
         if entry is not None and entry.caller == "ai_service" and prod.status(endpoint_id) == "available":
-            available.add(endpoint_id)
+            if endpoint_id not in NOT_JSON:
+                available.add(SAME_ANSWER.get(endpoint_id, endpoint_id))
     assert available, "nothing is available in prod"
     assert available <= recorded, f"available without a recorded BCMS answer: {sorted(available - recorded)}"
