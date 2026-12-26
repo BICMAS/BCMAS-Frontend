@@ -40,6 +40,8 @@ export type RoleRecord = {
   lastVerified?: string;
   /** False when the role has been deactivated in BCMS. */
   isActive?: boolean;
+  /** From BCMS: accepted skills out of all the skills in the profile. */
+  coverage?: { approved: number; total: number } | null;
   /** User id of whoever submitted the profile for review. */
   submittedBy?: string;
   /** Approved by the person who submitted it, allowed only when they are the only HR Admin. */

@@ -25,8 +25,11 @@ type SkillsLibraryViewProps = {
   initialSkills: SkillRecord[];
   /** Makes the copy somewhere else (BCMS); the sample copy otherwise. Null when it failed. */
   onDuplicate?: (skill: SkillRecord) => Promise<SkillRecord | null>;
-  /** The sample's duplicate suggestions; BCMS has none. */
-  showDuplicateSuggestions?: boolean;
+  /**
+   * Skills BCMS thinks may be duplicates of each other. Left out, the sample's suggestion shows;
+   * empty, there is nothing to review.
+   */
+  duplicateSkillIds?: string[];
   /** Whether the person may change skills; hides Duplicate when not. */
   canEdit?: boolean;
   /** More header buttons, before New Skill (the live library's Generate with AI). */
@@ -44,7 +47,7 @@ const categoryVariant = {
 export function SkillsLibraryView({
   initialSkills,
   onDuplicate,
-  showDuplicateSuggestions = true,
+  duplicateSkillIds,
   canEdit = true,
   extraActions,
   onNewSkill,
@@ -55,12 +58,18 @@ export function SkillsLibraryView({
   const [category, setCategory] = useState<"all" | SkillRecord["category"]>(
     "all",
   );
+  // Review Now in the live library shows only the likely duplicates, until pressed again.
+  const [reviewingDuplicates, setReviewingDuplicates] = useState(false);
+  const duplicateIds = useMemo(() => new Set(duplicateSkillIds ?? []), [duplicateSkillIds]);
+  const duplicateCount = skills.filter((s) => duplicateIds.has(s.id)).length;
+  const showDuplicateSuggestions = duplicateSkillIds === undefined || duplicateCount > 0;
 
   const list = useListQuery({
     data: skills,
     searchKeys: ["name", "description"],
     initialSort: { id: "name", direction: "asc" },
     filterFn: (row, filters) => {
+      if (reviewingDuplicates && !duplicateIds.has(row.id)) return false;
       if (category !== "all" && row.category !== category) return false;
       if (filters.status && filters.status !== "all") {
         if (row.status !== filters.status) return false;
@@ -295,7 +304,7 @@ export function SkillsLibraryView({
               Potential Duplicates Detected
             </h4>
             <p className="mt-1 text-xs text-amber-700">
-              BCMS has identified 3 skills that may overlap with existing
+              BCMS has identified {duplicateSkillIds ? duplicateCount : 3} skills that may overlap with existing
               skills in your library. Review and resolve these suggestions to
               maintain a consistent and accurate skills framework.
             </p>
@@ -305,11 +314,16 @@ export function SkillsLibraryView({
             size="sm"
             className="bg-amber-600 text-white hover:bg-amber-700"
             onClick={() => {
+              if (duplicateSkillIds) {
+                setReviewingDuplicates((on) => !on);
+                list.setPageIndex(0);
+                return;
+              }
               list.setSearch("Cloud");
               toast.message("Filtered to likely overlaps");
             }}
           >
-            Review Now
+            {reviewingDuplicates ? "Show All Skills" : "Review Now"}
           </Button>
         </div>
       ) : null}

@@ -13,20 +13,48 @@ import {
 } from "@/components/ui/dialog";
 import { departmentUnmapped, roleRoster } from "@/features/roles/data/role-insights";
 import type { RoleRecord } from "@/features/roles/types";
+import { useBcms } from "@/lib/bcms-client/hooks";
+import type { EmployeeList } from "@/lib/bcms-client/types";
 import { cn } from "@/lib/utils";
 
 type RoleEmployeesDialogProps = {
   role: RoleRecord | null;
   onOpenChange: (open: boolean) => void;
+  /** The role is BCMS's: the people come from BCMS's employee list. */
+  live?: boolean;
 };
+
+type Person = { employeeId?: string; employeeCode: string; name: string; mapping?: string; reason?: string };
+
+/** BCMS's employees mapped to the role, and the unmapped ones in its department. */
+function useLivePeople(role: RoleRecord | null, live: boolean) {
+  const counted = useBcms<EmployeeList>(live && role ? `/employees?jobRoleId=${role.id}&pageSize=200` : null);
+  const missing = useBcms<EmployeeList>(
+    live && role?.departmentId ? `/employees?departmentId=${role.departmentId}&mappingStatus=unmapped&pageSize=200` : null,
+  );
+  const person = (e: EmployeeList["employees"][number], reason?: string): Person => ({
+    employeeId: e.id,
+    employeeCode: e.employeeCode,
+    name: e.fullName,
+    mapping: e.mappingStatus,
+    reason,
+  });
+  return {
+    counted: (counted.data?.employees ?? []).map((e) => person(e)),
+    missing: (missing.data?.employees ?? []).map((e) => person(e, "Not mapped to a role")),
+    loading: !counted.data && !counted.error,
+    failed: Boolean(counted.error || missing.error),
+  };
+}
 
 /**
  * Who is behind a role's Employee Count: the employees counted for the role, and employees in
  * the same department not yet mapped to any role (possibly missing from the count).
  */
-export function RoleEmployeesDialog({ role, onOpenChange }: RoleEmployeesDialogProps) {
-  const counted = role ? (roleRoster[role.id] ?? []) : [];
-  const missing = role ? (departmentUnmapped[role.departmentId] ?? []) : [];
+export function RoleEmployeesDialog({ role, onOpenChange, live = false }: RoleEmployeesDialogProps) {
+  const people = useLivePeople(role, live);
+  const counted: Person[] = live ? people.counted : role ? (roleRoster[role.id] ?? []) : [];
+  const missing: Person[] = live ? people.missing : role ? (departmentUnmapped[role.departmentId] ?? []) : [];
 
   return (
     <Dialog open={Boolean(role)} onOpenChange={onOpenChange}>
@@ -35,6 +63,8 @@ export function RoleEmployeesDialog({ role, onOpenChange }: RoleEmployeesDialogP
           <DialogTitle>{role ? `${role.title}: employees` : "Employees"}</DialogTitle>
           <DialogDescription>
             {role ? `${role.employeeCount} employees counted in ${role.departmentName}.` : null}
+            {live && people.loading ? " Loading…" : null}
+            {live && people.failed ? " Some of the list could not be loaded from BCMS." : null}
           </DialogDescription>
         </DialogHeader>
 

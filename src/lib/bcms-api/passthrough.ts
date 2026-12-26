@@ -61,6 +61,7 @@ const ENDPOINTS: Endpoint[] = [
   endpoint("POST", "org/import"),
   endpoint("GET", "job-roles"),
   endpoint("GET", "job-roles/levels"),
+  endpoint("POST", "job-roles/bulk", "json", 90_000),
   endpoint("GET", "job-roles/:id"),
   endpoint("PATCH", "job-roles/:id"),
   endpoint("POST", "job-roles/extract-text", "upload"),
@@ -156,6 +157,7 @@ const ENDPOINTS: Endpoint[] = [
   endpoint("POST", "skills"),
   endpoint("GET", "skills/framework"),
   endpoint("PUT", "skills/framework"),
+  endpoint("GET", "skills/duplicates"),
   endpoint("GET", "skills/:id"),
   endpoint("PATCH", "skills/:id"),
   // Recruitment: vacancies, candidates and the CV bank

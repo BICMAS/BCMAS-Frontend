@@ -11,20 +11,24 @@ import { NewSkillDialog } from "@/features/skills/components/new-skill-dialog";
 import { SkillDetailView } from "@/features/skills/components/skill-detail-view";
 import { SkillsLibraryView } from "@/features/skills/components/skills-library-view";
 import {
+  type BcmsDuplicatePair,
   type BcmsFrameworkLevel,
   type BcmsSkill,
   DEFAULT_FRAMEWORK,
+  DUPLICATES_PATH,
   duplicateSkill,
   FRAMEWORK_PATH,
   frameworkFromBcms,
   frameworkToBcms,
+  isShown,
+  levelsToSave,
   saveFramework,
   skillFromBcms,
   skillPath,
   SKILLS_PATH,
   updateSkill,
 } from "@/features/skills/services/live-skills";
-import type { FrameworkLevel, SkillRecord } from "@/features/skills/types";
+import type { FrameworkLevel, SkillLevel, SkillRecord } from "@/features/skills/types";
 import type { BcmsFailure } from "@/lib/bcms-client";
 import type { JobRoleSummary } from "@/lib/bcms-client/types";
 import { useBcms, useBcmsAction, useCan } from "@/lib/bcms-client/hooks";
@@ -41,9 +45,11 @@ function Waiting({ title, error, onRetry }: { title: string; error: BcmsFailure 
   );
 }
 
-/** The organisation's skills library from BCMS, inactive skills included (shown as drafts). */
+/** The organisation's skills library from BCMS: drafts and published skills, with likely duplicates. */
 export function LiveSkillsLibrary() {
   const skills = useBcms<{ skills: BcmsSkill[] }>(SKILLS_PATH);
+  const framework = useBcms<{ levels: BcmsFrameworkLevel[] }>(FRAMEWORK_PATH);
+  const duplicates = useBcms<{ pairs: BcmsDuplicatePair[] }>(DUPLICATES_PATH);
   const canEdit = useCan(MANAGE);
   const { run } = useBcmsAction();
   // Generate with AI bases its suggestions on the job roles; only fetched for people who can add skills.
@@ -58,6 +64,13 @@ export function LiveSkillsLibrary() {
     [jobRoles.data],
   );
   const existing = useMemo(() => (skills.data?.skills ?? []).map((s) => s.name), [skills.data]);
+  const shown = useMemo(() => (skills.data?.skills ?? []).filter(isShown), [skills.data]);
+  const levels = framework.data?.levels ?? DEFAULT_FRAMEWORK;
+  // Until BCMS answers (or if it can't), there are no duplicate suggestions to show.
+  const duplicateSkillIds = useMemo(
+    () => [...new Set((duplicates.data?.pairs ?? []).flatMap((p) => p.skills.map((s) => s.id)))],
+    [duplicates.data],
+  );
   const onAdded = useCallback(() => {
     reload();
     setRevision((n) => n + 1);
@@ -65,20 +78,21 @@ export function LiveSkillsLibrary() {
 
   const onDuplicate = useCallback(
     async (skill: SkillRecord) => {
-      const reply = await run(() => duplicateSkill(skill));
-      return reply.ok ? skillFromBcms(reply.data.skill, DEFAULT_FRAMEWORK) : null;
+      const own = skills.data?.skills.find((s) => s.id === skill.id)?.levels ?? [];
+      const reply = await run(() => duplicateSkill(skill, own));
+      return reply.ok ? skillFromBcms(reply.data.skill, levels) : null;
     },
-    [run],
+    [run, skills.data, levels],
   );
 
   if (!skills.data) return <Waiting title="Skills Library" error={skills.error} onRetry={skills.reload} />;
   return (
     <>
       <SkillsLibraryView
-        key={`${revision}-${skills.data.skills.length}`}
-        initialSkills={skills.data.skills.map((s) => skillFromBcms(s, DEFAULT_FRAMEWORK))}
+        key={`${revision}-${skills.data.skills.length}-${framework.data ? "f" : ""}`}
+        initialSkills={shown.map((s) => skillFromBcms(s, levels))}
         onDuplicate={onDuplicate}
-        showDuplicateSuggestions={false}
+        duplicateSkillIds={duplicateSkillIds}
         canEdit={canEdit}
         extraActions={canEdit ? <GenerateSkillsButton existing={existing} roles={roles} onAdded={onAdded} /> : null}
         onNewSkill={() => setCreating(true)}
@@ -88,7 +102,10 @@ export function LiveSkillsLibrary() {
   );
 }
 
-/** One skill from BCMS, with the organisation's levels. Publish makes it active; Save draft, inactive. */
+/**
+ * One skill from BCMS. Its levels show its own descriptions, or the organisation's framework where it
+ * has none; a level changed here becomes the skill's own. Publish and Save draft set its status.
+ */
 export function LiveSkillDetail({ skillId }: { skillId: string }) {
   const skill = useBcms<{ skill: BcmsSkill }>(skillPath(skillId));
   const framework = useBcms<{ levels: BcmsFrameworkLevel[] }>(FRAMEWORK_PATH);
@@ -96,13 +113,18 @@ export function LiveSkillDetail({ skillId }: { skillId: string }) {
   const { run } = useBcmsAction();
   const { setData } = skill;
 
+  const current = skill.data?.skill.levels;
+  const frameworkLevels = framework.data?.levels;
   const onSave = useCallback(
-    async (details: { name: string; description: string }, status: SkillRecord["status"]) => {
-      const reply = await run(() => updateSkill(skillId, { ...details, isActive: status === "published" }));
+    async (details: { name: string; description: string }, status: SkillRecord["status"], edited: SkillLevel[]) => {
+      const levels = levelsToSave(edited, frameworkLevels ?? DEFAULT_FRAMEWORK, current ?? []);
+      const reply = await run(() =>
+        updateSkill(skillId, { ...details, status: status === "published" ? "published" : "draft", levels }),
+      );
       if (reply.ok) setData(reply.data);
       return reply.ok;
     },
-    [run, setData, skillId],
+    [run, setData, skillId, current, frameworkLevels],
   );
 
   if (!skill.data || !framework.data) {
@@ -114,7 +136,6 @@ export function LiveSkillDetail({ skillId }: { skillId: string }) {
       key={skill.data.skill.id}
       skill={skillFromBcms(skill.data.skill, framework.data.levels)}
       onSave={onSave}
-      levelsReadOnly
       canEdit={canEdit}
     />
   );

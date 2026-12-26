@@ -66,8 +66,14 @@ describe("GET /job-roles/{id} from BCMS", () => {
           { skillId: "sk_sql", name: "SQL", level: 4, levelLabel: null, category: "technical" },
           { skillId: "sk_comms", name: "Stakeholder communication", level: 3, levelLabel: null, category: "behavioural" },
         ],
+        coverage: null,
       },
     });
+  });
+
+  it("reads the skill profile coverage when BCMS sends it", () => {
+    expect(roleFrom({ id: "r1", title: "Analyst", coverage: { approved: 3, total: 5 } })?.coverage).toEqual({ approved: 3, total: 5 });
+    expect(roleFrom({ id: "r1", title: "Analyst", coverage: { approved: 6, total: 5 } })?.coverage).toBeNull();
   });
 
   it("reads camelCase replies, a department name and nested skills", () => {

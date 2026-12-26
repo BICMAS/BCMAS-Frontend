@@ -61,7 +61,6 @@ describe("Generate with AI in the Skills Library", () => {
         "GET /skills": LIBRARY,
         "GET /job-roles": ROLES,
         "POST /skills": created,
-        [`PATCH /skills/${NEW_ID}`]: (call: Call) => ({ skill: { ...created({ ...call, body: SUGGESTIONS.skills[0] }).skill, isActive: false } }),
       },
       () => Response.json(SUGGESTIONS),
     );
@@ -87,9 +86,8 @@ describe("Generate with AI in the Skills Library", () => {
 
     await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(bcms.sent("POST", "/skills").map((c) => c.body)).toEqual([
-      { name: "Financial modelling", category: "technical", description: "Builds models." },
+      { name: "Financial modelling", category: "technical", description: "Builds models.", status: "draft" },
     ]);
-    expect(bcms.sent("PATCH", `/skills/${NEW_ID}`)[0]?.body).toEqual({ isActive: false });
     // The library is read again from BCMS afterwards.
     expect(bcms.sent("GET", "/skills").length).toBeGreaterThan(1);
   });

@@ -34,25 +34,23 @@ describe("New Skill in the live Skills Library", () => {
     await user.click(within(dialog).getByRole("button", { name: "Publish" }));
 
     await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(bcms.sent("POST", "/skills")[0]?.body).toEqual({ name: "Negotiation", category: "behavioural", description: "Reaches agreements." });
-    expect(bcms.sent("PATCH", `/skills/${ID}`)).toEqual([]);
+    expect(bcms.sent("POST", "/skills")[0]?.body).toEqual({ name: "Negotiation", category: "behavioural", description: "Reaches agreements.", status: "published" });
     expect(bcms.sent("GET", "/skills").length).toBeGreaterThan(1);
   });
 
-  it("saves a draft by making the new skill inactive", async () => {
+  it("saves a draft with the draft status", async () => {
     const user = userEvent.setup();
     const bcms = fakeBcms({
       "GET /skills": LIBRARY,
       "GET /job-roles": { jobRoles: [] },
       "POST /skills": created,
-      [`PATCH /skills/${ID}`]: (call: Call) => ({ skill: { ...created({ ...call, body: { name: "Negotiation" } }).skill, isActive: false } }),
     });
     render(<LiveSkillsLibrary />);
     const dialog = await fillIn(user);
     await user.click(within(dialog).getByRole("button", { name: "Save as draft" }));
 
     await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(bcms.sent("PATCH", `/skills/${ID}`)[0]?.body).toEqual({ isActive: false });
+    expect(bcms.sent("POST", "/skills")[0]?.body).toMatchObject({ name: "Negotiation", status: "draft" });
   });
 
   it("keeps the form open with BCMS's message when the name is taken", async () => {

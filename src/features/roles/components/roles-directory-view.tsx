@@ -204,7 +204,7 @@ export function RolesDirectoryView({
         header: "Employee Count",
         sortable: true,
         cell: (row) =>
-          isOrgAdmin && !live ? (
+          isOrgAdmin ? (
             <button
               type="button"
               className="font-bold text-navy underline decoration-dotted underline-offset-4 hover:text-green-deep"
@@ -225,14 +225,17 @@ export function RolesDirectoryView({
         header: "Skills Profile Status",
         cell: (row) => <RoleStatusBadge status={row.status} withMeaning />,
       },
-      // Sample data only: BCMS does not give skill coverage yet.
-      ...(isOrgAdmin && !live
+      ...(isOrgAdmin
         ? [
             {
               id: "coverage",
               header: "Skill Profile Coverage",
               cell: (row: RoleRecord) => {
-                const coverage = skillCoverage[row.id];
+                const coverage = live
+                  ? row.coverage?.total
+                    ? { approved: row.coverage.approved, required: row.coverage.total }
+                    : null
+                  : skillCoverage[row.id];
                 if (!coverage) return <span className="text-xs text-slate-400">Not started</span>;
                 const percent = coverage.required ? Math.round((coverage.approved / coverage.required) * 100) : 0;
                 return (
@@ -342,13 +345,10 @@ export function RolesDirectoryView({
         description="Define and manage organisational roles, their responsibilities and the skills and competencies required for effective performance."
         actions={
           <div className="flex flex-wrap gap-2">
-            {/* BCMS has no bulk upload of roles yet. */}
-            {live ? null : (
-              <Button type="button" variant="secondary" onClick={() => setBulkOpen(true)}>
-                <UploadIcon className="size-4" aria-hidden />
-                Bulk Upload
-              </Button>
-            )}
+            <Button type="button" variant="secondary" onClick={() => setBulkOpen(true)}>
+              <UploadIcon className="size-4" aria-hidden />
+              Bulk Upload
+            </Button>
             <Button type="button" onClick={() => setCreateOpen(true)}>
               <PlusIcon className="size-4" aria-hidden />
               Create New Role
@@ -491,6 +491,7 @@ export function RolesDirectoryView({
 
       <RoleEmployeesDialog
         role={employeesRole}
+        live={live}
         onOpenChange={(open) => {
           if (!open) setEmployeesRole(null);
         }}
@@ -499,7 +500,8 @@ export function RolesDirectoryView({
       <RoleBulkUploadDialog
         open={bulkOpen}
         onOpenChange={setBulkOpen}
-        onCreated={(created) => setRoles((prev) => [...created, ...prev])}
+        live={liveDepartments ? { roles: initialRoles, departments: liveDepartments } : undefined}
+        onCreated={(created) => (live ? router.refresh() : setRoles((prev) => [...created, ...prev]))}
       />
 
       <CreateRoleDialog

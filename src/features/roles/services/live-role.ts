@@ -34,6 +34,7 @@ export function roleRecordFrom(role: BcmsRole): RoleRecord {
     technicalSkills: skills.filter((s) => s.category === "technical"),
     behaviouralSkills: skills.filter((s) => s.category === "behavioural").map((s) => s.name),
     isActive: role.isActive,
+    coverage: role.coverage,
     mappedEmployees: [],
     profileVersions: [],
   };

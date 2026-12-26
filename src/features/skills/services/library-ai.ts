@@ -1,14 +1,13 @@
 import { AI_BFF_BASE, toError } from "@/features/ai/api/http-client";
 import { AiApiError } from "@/features/ai/api/errors";
-import { type BcmsSkill, updateSkill } from "@/features/skills/services/live-skills";
+import type { BcmsSkill } from "@/features/skills/services/live-skills";
 import { bcmsSend } from "@/lib/bcms-client";
 import type { SkillCategory } from "@/lib/mock/types";
 
 /**
  * "Generate with AI" in the Skills Library: the AI service suggests skills the library lacks
  * (`POST /v1/skill-library/suggestions`, through the app's AI route with the BCMS sign-in), and the
- * ones HR keeps are saved to BCMS as draft skills (created, then made inactive, as BCMS has no
- * draft status of its own).
+ * ones HR keeps are saved to BCMS as draft skills.
  */
 
 export type LibraryRole = { title: string; department: string | null };
@@ -70,15 +69,14 @@ export async function addDraftSkills(skills: SuggestedSkill[]): Promise<DraftRes
       name: skill.name,
       category: skill.category,
       description: skill.description,
+      status: "draft",
     });
     if (!created.ok) {
       if (created.code === "SKILL_EXISTS") result.existing.push(skill.name);
       else result.failed.push({ name: skill.name, message: created.message });
       continue;
     }
-    const draft = await updateSkill(created.data.skill.id, { isActive: false });
-    // Saved but still active: it is in the library, only not marked as a draft.
-    result.added.push(draft.ok ? draft.data.skill : created.data.skill);
+    result.added.push(created.data.skill);
   }
   return result;
 }
