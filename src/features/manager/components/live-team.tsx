@@ -13,6 +13,8 @@ import { SearchField } from "@/components/shared/search-field";
 import { StatCard } from "@/components/shared/stat-card";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import type { BcmsEvidence } from "@/features/me/services/live-growth";
 import { bcmsDownload, bcmsSend } from "@/lib/bcms-client";
 import { useBcms, useBcmsAction } from "@/lib/bcms-client/hooks";
 import { levelText } from "@/lib/bcms-client/levels";
@@ -201,7 +203,132 @@ export const CapabilityBadge = ({ status }: { status: Capability["status"] }) =>
 /** One report's skills, with the manager's decision on each (POST /manager/team/members/{id}/capabilities/verify). */
 export function LiveMemberDetail({ memberId }: { memberId: string }) {
   const resource = useBcms<{ member: MemberCapabilities }>(`/manager/team/members/${memberId}/capabilities`);
-  return <Loaded resource={resource}>{({ member }) => <Member member={member} onMember={(next) => resource.setData({ member: next })} />}</Loaded>;
+  return (
+    <Loaded resource={resource}>
+      {({ member }) => (
+        <div className="space-y-6">
+          <Member member={member} onMember={(next) => resource.setData({ member: next })} />
+          <MemberEvidence memberId={member.id} />
+        </div>
+      )}
+    </Loaded>
+  );
+}
+
+const REVIEW_BADGE = {
+  accepted: { label: "Accepted", variant: "success" },
+  needs_more: { label: "More Needed", variant: "warning" },
+} as const;
+
+/**
+ * The report's own evidence from their Growth Hub, newest first: the manager accepts each piece or
+ * asks for more with a note (POST /manager/team/members/{id}/evidence/{evidenceId}/review). The
+ * report is notified either way.
+ */
+function MemberEvidence({ memberId }: { memberId: string }) {
+  const resource = useBcms<{ evidence: BcmsEvidence[] }>(`/manager/team/members/${memberId}/evidence`);
+  const { busy, run } = useBcmsAction();
+  const [asking, setAsking] = useState<string | null>(null);
+  const [note, setNote] = useState("");
+
+  async function review(evidence: BcmsEvidence, status: "accepted" | "needs_more") {
+    const reply = await run(
+      () =>
+        bcmsSend<{ evidence: BcmsEvidence }>("POST", `/manager/team/members/${memberId}/evidence/${evidence.id}/review`, {
+          status,
+          ...(status === "needs_more" ? { note: note.trim() } : {}),
+        }),
+      status === "accepted" ? `Accepted "${evidence.title}"` : `Asked for more on "${evidence.title}"`,
+    );
+    if (reply.ok) {
+      setAsking(null);
+      setNote("");
+      resource.setData({ evidence: (resource.data?.evidence ?? []).map((e) => (e.id === evidence.id ? reply.data.evidence : e)) });
+    }
+  }
+
+  async function open(evidence: BcmsEvidence, file: BcmsEvidence["files"][number]) {
+    const problem = await bcmsDownload(`/manager/team/members/${memberId}/evidence/${evidence.id}/files/${file.id}`, file.fileName);
+    if (problem) toast.error(problem);
+  }
+
+  return (
+    <Panel title="Evidence" description="What they have added to their Growth Hub. Accept it, or say what more you need.">
+      <Loaded resource={resource}>
+        {({ evidence }) =>
+          evidence.length === 0 ? (
+            <p className="text-sm text-slate-500">They have not added any evidence yet.</p>
+          ) : (
+            <ul className="divide-y divide-border-slate">
+              {evidence.map((e) => (
+                <li key={e.id} className="space-y-2 py-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-bold text-navy">
+                        {e.title}{" "}
+                        <Badge variant={e.review ? REVIEW_BADGE[e.review.status].variant : "info"}>
+                          {e.review ? REVIEW_BADGE[e.review.status].label : "Awaiting Review"}
+                        </Badge>
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        {e.goal ? `Goal: ${e.goal.title}` : e.skill ? `Skill: ${e.skill.name}` : "Not linked"} · {day(e.createdAt)}
+                      </p>
+                      {e.notes ? <p className="mt-1 text-xs text-slate-600">{e.notes}</p> : null}
+                      {e.review?.status === "needs_more" && e.review.note ? <p className="mt-1 text-xs text-slate-500">You asked: {e.review.note}</p> : null}
+                      {e.files.length ? (
+                        <div className="mt-1 flex flex-wrap gap-2">
+                          {e.files.map((f) => (
+                            <button key={f.id} type="button" className="text-xs font-bold text-navy underline" onClick={() => void open(e, f)}>
+                              {f.fileName}
+                            </button>
+                          ))}
+                        </div>
+                      ) : null}
+                    </div>
+                    {asking === e.id ? null : (
+                      <div className="flex gap-2">
+                        <Button type="button" size="sm" disabled={busy || e.review?.status === "accepted"} onClick={() => void review(e, "accepted")}>
+                          Accept
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          disabled={busy}
+                          onClick={() => {
+                            setAsking(e.id);
+                            setNote("");
+                          }}
+                        >
+                          Ask for More
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                  {asking === e.id ? (
+                    <div className="space-y-2">
+                      <label className="block text-xs font-bold text-navy">
+                        What more do you need?
+                        <Textarea className="mt-1 font-normal" rows={2} maxLength={2000} value={note} onChange={(event) => setNote(event.target.value)} />
+                      </label>
+                      <div className="flex gap-2">
+                        <Button type="button" size="sm" disabled={busy || note.trim().length < 3} onClick={() => void review(e, "needs_more")}>
+                          Send
+                        </Button>
+                        <Button type="button" size="sm" variant="secondary" onClick={() => setAsking(null)}>
+                          Cancel
+                        </Button>
+                      </div>
+                    </div>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          )
+        }
+      </Loaded>
+    </Panel>
+  );
 }
 
 function Member({ member, onMember }: { member: MemberCapabilities; onMember: (member: MemberCapabilities) => void }) {

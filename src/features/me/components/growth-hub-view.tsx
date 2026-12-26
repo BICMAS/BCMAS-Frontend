@@ -22,8 +22,22 @@ export type GoalCard = {
   progress: number;
 };
 
-/** An evidence row. Without a status there is no badge: BCMS doesn't review personal evidence. */
-export type EvidenceRow = Omit<EvidenceItem, "status"> & { status: EvidenceItem["status"] | null };
+/**
+ * An evidence row. Live, the status is the line manager's review in BCMS: accepted, more needed (with
+ * their note) or awaiting review. Without a status there is no badge.
+ */
+export type EvidenceRow = Omit<EvidenceItem, "status"> & {
+  status: EvidenceItem["status"] | "accepted" | "needs_more" | null;
+  /** The line manager's note, when they asked for more. */
+  reviewNote?: string | null;
+};
+
+const EVIDENCE_BADGE: Record<NonNullable<EvidenceRow["status"]>, { label: string; variant: "success" | "info" | "warning" }> = {
+  verified: { label: "Verified", variant: "success" },
+  accepted: { label: "Accepted", variant: "success" },
+  needs_more: { label: "More Needed", variant: "warning" },
+  awaiting_review: { label: "Awaiting Review", variant: "info" },
+};
 
 export type GrowthHubData = {
   goals: GoalCard[];
@@ -160,12 +174,9 @@ export function GrowthHubScreen({
                         : ""}
                     Linked to: {item.linkedTo} · {item.when}
                   </p>
+                  {item.reviewNote ? <p className="mt-1 text-xs text-warning-soft-foreground">Your manager: {item.reviewNote}</p> : null}
                 </div>
-                {item.status ? (
-                  <Badge variant={item.status === "verified" ? "success" : "info"}>
-                    {item.status === "verified" ? "Verified" : "Awaiting Review"}
-                  </Badge>
-                ) : null}
+                {item.status ? <Badge variant={EVIDENCE_BADGE[item.status].variant}>{EVIDENCE_BADGE[item.status].label}</Badge> : null}
               </div>
             ))}
           </div>

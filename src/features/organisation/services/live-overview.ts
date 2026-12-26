@@ -6,7 +6,7 @@ import { bcmsApiConfig, getCurrentUser, getOrgOverview, type BcmsOrgOverview } f
 
 const NUMBER = new Intl.NumberFormat("en-GB");
 
-/** BCMS's overview in the shape the overview page shows. Industry and country are not in BCMS. */
+/** BCMS's overview in the shape the overview page shows. Industry and country show once the admin sets them. */
 export function overviewDataFrom(overview: BcmsOrgOverview, organisationName: string): OrgOverviewData {
   const { totals } = overview;
   const metrics: OrgMetric[] = [
@@ -45,8 +45,8 @@ export function overviewDataFrom(overview: BcmsOrgOverview, organisationName: st
   });
   return {
     organisationName,
-    industry: "",
-    country: "",
+    industry: overview.organisation.industry ?? "",
+    country: overview.organisation.countryName ?? overview.organisation.country ?? "",
     metrics,
     distribution,
     structureHealth: [

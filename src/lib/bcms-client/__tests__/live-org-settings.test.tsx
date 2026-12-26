@@ -44,8 +44,18 @@ describe("organisation settings helpers", () => {
       accentColor: "#72C900",
       profileVerification: "approval_required",
       skillAddition: "library_or_custom",
+      industry: "",
+      country: "",
     });
+    expect(valuesOf(settings({ industry: "Manufacturing", country: "NG", countryName: "Nigeria" }))).toMatchObject({ industry: "Manufacturing", country: "NG" });
     expect(logoSrc(null)).toBeNull();
+  });
+
+  it("sends the industry and country only when they changed, blank as none", () => {
+    const saved = valuesOf(settings({ industry: "Manufacturing", country: "NG" }));
+    expect(changesOf(saved, { ...saved, industry: " Retail ", country: "GB" })).toEqual({ industry: "Retail", country: "GB" });
+    expect(changesOf(saved, { ...saved, industry: "", country: "" })).toEqual({ industry: null, country: null });
+    expect(fieldsOf({ country: "Use a 2-letter country code, like NG or GB" })).toEqual({ country: "Use a 2-letter country code, like NG or GB" });
   });
 
   it("sends only what changed, by BCMS's names", () => {
@@ -88,6 +98,19 @@ describe("LiveOrganisationSettings", () => {
     expect(screen.getByText("Microsoft Entra").parentElement!.textContent).toContain("Connected");
     expect(screen.queryByText("Contact BICMAS Success")).toBeNull();
     expect((save() as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("sets the industry and country shown on the overview", async () => {
+    const base = settings({ industry: "Manufacturing", country: null });
+    const bcms = fakeBcms({ "GET /org/settings": { settings: base }, "GET /org/sso": { settings: sso() }, "PUT /org/settings": saving(base) });
+    render(<LiveOrganisationSettings />);
+    expect(((await screen.findByLabelText("Industry")) as HTMLInputElement).value).toBe("Manufacturing");
+    const country = screen.getByLabelText("Country") as HTMLSelectElement;
+    expect(country.value).toBe("");
+    expect(within(country).getByRole("option", { name: "Nigeria" })).toBeTruthy();
+    await userEvent.selectOptions(country, "NG");
+    await userEvent.click(save());
+    await waitFor(() => expect(bcms.sent("PUT", "/org/settings")[0]?.body).toEqual({ country: "NG" }));
   });
 
   it("saves only the settings that changed", async () => {

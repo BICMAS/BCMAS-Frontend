@@ -370,9 +370,14 @@ export async function forgotPassword(config: BcmsApiConfig, input: { email: stri
   return response.ok ? { ok: true } : failure(response, await readJson(response));
 }
 
-/** `POST /auth/mfa/verify`: finishes a sign-in that needs a code. */
-export async function verifyMfa(config: BcmsApiConfig, input: { mfaToken: string; code: string; ip: string | null }, fetchImpl: typeof fetch = fetch): Promise<SignInResult> {
-  const response = config.baseUrl ? await postAuth(config, "mfa/verify", { mfaToken: input.mfaToken, code: input.code }, input.ip, fetchImpl) : null;
+/** `POST /auth/mfa/verify`: finishes a sign-in that needs a code, with the emailed code or one backup code. */
+export async function verifyMfa(
+  config: BcmsApiConfig,
+  input: { mfaToken: string; ip: string | null } & ({ code: string } | { backupCode: string }),
+  fetchImpl: typeof fetch = fetch,
+): Promise<SignInResult> {
+  const answer = "backupCode" in input ? { backupCode: input.backupCode } : { code: input.code };
+  const response = config.baseUrl ? await postAuth(config, "mfa/verify", { mfaToken: input.mfaToken, ...answer }, input.ip, fetchImpl) : null;
   if (!response) return UNAVAILABLE;
   const body = await readJson(response);
   if (!response.ok) return failure(response, body);
@@ -1337,6 +1342,8 @@ const count = (value: unknown) => (typeof value === "number" && Number.isFinite(
 const percentOf = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? Math.min(100, Math.max(0, Math.round(value))) : 0);
 
 export type BcmsOrgOverview = {
+  /** The organisation's industry and country, when its admin has set them. */
+  organisation: { industry: string | null; country: string | null; countryName: string | null };
   totals: { departments: number; roles: number; approvedProfiles: number; awaitingApproval: number; draftProfiles: number; workforce: number };
   /** Role profiles by department: approved, pending (awaiting review) and draft. */
   profileDistribution: { departmentId: string; name: string; label: string; approved: number; pending: number; draft: number }[];
@@ -1352,7 +1359,9 @@ export function orgOverviewFrom(value: unknown): BcmsOrgOverview | null {
   if (!totals) return null;
   const health = isObject(data.structureHealth) ? data.structureHealth : {};
   const bars = Array.isArray(data.profileDistribution) ? data.profileDistribution : [];
+  const organisation = isObject(data.organisation) ? data.organisation : {};
   return {
+    organisation: { industry: text(organisation.industry), country: text(organisation.country), countryName: text(organisation.countryName) },
     totals: {
       departments: count(totals.departments),
       roles: count(totals.roles),

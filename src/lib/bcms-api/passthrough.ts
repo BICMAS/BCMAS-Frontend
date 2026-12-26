@@ -87,11 +87,18 @@ const ENDPOINTS: Endpoint[] = [
   endpoint("GET", "employee-changes/:id"),
   endpoint("POST", "employee-changes/:id/(?:approve|reject|cancel)", "json", 90_000),
   // Manager Hub and the employee's own skills
+  // The signed-in person's sign-in backup codes (making them needs their password)
+  endpoint("GET", "auth/mfa/backup-codes"),
+  endpoint("POST", "auth/mfa/backup-codes"),
   endpoint("GET", "manager/team/overview"),
   endpoint("GET", "manager/team"),
   endpoint("GET", "manager/team/(?:skill-gaps|export)"),
   endpoint("GET", "manager/team/members/:id/capabilities"),
   endpoint("POST", "manager/team/members/:id/capabilities/verify"),
+  // A report's own evidence, which their line manager accepts or asks more of
+  endpoint("GET", "manager/team/members/:id/evidence"),
+  endpoint("GET", "manager/team/members/:id/evidence/:id/files/:id", "json", UPLOAD_TIMEOUT),
+  endpoint("POST", "manager/team/members/:id/evidence/:id/review"),
   endpoint("GET", "me/capabilities"),
   // AI Talent Assessment: an employee's assessments (BE-072), and HR giving them out
   endpoint("GET", "me/assessments"),

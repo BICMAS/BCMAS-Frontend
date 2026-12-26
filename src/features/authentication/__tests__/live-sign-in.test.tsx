@@ -47,6 +47,38 @@ describe("Live sign-in screens", () => {
     expect(screen.queryByText(/Demo code/)).toBeNull();
   });
 
+  it("signs in with a backup code instead of the emailed code", async () => {
+    const user = {
+      id: "live-u1",
+      name: "Ada Obi",
+      email: "ada@acme.example",
+      roleLabel: "Employee",
+      portal: "employee",
+      jobTitle: "",
+      avatarUrl: "",
+      organisationId: "org-1",
+      organisationName: "Acme Ltd",
+      permissions: [],
+      unreadNotifications: 0,
+    };
+    const fetchMock = vi.fn(async () => Response.json({ user }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<MfaForm />);
+    await userEvent.click(screen.getByRole("button", { name: "Use a backup recovery code" }));
+    const input = screen.getByLabelText("Backup code");
+    await userEvent.type(input, "abc");
+    await userEvent.click(screen.getByRole("button", { name: "Verify & Continue" }));
+    expect(await screen.findByText(/A backup code is 12 letters and numbers/)).toBeTruthy();
+    expect(fetchMock).not.toHaveBeenCalled();
+    await userEvent.clear(input);
+    await userEvent.type(input, "ab2c-de3f-gh4j");
+    await userEvent.click(screen.getByRole("button", { name: "Verify & Continue" }));
+    await waitFor(() => expect(nav.hard).toHaveBeenCalled());
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("/api/auth/mfa/verify");
+    expect(JSON.parse(String(init.body))).toEqual({ backupCode: "ab2c-de3f-gh4j" });
+  });
+
   it("sends the reset email, then takes its code", async () => {
     reply(null, 204);
     render(<ForgotPasswordForm />);

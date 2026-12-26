@@ -37,6 +37,8 @@ export type BcmsEvidence = {
   goal: { id: string; title: string } | null;
   skill: { skillKey: string; name: string } | null;
   files: { id: string; fileName: string; mimeType: string; size: number; url: string }[];
+  /** The line manager's review (null: not reviewed yet). */
+  review?: { status: "accepted" | "needs_more"; note: string | null; reviewer: { id: string | null; name: string | null } | null; at: string } | null;
   createdAt: string;
 };
 

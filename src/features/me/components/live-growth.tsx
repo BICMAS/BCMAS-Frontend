@@ -76,8 +76,9 @@ export function LiveGrowthHub() {
           fileNames: e.files.map((f) => f.fileName),
           linkedTo: evidenceLinkedTo(e),
           when: day(e.createdAt),
-          // BCMS doesn't review personal evidence, so there is no status to show.
-          status: null,
+          // The line manager's review in BCMS.
+          status: e.review?.status ?? "awaiting_review",
+          reviewNote: e.review?.status === "needs_more" ? e.review.note : null,
         })),
         progress: goals.data.summary.averageProgress ?? 0,
         summary: gains.length ? (
