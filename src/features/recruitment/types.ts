@@ -191,6 +191,40 @@ export type Application = {
   stageHistory: StageChange[];
   /** Live only: BCMS's own status (new, screening, assessment, interview, offer, hired, rejected, withdrawn). */
   bcmsStatus?: string;
+  /** Live only: the candidate's assessment attempts from BCMS, newest first (loaded with the candidate). */
+  liveAssessments?: LiveAttempt[];
+};
+
+/** A written answer as BCMS gives it with the attempt, marked 0-5 by a person against the rubric. */
+export type LiveWrittenAnswer = {
+  questionId: string;
+  title: string;
+  text: string;
+  rubric: Array<{ score: number; descriptor: string }>;
+  /** Null when the candidate left it blank (it scores 0 and needs no mark). */
+  answer: string | null;
+  maxScore: number;
+  mark: { score: number; maxScore: number; comment: string; by: string; at: string } | null;
+};
+
+/** One assessment attempt from BCMS: its score waits until every answered written question is marked. */
+export type LiveAttempt = {
+  id: string;
+  assessmentName: string;
+  /** The version the candidate was given (null: from before versions were kept). */
+  version: number | null;
+  state: "invited" | "in_progress" | "submitted" | "expired";
+  invitedAt: string;
+  expiresAt: string;
+  startedAt: string | null;
+  submittedAt: string | null;
+  score: number | null;
+  correct: number | null;
+  total: number | null;
+  passed: boolean | null;
+  late: boolean;
+  awaitingMarking: number;
+  written: LiveWrittenAnswer[];
 };
 
 export type OutboxEmail = {

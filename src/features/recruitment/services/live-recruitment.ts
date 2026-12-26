@@ -1,5 +1,6 @@
 import type { CvAnalysis } from "@ai/contracts";
 
+import { rubricFromBcms } from "@/features/assessment-library/services/live-library";
 import type { RoleRecord } from "@/features/roles/types";
 import { bcmsDownload, bcmsFile, bcmsGet, bcmsSend, query, type BcmsReply } from "@/lib/bcms-client";
 import type { BcmsUser, JobRoleSummary } from "@/lib/bcms-client/types";
@@ -12,6 +13,7 @@ import type {
   CvBankEntry,
   EmploymentType,
   HmDecision,
+  LiveAttempt,
   OutboxEmail,
   SavedCvAnalysis,
   Vacancy,
@@ -109,7 +111,66 @@ export type BcmsApplication = {
   cvFileName?: string | null;
   consentAt?: string | null;
   notes?: Array<{ id: string; text: string; author: { id: string; name: string } | null; createdAt: string }>;
+  /** Only in the detail: the candidate's assessment attempts, newest first. */
+  assessments?: BcmsCandidateAssessment[];
 };
+
+/** An assessment attempt in BCMS's application detail. */
+export type BcmsCandidateAssessment = {
+  id: string;
+  assessment: { id: string; name: string };
+  state: LiveAttempt["state"];
+  invitedAt: string;
+  expiresAt: string;
+  startedAt: string | null;
+  submittedAt: string | null;
+  score: number | null;
+  correct: number | null;
+  total: number | null;
+  version: number | null;
+  passed: boolean | null;
+  late: boolean;
+  awaitingMarking: number;
+  written: Array<{
+    questionId: string;
+    title: string;
+    text: string;
+    rubric: string | null;
+    answer: string | null;
+    maxScore: number;
+    mark: { score: number; maxScore: number; comment: string | null; scoredById: string | null; scoredByName: string | null; scoredAt: string } | null;
+  }>;
+};
+
+export function attemptFromBcms(c: BcmsCandidateAssessment): LiveAttempt {
+  return {
+    id: c.id,
+    assessmentName: c.assessment.name,
+    version: c.version,
+    state: c.state,
+    invitedAt: c.invitedAt,
+    expiresAt: c.expiresAt,
+    startedAt: c.startedAt,
+    submittedAt: c.submittedAt,
+    score: c.score,
+    correct: c.correct,
+    total: c.total,
+    passed: c.passed,
+    late: c.late,
+    awaitingMarking: c.awaitingMarking,
+    written: c.written.map((w) => ({
+      questionId: w.questionId,
+      title: w.title,
+      text: w.text,
+      rubric: rubricFromBcms(w.rubric ?? ""),
+      answer: w.answer,
+      maxScore: w.maxScore,
+      mark: w.mark
+        ? { score: w.mark.score, maxScore: w.mark.maxScore, comment: w.mark.comment ?? "", by: w.mark.scoredByName ?? "", at: w.mark.scoredAt }
+        : null,
+    })),
+  };
+}
 
 export type BcmsHiringDecision = {
   id: string;
@@ -327,6 +388,7 @@ export function applicationFromBcms(a: BcmsApplication, organisationId: string):
     decisions: decisions.map(decisionFromBcms),
     stageHistory: [{ stage, at: a.updatedAt, actor: "" }],
     bcmsStatus: a.status,
+    ...(a.assessments ? { liveAssessments: a.assessments.map(attemptFromBcms) } : {}),
   };
 }
 
@@ -629,6 +691,17 @@ export const liveRecruitment = {
   /** Keeps the CV analysis in BCMS (the latest one is kept). */
   async saveCvAnalysis(organisationId: string, id: string, result: CvAnalysis, roleTitle: string) {
     const { application } = await send<{ application: BcmsApplication }>("PUT", `/applications/${id}/cv-analysis`, { result, roleTitle });
+    putLiveRecord("applications", applicationFromBcms(application, organisationId));
+  },
+  /**
+   * Marks one written answer 0-5 against its rubric. Once every answered written question is marked,
+   * BCMS works out the assessment's score and sets it on the application.
+   */
+  async markWritten(organisationId: string, id: string, attemptId: string, questionId: string, score: number, comment: string) {
+    const { application } = await send<{ application: BcmsApplication }>("PUT", `/applications/${id}/assessments/${attemptId}/written/${questionId}`, {
+      score,
+      comment: comment.trim(),
+    });
     putLiveRecord("applications", applicationFromBcms(application, organisationId));
   },
   /** Sends a below-pass-mark candidate to the Hiring Manager for human review. */

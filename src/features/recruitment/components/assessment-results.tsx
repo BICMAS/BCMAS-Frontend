@@ -7,9 +7,11 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 
 import { assessmentLink, hrAttemptView, scoreWrittenAnswer } from "../services/delivery";
+import { liveRecruitment } from "../services/live-recruitment";
+import type { Application, LiveAttempt } from "../types";
 import { CameraLogPanel } from "./camera-log";
 import { ExtraTime } from "./outcome-and-time";
-import { formatDateTime, runAction } from "./recruitment-shared";
+import { formatDateTime, runAction, runCommand } from "./recruitment-shared";
 
 const EVENT_LABEL: Record<string, string> = {
   invited: "Invitation sent",
@@ -164,6 +166,126 @@ export function AssessmentResults({
   );
 }
 
+const LIVE_STATE: Record<LiveAttempt["state"], { label: string; variant: "success" | "warning" | "info" }> = {
+  invited: { label: "Invited", variant: "info" },
+  in_progress: { label: "In progress", variant: "info" },
+  submitted: { label: "Submitted", variant: "success" },
+  expired: { label: "Expired", variant: "warning" },
+};
+
+/**
+ * HR's view of a candidate's assessments from BCMS, newest first. BCMS scores the choice questions
+ * itself; each answered written question is marked 0-5 here against its rubric, and the score is
+ * worked out once every one is marked.
+ */
+export function LiveAssessmentResults({ organisationId, candidate }: { organisationId: string; candidate: Application }) {
+  const attempts = candidate.liveAssessments;
+  if (!attempts) return <p className="rounded-xl border border-border-slate bg-white p-6 text-sm text-slate-500">Loading assessment results…</p>;
+  if (!attempts.length) {
+    return (
+      <p className="rounded-xl border border-border-slate bg-white p-6 text-sm text-slate-500">
+        Not invited yet. Use Send Assessment Invitation once you have reviewed the CV evidence.
+      </p>
+    );
+  }
+  return (
+    <div className="space-y-6">
+      {attempts.map((attempt) => (
+        <LiveAttemptView key={attempt.id} attempt={attempt} organisationId={organisationId} applicationId={candidate.id} />
+      ))}
+    </div>
+  );
+}
+
+function LiveAttemptView({ attempt, organisationId, applicationId }: { attempt: LiveAttempt; organisationId: string; applicationId: string }) {
+  const state = LIVE_STATE[attempt.state];
+  const submitted = attempt.state === "submitted";
+  const outcome =
+    attempt.passed === true
+      ? { label: "Met the pass mark", variant: "success" as const }
+      : attempt.passed === false
+        ? { label: "Below the pass mark", variant: "error" as const }
+        : attempt.awaitingMarking
+          ? { label: "Awaiting written scoring", variant: "warning" as const }
+          : null;
+  return (
+    <div className="space-y-4" aria-label={`${attempt.assessmentName} attempt`}>
+      <section className="rounded-2xl border border-border-slate bg-white p-6 shadow-sm">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="font-bold text-navy">
+              {attempt.assessmentName}
+              {attempt.version ? ` v${attempt.version}` : ""}
+            </h2>
+            <p className="mt-1 text-xs text-slate-500">
+              Invited {formatDateTime(attempt.invitedAt)}
+              {submitted && attempt.submittedAt
+                ? ` · submitted ${formatDateTime(attempt.submittedAt)}`
+                : ` · link expires ${formatDateTime(attempt.expiresAt)}`}
+            </p>
+          </div>
+          <div className="flex gap-2">
+            {attempt.late ? <Badge variant="warning">Over the time allowed</Badge> : null}
+            <Badge variant={state.variant}>{state.label}</Badge>
+          </div>
+        </div>
+        {!submitted ? <p className="mt-3 text-xs text-slate-500">You cannot see the answers until the candidate submits.</p> : null}
+      </section>
+
+      {submitted ? (
+        <section className="rounded-2xl border border-border-slate bg-white p-6 shadow-sm" aria-label="Assessment result">
+          <h2 className="font-bold text-navy">Result</h2>
+          <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            {[
+              ["Score", attempt.score === null ? "Pending" : `${attempt.score}%`],
+              ["Questions", attempt.total === null ? "—" : String(attempt.total)],
+              ["Choice answers correct", attempt.correct === null ? "—" : String(attempt.correct)],
+              ["Written to mark", attempt.written.length ? String(attempt.awaitingMarking) : "—"],
+            ].map(([label, value]) => (
+              <div key={label} className="rounded-xl border border-border-slate p-3">
+                <p className="text-lg font-bold text-navy">{value}</p>
+                <p className="text-xs text-slate-500">{label}</p>
+              </div>
+            ))}
+          </div>
+          {outcome ? (
+            <p className="mt-3 text-sm text-navy">
+              <Badge variant={outcome.variant}>{outcome.label}</Badge>
+            </p>
+          ) : null}
+          <p className="mt-2 text-xs text-slate-500">
+            Each question counts the same; a written mark of 5/5 counts as one correct answer. Unanswered questions score 0.
+          </p>
+        </section>
+      ) : null}
+
+      {submitted && attempt.written.length ? (
+        <section className="space-y-3" aria-label="Written answers">
+          <h2 className="font-bold text-navy">Written answers</h2>
+          {attempt.written.map((w, i) => (
+            <WrittenAnswer
+              key={w.questionId}
+              index={i}
+              item={{ id: `${attempt.id}-${w.questionId}`, text: w.text, competency: w.title, scoring: { rubric: w.rubric } }}
+              text={w.answer ?? ""}
+              scored={w.mark ? { score: w.mark.score, maxScore: w.mark.maxScore, scorer: w.mark.by, at: w.mark.at, comment: w.mark.comment || undefined } : undefined}
+              locked={false}
+              maxScore={w.maxScore}
+              onScore={(score, comment) => {
+                void runCommand(
+                  () => liveRecruitment.markWritten(organisationId, applicationId, attempt.id, w.questionId, score, comment),
+                  "Written answer scored.",
+                );
+                return true;
+              }}
+            />
+          ))}
+        </section>
+      ) : null}
+    </div>
+  );
+}
+
 function WrittenAnswer({
   index,
   item,
@@ -171,6 +293,7 @@ function WrittenAnswer({
   scored,
   locked,
   onScore,
+  maxScore,
 }: {
   index: number;
   item: { id: string; text: string; competency: string; scoring: { rubric?: Array<{ score: number; descriptor: string }> } };
@@ -178,6 +301,8 @@ function WrittenAnswer({
   scored?: { score: number; maxScore: number; scorer: string; at: string; comment?: string };
   locked: boolean;
   onScore: (score: number, comment: string) => boolean;
+  /** Offer every whole score from 0 up to this (BCMS marks 0-5), each with its rubric line when it has one. */
+  maxScore?: number;
 }) {
   const [value, setValue] = useState<number | null>(scored?.score ?? null);
   const [comment, setComment] = useState(scored?.comment ?? "");
@@ -194,7 +319,13 @@ function WrittenAnswer({
       {text.trim() ? (
         <fieldset className="mt-3 space-y-1" disabled={locked}>
           <legend className="text-xs font-bold text-navy">Score against the approved rubric</legend>
-          {[{ score: 0, descriptor: "No relevant evidence in the answer." }, ...rubric].map((level) => (
+          {(maxScore
+            ? Array.from({ length: maxScore + 1 }, (_, n) => ({
+                score: n,
+                descriptor: rubric.find((l) => l.score === n)?.descriptor ?? (n === 0 ? "No relevant evidence in the answer." : ""),
+              }))
+            : [{ score: 0, descriptor: "No relevant evidence in the answer." }, ...rubric]
+          ).map((level) => (
             <label key={level.score} className="flex items-start gap-2 text-sm text-slate-600">
               <input
                 type="radio"
@@ -205,7 +336,8 @@ function WrittenAnswer({
                 aria-label={`Score ${level.score}`}
               />
               <span>
-                <span className="font-bold text-navy">{level.score}</span> – {level.descriptor}
+                <span className="font-bold text-navy">{level.score}</span>
+                {level.descriptor ? ` – ${level.descriptor}` : ""}
               </span>
             </label>
           ))}
