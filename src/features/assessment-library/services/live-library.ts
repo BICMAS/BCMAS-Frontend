@@ -3,9 +3,11 @@ import { bcmsGet, bcmsSend, type BcmsReply } from "@/lib/bcms-client";
 import type {
   AssessmentType,
   Difficulty,
+  ItemReview,
   OrgAssessment,
   ProficiencyLevel,
   ResponseType,
+  RubricLevel,
   TemplateContent,
   TemplateItem,
   TemplateVersion,
@@ -20,10 +22,15 @@ import { LibraryError } from "./versioning";
  * screens use, and the commands that change it there.
  *
  * BCMS keeps one record per assessment (draft → awaiting approval → approved → retired, or
- * returned), so it shows as a single version. Not in BCMS, and so hidden when live: version
- * history beyond that record, item-by-item review, withdrawing from review, written-response
- * questions, linked roles and the AI Assessment Builder. Approving needs `recruitment.approve`;
- * BCMS refuses anyone approving their own submission unless they are the organisation admin.
+ * returned). Each approval saves a numbered version; `revise` takes an approved assessment back to
+ * draft, and the latest approved version stays in use until the revision is approved. So the
+ * record is the open version (v1 before the first approval, the next number while revising) and
+ * the saved versions are the ones before it. Approvers decide on each question while it is in
+ * review. Not in BCMS, and so hidden when live: the AI Assessment Builder, and discarding a
+ * revision (BCMS has no undo for revise; retire the assessment instead). BCMS does not say who
+ * submitted an assessment, so BCMS decides who may withdraw or approve it: only the submitter (or
+ * the organisation admin) may withdraw it, and approving needs `recruitment.approve` and is refused
+ * to the submitter unless they are the organisation admin.
  */
 
 export type BcmsQuestion = {
@@ -36,6 +43,8 @@ export type BcmsQuestion = {
   difficulty: string;
   rubric: string;
   options: Array<{ id: string; text: string; isCorrect: boolean }>;
+  /** The approver's decision on this question in the current review (null: not reviewed). */
+  review?: { decision: ItemReview["decision"]; comment: string | null; reviewer: { id: string | null; name: string | null } | null; at: string } | null;
 };
 
 export type BcmsOrgAssessment = {
@@ -56,8 +65,31 @@ export type BcmsOrgAssessment = {
   createdAt: string;
   updatedAt: string;
   questionCount: number;
+  /** The latest approved version (0: never approved). */
+  version?: number;
+  /** An approved assessment taken back to draft; the latest approved version stays in use. */
+  revising?: boolean;
+  /** The job roles the assessment is for. */
+  jobRoles?: Array<{ id: string; title: string }>;
   /** Only in the detail. */
   questions?: BcmsQuestion[];
+};
+
+/** One approved version as BCMS saved it. */
+export type BcmsVersion = {
+  version: number;
+  current: boolean;
+  name: string;
+  purpose: string;
+  assessmentType: string;
+  roleFamily: string;
+  targetProficiency: string;
+  durationMinutes: number;
+  competencies: string[];
+  passMark: number | null;
+  questions: BcmsQuestion[];
+  approvedBy: { id: string | null; name: string | null } | null;
+  approvedAt: string;
 };
 
 export type BcmsMasterTemplate = {
@@ -76,8 +108,18 @@ export type BcmsMasterTemplate = {
 /* ── codes ─────────────────────────────────────────────────────────────── */
 
 // BCMS's codes are the app's in upper case, except these.
-const RESPONSE_FROM_BCMS: Record<string, ResponseType> = { SITUATIONAL_JUDGEMENT: "sjt", MULTIPLE_CHOICE: "single_choice", TRUE_FALSE: "true_false" };
-const RESPONSE_TO_BCMS: Partial<Record<ResponseType, string>> = { sjt: "SITUATIONAL_JUDGEMENT", single_choice: "MULTIPLE_CHOICE", true_false: "TRUE_FALSE" };
+const RESPONSE_FROM_BCMS: Record<string, ResponseType> = {
+  SITUATIONAL_JUDGEMENT: "sjt",
+  MULTIPLE_CHOICE: "single_choice",
+  TRUE_FALSE: "true_false",
+  WRITTEN: "case_response",
+};
+const RESPONSE_TO_BCMS: Partial<Record<ResponseType, string>> = {
+  sjt: "SITUATIONAL_JUDGEMENT",
+  single_choice: "MULTIPLE_CHOICE",
+  true_false: "TRUE_FALSE",
+  case_response: "WRITTEN",
+};
 const DIFFICULTY_FROM_BCMS: Record<string, Difficulty> = { BASIC: "foundational", INTERMEDIATE: "intermediate", ADVANCED: "advanced" };
 const DIFFICULTY_TO_BCMS: Record<Difficulty, string> = { foundational: "BASIC", intermediate: "INTERMEDIATE", advanced: "ADVANCED" };
 
@@ -103,17 +145,61 @@ const VERSION_STATUS: Record<string, VersionStatus> = {
 const questionIds = new Map<string, Map<string, string>>();
 const itemId = (q: BcmsQuestion) => `q${q.number}`;
 
+/**
+ * A written question's marking guide: BCMS keeps it as text, the app as scored levels. The levels
+ * are sent one per line ("3: Gives a clear plan…") and read back the same way; a guide written
+ * some other way shows as a single level.
+ */
+export function rubricToBcms(levels: RubricLevel[]) {
+  return levels
+    .filter((l) => l.descriptor.trim())
+    .map((l) => `${l.score}: ${l.descriptor.trim()}`)
+    .join("\n");
+}
+
+export function rubricFromBcms(text: string): RubricLevel[] {
+  const lines = text.split("\n").map((line) => line.trim()).filter(Boolean);
+  const levels = lines.map((line) => /^(\d+)\s*[:.\-–]\s*(.+)$/.exec(line));
+  if (levels.length && levels.every(Boolean)) return levels.map((m) => ({ score: Number(m![1]), descriptor: m![2]! }));
+  return text.trim() ? [{ score: 5, descriptor: text.trim() }] : [];
+}
+
 function itemFromBcms(q: BcmsQuestion): TemplateItem {
+  const responseType = RESPONSE_FROM_BCMS[q.responseType] ?? "single_choice";
+  if (responseType === "case_response") {
+    const rubric = rubricFromBcms(q.rubric ?? "");
+    return {
+      id: itemId(q),
+      title: q.title,
+      text: q.text,
+      responseType,
+      options: [],
+      competency: q.competency,
+      difficulty: DIFFICULTY_FROM_BCMS[q.difficulty] ?? "intermediate",
+      scoring: { points: Math.max(1, ...rubric.map((l) => l.score)), rubric },
+    };
+  }
   return {
     id: itemId(q),
     title: q.title,
     text: q.text,
-    responseType: RESPONSE_FROM_BCMS[q.responseType] ?? "single_choice",
+    responseType,
     options: q.options.map((o) => ({ id: o.id, text: o.text })),
     competency: q.competency,
     difficulty: DIFFICULTY_FROM_BCMS[q.difficulty] ?? "intermediate",
     scoring: { points: 1, correctOptionId: q.options.find((o) => o.isCorrect)?.id },
   };
+}
+
+function reviewsFrom(questions: BcmsQuestion[]): Record<string, ItemReview> | undefined {
+  const reviews = questions.filter((q) => q.review);
+  if (!reviews.length) return undefined;
+  return Object.fromEntries(
+    reviews.map((q) => [
+      itemId(q),
+      { decision: q.review!.decision, ...(q.review!.comment ? { comment: q.review!.comment } : {}), reviewer: q.review!.reviewer?.name ?? "", at: q.review!.at },
+    ]),
+  );
 }
 
 function contentFrom(a: { name: string; purpose: string; assessmentType: string; roleFamily: string; targetProficiency: string; competencies: string[]; durationMinutes: number }) {
@@ -128,36 +214,66 @@ function contentFrom(a: { name: string; purpose: string; assessmentType: string;
   };
 }
 
+/** Approved versions already read from BCMS, by assessment; a saved version never changes. */
+const savedVersions = new Map<string, Map<number, BcmsVersion>>();
+
+/** A saved version: in full once read, else just its number until the assessment is opened. */
+function savedVersion(a: BcmsOrgAssessment, number: number, status: VersionStatus): TemplateVersion {
+  const saved = savedVersions.get(a.id)?.get(number);
+  return {
+    ...contentFrom(saved ?? a),
+    items: (saved?.questions ?? []).map(itemFromBcms),
+    version: String(number),
+    status,
+    createdBy: "",
+    createdAt: saved?.approvedAt ?? a.createdAt,
+    reviewedBy: saved?.approvedBy?.name ?? undefined,
+    publishedAt: saved?.approvedAt,
+    history: saved ? [{ id: `${a.id}-v${number}`, action: "Approved and published", actor: saved.approvedBy?.name ?? "", at: saved.approvedAt }] : [],
+  };
+}
+
 export function assessmentFromBcms(a: BcmsOrgAssessment, organisationId: string, masters: MasterChoice[]): OrgAssessment {
   const status = VERSION_STATUS[a.status] ?? "draft";
+  const approved = a.version ?? 0;
+  const revising = a.revising ?? (approved > 0 && status !== "published" && status !== "retired");
   const history: VersionEvent[] = [];
   const event = (action: VersionEvent["action"], at: string | null, note?: string) => {
     if (at) history.push({ id: `${a.id}-${action}`, action, actor: "", at, ...(note ? { note } : {}) });
   };
-  event("Created", a.createdAt, a.sourceTemplateId ? "Copied from a BCMS master" : "Created by the organisation");
+  if (revising) event("Created", a.updatedAt, `Revision of v${approved}`);
+  else event("Created", a.createdAt, a.sourceTemplateId ? "Copied from a BCMS master" : "Created by the organisation");
   event("Submitted for review", a.submittedAt);
-  if (a.decidedAt) event(a.status === "returned" ? "Returned for changes" : "Approved and published", a.decidedAt, a.returnNote ?? undefined);
+  if (a.decidedAt && (a.status === "returned" || !revising)) {
+    event(a.status === "returned" ? "Returned for changes" : "Approved and published", a.decidedAt, a.returnNote ?? undefined);
+  }
   if (a.status === "retired") event("Retired", a.updatedAt);
 
   if (a.questions) questionIds.set(a.id, new Map(a.questions.map((q) => [itemId(q), q.id])));
   const master = a.sourceTemplateId ? masters.find((m) => m.templateId === a.sourceTemplateId) : null;
-  const version: TemplateVersion = {
+  // The record itself: the open revision (next number), else the latest approved version (or v1).
+  const record: TemplateVersion = {
     ...contentFrom(a),
     items: (a.questions ?? []).map(itemFromBcms),
-    version: "1.0",
+    version: String(revising ? approved + 1 : Math.max(approved, 1)),
     status,
     createdBy: "",
-    createdAt: a.createdAt,
+    createdAt: revising ? a.updatedAt : a.createdAt,
     submittedBy: a.submittedAt ? "" : undefined,
     publishedAt: status === "published" ? (a.decidedAt ?? undefined) : undefined,
     history,
+    ...(a.questions && status === "in_review" ? { itemReviews: reviewsFrom(a.questions) } : {}),
   };
+  // The versions approved before it, oldest first; while revising, the latest is still in use.
+  const earlier = Array.from({ length: revising ? approved : Math.max(approved - 1, 0) }, (_, i) => i + 1).map((n) =>
+    savedVersion(a, n, revising && n === approved ? "published" : "superseded"),
+  );
   return {
     id: a.id,
     organisationId,
     source: a.sourceTemplateId ? { templateId: a.sourceTemplateId, templateName: master?.version.name ?? "BCMS master", version: "" } : null,
-    linkedRole: null,
-    versions: [version],
+    linkedRole: a.jobRoles?.length ? a.jobRoles.map((r) => r.title).join(", ") : null,
+    versions: [...earlier, record],
     ...(a.questions ? {} : { questionCount: a.questionCount }),
   };
 }
@@ -189,14 +305,24 @@ async function read<T>(path: string): Promise<T> {
 
 let masters: MasterChoice[] = [];
 let organisation = "";
+/** BCMS's job roles an assessment can be linked to, by title. */
+let jobRoles = new Map<string, string>();
 
-/** Loads the organisation's assessments and the published masters to start from. */
+/** The job roles an assessment can be linked to (titles), from BCMS. */
+export function liveJobRoleTitles() {
+  return [...jobRoles.keys()].sort((a, b) => a.localeCompare(b));
+}
+
+/** Loads the organisation's assessments, the published masters to start from and the job roles. */
 export async function loadLiveLibrary(organisationId: string) {
-  const [list, templates] = await Promise.all([
+  const [list, templates, roles] = await Promise.all([
     read<{ assessments: BcmsOrgAssessment[] }>("/org-assessments"),
     read<{ templates: BcmsMasterTemplate[] }>("/org-assessments/templates").catch(() => ({ templates: [] })),
+    read<{ jobRoles: Array<{ id: string; title: string; isActive?: boolean }> }>("/job-roles").catch(() => ({ jobRoles: [] })),
   ]);
   masters = templates.templates.map(masterFromBcms);
+  savedVersions.clear();
+  jobRoles = new Map(roles.jobRoles.filter((r) => r.isActive !== false).map((r) => [r.title, r.id]));
   organisation = organisationId;
   showLiveLibrary(
     organisationId,
@@ -205,10 +331,25 @@ export async function loadLiveLibrary(organisationId: string) {
   );
 }
 
-/** One assessment with its questions, which the list does not have. */
+/** Reads the approved versions not read yet, so every version can be viewed and compared. */
+async function readVersions(a: BcmsOrgAssessment) {
+  const saved = savedVersions.get(a.id) ?? new Map<number, BcmsVersion>();
+  const missing = Array.from({ length: a.version ?? 0 }, (_, i) => i + 1).filter((n) => !saved.has(n));
+  const found = await Promise.all(missing.map((n) => read<{ version: BcmsVersion }>(`/org-assessments/${a.id}/versions/${n}`)));
+  for (const { version } of found) saved.set(version.version, version);
+  savedVersions.set(a.id, saved);
+}
+
+/** Shows an assessment from BCMS with every approved version in full. */
+async function show(a: BcmsOrgAssessment, organisationId: string) {
+  await readVersions(a);
+  putLiveAssessment(assessmentFromBcms(a, organisationId, masters));
+}
+
+/** One assessment with its questions and versions, which the list does not have. */
 export async function loadLiveAssessment(organisationId: string, id: string) {
   const { assessment } = await read<{ assessment: BcmsOrgAssessment }>(`/org-assessments/${id}`);
-  putLiveAssessment(assessmentFromBcms(assessment, organisationId, masters));
+  await show(assessment, organisationId);
 }
 
 /* ── commands ──────────────────────────────────────────────────────────── */
@@ -225,13 +366,28 @@ async function send<T>(method: "POST" | "PUT" | "PATCH" | "DELETE", path: string
 /** Sends a change that answers with the whole assessment, and shows it. */
 async function change(path: string, body?: unknown, method: "POST" | "PATCH" = "POST") {
   const { assessment } = await send<{ assessment: BcmsOrgAssessment }>(method, path, body);
-  putLiveAssessment(assessmentFromBcms(assessment, organisation, masters));
+  await show(assessment, organisation).catch(() => putLiveAssessment(assessmentFromBcms(assessment, organisation, masters)));
   return assessment.id;
 }
 
 type Settings = Omit<TemplateContent, "items">;
 
-function settingsBody(s: Settings) {
+/**
+ * The job roles to link, from the linked-role field: a role's title, or several as BCMS gave them
+ * ("Sales Lead, Account Manager"). Blank unlinks every role.
+ */
+function jobRoleIdsOf(linkedRole: string | null) {
+  const text = linkedRole?.trim() ?? "";
+  if (!text) return [];
+  const one = jobRoles.get(text);
+  if (one) return [one];
+  const titles = text.split(",").map((t) => t.trim()).filter(Boolean);
+  const ids = titles.map((t) => jobRoles.get(t));
+  if (ids.some((id) => !id)) throw new LibraryError(`"${text}" is not a job role in BCMS. Choose one from the list.`);
+  return ids as string[];
+}
+
+function settingsBody(s: Settings, linkedRole?: string | null) {
   return {
     name: s.name.trim(),
     purpose: s.purpose.trim(),
@@ -240,29 +396,33 @@ function settingsBody(s: Settings) {
     targetProficiency: codeOf(s.targetProficiency),
     durationMinutes: s.durationMinutes,
     competencies: s.competencies,
+    ...(linkedRole === undefined ? {} : { jobRoleIds: jobRoleIdsOf(linkedRole) }),
   };
 }
 
 function questionBody(item: TemplateItem) {
   const type = RESPONSE_TO_BCMS[item.responseType];
-  if (!type) throw new LibraryError("BCMS has no written-response questions. Choose another response type.");
-  return {
+  if (!type) throw new LibraryError("BCMS does not have this response type. Choose another one.");
+  const base = {
     title: item.title.trim(),
     text: item.text.trim(),
     responseType: type,
     competency: item.competency,
     difficulty: DIFFICULTY_TO_BCMS[item.difficulty],
-    options: item.options.map((o) => ({ text: o.text.trim(), isCorrect: o.id === item.scoring.correctOptionId })),
   };
+  if (type === "WRITTEN") return { ...base, rubric: rubricToBcms(item.scoring.rubric ?? []), options: [] };
+  return { ...base, options: item.options.map((o) => ({ text: o.text.trim(), isCorrect: o.id === item.scoring.correctOptionId })) };
 }
 
 const bcmsQuestionId = (assessmentId: string, item: string) => questionIds.get(assessmentId)?.get(item) ?? null;
 
 export const liveLibrary = {
   /** "Use Template": BCMS copies the master's questions into a new organisation draft. */
-  copyFromMaster: (templateId: string, name: string) => change("/org-assessments", { templateId, name: name.trim() }),
-  create: (settings: Settings) => change("/org-assessments", settingsBody(settings)),
-  updateDraft: (id: string, settings: Settings) => change(`/org-assessments/${id}`, settingsBody(settings), "PATCH"),
+  copyFromMaster: (templateId: string, name: string, linkedRole: string | null = null) =>
+    change("/org-assessments", { templateId, name: name.trim(), jobRoleIds: jobRoleIdsOf(linkedRole) }),
+  create: (settings: Settings, linkedRole: string | null = null) => change("/org-assessments", settingsBody(settings, linkedRole)),
+  /** Changes the draft's settings; the linked roles only when they changed. */
+  updateDraft: (id: string, settings: Settings, linkedRole?: string | null) => change(`/org-assessments/${id}`, settingsBody(settings, linkedRole), "PATCH"),
   /** Adds the question, or changes it if BCMS already has it. */
   async saveQuestion(id: string, item: TemplateItem) {
     const existing = bcmsQuestionId(id, item.id);
@@ -285,10 +445,21 @@ export const liveLibrary = {
     await loadLiveAssessment(organisation, id);
   },
   submit: (id: string) => change(`/org-assessments/${id}/submit`),
+  /** The submitter takes it back to draft before anyone decides. */
+  withdraw: (id: string) => change(`/org-assessments/${id}/withdraw`),
+  /** An approver's decision on one question while the assessment is in review. */
+  async reviewQuestion(id: string, item: string, decision: ItemReview["decision"], comment: string) {
+    const existing = bcmsQuestionId(id, item);
+    if (!existing) throw new LibraryError("That question is not in BCMS. Reload the page and try again.");
+    await send("POST", `/org-assessments/${id}/questions/${existing}/review`, { decision, ...(comment.trim() ? { comment: comment.trim() } : {}) });
+    await loadLiveAssessment(organisation, id);
+  },
   approve: (id: string) => change(`/org-assessments/${id}/approve`),
   returnForChanges: (id: string, note: string) => change(`/org-assessments/${id}/return`, { note: note.trim() }),
   retire: (id: string) => change(`/org-assessments/${id}/retire`),
-  /** BCMS changes an approved assessment through a draft copy; the approved one stays in use. */
+  /** Takes an approved assessment back to draft as its next version; the approved one stays in use. */
+  revise: (id: string) => change(`/org-assessments/${id}/revise`),
+  /** A new draft assessment copied from this one. */
   copy: (id: string) => change(`/org-assessments/${id}/copy`),
   async discard(id: string) {
     await send<null>("DELETE", `/org-assessments/${id}`);

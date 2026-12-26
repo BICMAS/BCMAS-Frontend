@@ -50,8 +50,8 @@ export const DIFFICULTY_LABEL: Record<Difficulty, string> = {
 };
 
 export const RESPONSE_TYPES = ["single_choice", "sjt", "case_response"] as const;
-/** BCMS's response types: every question is answered by picking one option. */
-export const BCMS_RESPONSE_TYPES = ["sjt", "single_choice", "true_false"] as const;
+/** BCMS's response types: picking one option, or a written answer marked against a guide. */
+export const BCMS_RESPONSE_TYPES = ["sjt", "single_choice", "true_false", "case_response"] as const;
 export type ResponseType = (typeof RESPONSE_TYPES)[number] | (typeof BCMS_RESPONSE_TYPES)[number];
 
 export const RESPONSE_TYPE_LABEL: Record<ResponseType, string> = {

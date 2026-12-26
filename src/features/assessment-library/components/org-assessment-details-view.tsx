@@ -119,7 +119,7 @@ function OrgAssessmentDetails({
   const viewingOpen = open !== null && viewed === open;
   const editable = viewingOpen && open.status === "draft";
   const masterStillPublished = assessment.source ? findMasterChoice(assessment.source.templateId) : null;
-  // From BCMS: one record per assessment, so no version history, comparison, withdrawal or AI builder.
+  // From BCMS: no AI builder, and a revision cannot be discarded (BCMS keeps approved versions).
   const fromBcms = isLibraryLive();
   const sourceVersion = assessment.source?.version ? ` v${assessment.source.version}` : "";
 
@@ -206,12 +206,11 @@ function OrgAssessmentDetails({
               variant="secondary"
               onClick={() => {
                 if (fromBcms) {
-                  let copy = "";
                   libraryCommand(
-                    async () => (copy = await liveLibrary.copy(id)),
+                    () => liveLibrary.revise(id),
                     () => {},
-                    "Draft copy created. The approved assessment stays in use until you retire it.",
-                    () => router.push(`/talent/library/${copy}`),
+                    "New draft version created. The approved version stays in use.",
+                    () => setSelected(null),
                   );
                   return;
                 }
@@ -228,12 +227,10 @@ function OrgAssessmentDetails({
             <EyeIcon aria-hidden />
             Preview
           </Button>
-          {fromBcms ? null : (
-            <Button type="button" variant="secondary" onClick={() => setComparing(true)}>
-              <GitCompareIcon aria-hidden />
-              Compare Versions
-            </Button>
-          )}
+          <Button type="button" variant="secondary" onClick={() => setComparing(true)}>
+            <GitCompareIcon aria-hidden />
+            Compare Versions
+          </Button>
           {editable ? (
             <>
               <Button
@@ -245,6 +242,7 @@ function OrgAssessmentDetails({
                 <SendIcon aria-hidden />
                 Submit for Approval
               </Button>
+              {fromBcms && live ? null : (
               <Button
                 type="button"
                 variant="destructive"
@@ -258,6 +256,7 @@ function OrgAssessmentDetails({
                 <Trash2Icon aria-hidden />
                 Discard Draft
               </Button>
+              )}
             </>
           ) : null}
           {viewingOpen && open.status === "in_review" ? (
@@ -266,11 +265,13 @@ function OrgAssessmentDetails({
               {open.submittedBy === actor ? "View Review" : "Open Review"}
             </Link>
           ) : null}
-          {viewingOpen && open.status === "in_review" && open.submittedBy === actor ? (
+          {viewingOpen && open.status === "in_review" && (fromBcms || open.submittedBy === actor) ? (
             <Button
               type="button"
               variant="secondary"
-              onClick={() => run(() => withdrawFromReview(organisationId, id, actor), "Withdrawn to draft.")}
+              onClick={() =>
+                libraryCommand(fromBcms ? () => liveLibrary.withdraw(id) : null, () => withdrawFromReview(organisationId, id, actor), "Withdrawn to draft.")
+              }
             >
               <Undo2Icon aria-hidden />
               Withdraw from Review
@@ -287,7 +288,7 @@ function OrgAssessmentDetails({
           <p className="text-xs text-slate-500">
             v{open.version} is waiting for approval by an authorised approver
             {open.submittedBy ? ` (submitted by ${open.submittedBy})` : ""}. It cannot be edited while in review.
-            {open.submittedBy !== actor ? (fromBcms ? " Open Review to approve or return it." : " Open Review to approve, return or reject each item.") : ""}
+            {open.submittedBy !== actor ? " Open Review to approve, return or reject each item." : ""}
           </p>
         ) : null}
         {open && !viewingOpen ? (
@@ -353,7 +354,7 @@ function OrgAssessmentDetails({
         roleField={{ initial: assessment.linkedRole, options: roles }}
         onSubmit={(settings, linkedRole) =>
           libraryCommand(
-            fromBcms ? () => liveLibrary.updateDraft(id, settings) : null,
+            fromBcms ? () => liveLibrary.updateDraft(id, settings, linkedRole === assessment.linkedRole ? undefined : linkedRole) : null,
             () => updateOrgDraft(organisationId, id, settings, linkedRole, actor),
             "Draft updated.",
             () => setEditing(false),
@@ -473,7 +474,7 @@ function BcmsTemplate({ templateId, organisationId, actor }: { templateId: strin
           if (fromBcms) {
             let id = "";
             libraryCommand(
-              async () => (id = await liveLibrary.copyFromMaster(templateId, input.name)),
+              async () => (id = await liveLibrary.copyFromMaster(templateId, input.name, input.linkedRole)),
               () => {},
               "Organisation copy created as a draft. The BCMS master is unchanged.",
               () => {
