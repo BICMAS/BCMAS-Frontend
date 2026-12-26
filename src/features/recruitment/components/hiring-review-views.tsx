@@ -3,7 +3,7 @@
 import { ArrowLeftRightIcon, CheckCircle2Icon, PauseCircleIcon, ShuffleIcon, XCircleIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { PageHeader } from "@/components/shared/page-header";
 import { Badge } from "@/components/ui/badge";
@@ -31,10 +31,11 @@ import {
   type CompetencyEvidence,
   type ReviewGroup,
 } from "../services/hiring-review";
+import { canMoveStage, liveRecruitment, loadLiveCandidate } from "../services/live-recruitment";
 import { isRecruitmentLive } from "../services/vacancies";
 import { HM_DECISION_LABEL, STAGE_LABEL, type HmDecision } from "../types";
 import { StageBadge } from "./candidate-list-view";
-import { HiringManagerGate, formatDate, formatDateTime, runAction, useRecruitmentRevision } from "./recruitment-shared";
+import { HiringManagerGate, formatDate, formatDateTime, runAction, runCommand, useRecruitmentRevision } from "./recruitment-shared";
 
 const pctText = (v: number | null) => (v === null ? "—" : `${v}%`);
 
@@ -358,6 +359,11 @@ function CandidateReport({
 }) {
   const revision = useRecruitmentRevision();
   const [dialog, setDialog] = useState<DecisionDialog>(null);
+  const live = isRecruitmentLive();
+  // The list has only the latest decision; the candidate's own record has every one.
+  useEffect(() => {
+    if (live) void loadLiveCandidate(organisationId, applicationId);
+  }, [live, organisationId, applicationId]);
   const report = useMemo(() => {
     void revision;
     try {
@@ -478,8 +484,8 @@ function CandidateReport({
             {app.proposedOutcome.referral ? `HR referred this to you: ${app.proposedOutcome.referral.reason}` : "HR has not confirmed it yet."}
           </p>
         ) : null}
-        {isRecruitmentLive() ? (
-          <p className="text-sm text-slate-500">Hiring Manager decisions are not available for candidates from BCMS yet.</p>
+        {live && !canMoveStage(app) ? (
+          <p className="text-sm text-slate-500">This application is closed: the candidate was hired, rejected or withdrew.</p>
         ) : !done ? (
           <p className="text-sm text-slate-500">This candidate has not finished the recruitment stages yet.</p>
         ) : (
@@ -526,21 +532,33 @@ function CandidateReport({
         onConfirm={(note) => {
           if (!dialog) return false;
           if (dialog.kind === "override") {
-            return runAction(() => overrideOutcome(organisationId, app.id, me, dialog.to!, note), "Override recorded.");
+            const to = dialog.to!;
+            return live
+              ? runCommand(() => liveRecruitment.hiringOverride(organisationId, app.id, to, note), "Override recorded.")
+              : runAction(() => overrideOutcome(organisationId, app.id, me, to, note), "Override recorded.");
           }
           const kind = dialog.kind;
-          return runAction(
-            () => decide(organisationId, app.id, me, kind, note),
-            kind === "selected" ? "Selected for physical interview. The candidate is emailed and HR will arrange it." : "Decision recorded.",
-          );
+          const success = kind === "selected" ? "Selected for physical interview. The candidate is emailed and HR will arrange it." : "Decision recorded.";
+          return live
+            ? runCommand(() => liveRecruitment.hiringDecision(organisationId, app.id, kind, note), success)
+            : runAction(() => decide(organisationId, app.id, me, kind, note), success);
         }}
       />
     </div>
   );
 }
 
-function DecisionNoteDialog({ dialog, onClose, onConfirm }: { dialog: DecisionDialog; onClose: () => void; onConfirm: (note: string) => boolean }) {
+function DecisionNoteDialog({
+  dialog,
+  onClose,
+  onConfirm,
+}: {
+  dialog: DecisionDialog;
+  onClose: () => void;
+  onConfirm: (note: string) => boolean | Promise<boolean>;
+}) {
   const [note, setNote] = useState("");
+  const [sending, setSending] = useState(false);
   const close = () => {
     setNote("");
     onClose();
@@ -574,7 +592,16 @@ function DecisionNoteDialog({ dialog, onClose, onConfirm }: { dialog: DecisionDi
           <Button type="button" variant="secondary" onClick={close}>
             Cancel
           </Button>
-          <Button type="button" disabled={text.required && !note.trim()} onClick={() => onConfirm(note) && close()}>
+          <Button
+            type="button"
+            disabled={sending || (text.required && !note.trim())}
+            onClick={async () => {
+              setSending(true);
+              const ok = await onConfirm(note);
+              setSending(false);
+              if (ok) close();
+            }}
+          >
             {text.button}
           </Button>
         </DialogFooter>
