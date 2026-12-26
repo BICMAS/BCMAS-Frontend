@@ -193,6 +193,18 @@ export type Application = {
   bcmsStatus?: string;
   /** Live only: the candidate's assessment attempts from BCMS, newest first (loaded with the candidate). */
   liveAssessments?: LiveAttempt[];
+  /** Live only: the candidate's written interviews from BCMS, newest first (loaded with the candidate). */
+  liveInterviews?: LiveInterview[];
+};
+
+/** A written interview from BCMS: the questions HR sent and, once submitted, the candidate's answers. */
+export type LiveInterview = {
+  id: string;
+  state: "invited" | "expired" | "submitted";
+  invitedAt: string;
+  expiresAt: string;
+  submittedAt: string | null;
+  questions: Array<{ id: string; text: string; answer: string | null }>;
 };
 
 /** A written answer as BCMS gives it with the attempt, marked 0-5 by a person against the rubric. */

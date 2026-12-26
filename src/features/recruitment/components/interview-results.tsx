@@ -16,6 +16,7 @@ import {
   interviewScoringRequest,
   saveInterviewSuggestion,
 } from "../services/interview";
+import type { Application, LiveInterview } from "../types";
 import { CameraLogPanel } from "./camera-log";
 import { formatDateTime, runAction } from "./recruitment-shared";
 
@@ -232,6 +233,65 @@ export function InterviewResults({
           ))}
         </ul>
       </section>
+    </div>
+  );
+}
+
+const LIVE_INTERVIEW_STATE: Record<LiveInterview["state"], { label: string; variant: "success" | "warning" | "info" }> = {
+  invited: { label: "Invited", variant: "info" },
+  submitted: { label: "Submitted", variant: "success" },
+  expired: { label: "Expired", variant: "warning" },
+};
+
+/**
+ * HR's view of a candidate's written interviews from BCMS, newest first: the questions sent and, once the
+ * candidate submits, their answers. BCMS does not score interview answers, so there is nothing to mark here.
+ */
+export function LiveInterviewResults({ candidate }: { candidate: Application }) {
+  const interviews = candidate.liveInterviews;
+  if (!interviews) return <p className="rounded-xl border border-border-slate bg-white p-6 text-sm text-slate-500">Loading interviews…</p>;
+  if (!interviews.length) {
+    return (
+      <p className="rounded-xl border border-border-slate bg-white p-6 text-sm text-slate-500">
+        Not invited yet. Use Send Interview Invitation to email the candidate the interview questions.
+      </p>
+    );
+  }
+  return (
+    <div className="space-y-6">
+      {interviews.map((interview) => {
+        const state = LIVE_INTERVIEW_STATE[interview.state];
+        const submitted = interview.state === "submitted";
+        return (
+          <section key={interview.id} className="space-y-4 rounded-2xl border border-border-slate bg-white p-6 shadow-sm" aria-label="Written interview">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="font-bold text-navy">Written interview</h2>
+                <p className="mt-1 text-xs text-slate-500">
+                  Invited {formatDateTime(interview.invitedAt)}
+                  {submitted && interview.submittedAt
+                    ? ` · submitted ${formatDateTime(interview.submittedAt)}`
+                    : ` · link expires ${formatDateTime(interview.expiresAt)}`}
+                </p>
+              </div>
+              <Badge variant={state.variant}>{state.label}</Badge>
+            </div>
+            {!submitted ? <p className="text-xs text-slate-500">You will see the answers once the candidate submits.</p> : null}
+            <ol className="space-y-3">
+              {interview.questions.map((q, i) => (
+                <li key={q.id} className="rounded-xl border border-border-slate p-4">
+                  <p className="text-sm font-bold text-navy">
+                    {i + 1}. {q.text}
+                  </p>
+                  {submitted ? (
+                    <p className="mt-2 whitespace-pre-wrap text-sm text-slate-700">{q.answer?.trim() ? q.answer : <span className="text-slate-500">No answer.</span>}</p>
+                  ) : null}
+                </li>
+              ))}
+            </ol>
+          </section>
+        );
+      })}
     </div>
   );
 }

@@ -22,6 +22,7 @@ import {
 } from "@/features/recruitment/services/live-recruitment";
 import { extractCvText } from "@/features/recruitment/services/cv-text";
 import { leaveLiveRecords, putLiveRecord, recruitmentStore } from "@/features/recruitment/services/vacancies";
+import type { LiveInterview } from "@/features/recruitment/types";
 import { useSessionStore } from "@/stores/session-store";
 
 import { fakeBcms, refuse, type Call } from "./fake-bcms";
@@ -467,6 +468,113 @@ describe("Assessment results and written marking from BCMS", () => {
     putLiveRecord("applications", detail);
     putLiveRecord("applications", applicationFromBcms(application(), ORG));
     expect(recruitmentStore.data().applications.find((a) => a.id === APP)?.liveAssessments?.[0]?.state).toBe("in_progress");
+  });
+});
+
+describe("Written interviews in BCMS", () => {
+  const SET = "7a8b9c0d-1e2f-4a30-8b4c-5d6e7f8091a2";
+  const INTERVIEW = "1c2d3e4f-5061-4a72-8d8e-9f0a1b2c3d4e";
+  // No assessment, so the candidate can go straight to the interview.
+  const withInterview = vacancy({
+    assessment: null,
+    interview: { enabled: true, passMark: 70, questionSet: { id: SET, name: "Sales interview", status: "approved", version: 1 } },
+  });
+  const questionSet = {
+    assessment: {
+      questions: [
+        { title: "Pricing", text: "Which price is right?", responseType: "MULTIPLE_CHOICE" },
+        { title: "Your team", text: "Tell us about a team you led and what you changed.", responseType: "WRITTEN" },
+        { title: "A lost deal", text: "Describe a deal you lost and what you learnt.", responseType: "WRITTEN" },
+      ],
+    },
+  };
+  const interview = (o: Partial<LiveInterview> = {}): LiveInterview => ({
+    id: INTERVIEW,
+    state: "invited",
+    invitedAt: "2026-12-20T09:00:00Z",
+    expiresAt: "2026-12-27T09:00:00Z",
+    submittedAt: null,
+    questions: [
+      { id: "q1", text: "Tell us about a team you led and what you changed.", answer: null },
+      { id: "q2", text: "Describe a deal you lost and what you learnt.", answer: null },
+    ],
+    ...o,
+  });
+
+  it("sends the question set's written questions to the candidate and shows the interview", async () => {
+    const bcms = bcmsWith(
+      {
+        [`GET /applications/${APP}`]: { application: application({ interviews: [] }) },
+        [`GET /org-assessments/${SET}`]: questionSet,
+        [`POST /applications/${APP}/interview-invite`]: {
+          application: application({ status: "interview", interviews: [interview()] }),
+          link: "https://x",
+          expiresAt: "2026-12-27T09:00:00Z",
+        },
+      },
+      withInterview,
+    );
+    renderWithAi(<CandidateProfileView candidateId={APP} />);
+    await userEvent.click(await screen.findByRole("button", { name: /Send Interview Invitation/ }));
+    await waitFor(() =>
+      expect(bcms.sent("POST", `/applications/${APP}/interview-invite`)[0]?.body).toEqual({
+        questions: ["Tell us about a team you led and what you changed.", "Describe a deal you lost and what you learnt."],
+      }),
+    );
+    expect(toast.success).toHaveBeenCalledWith("Interview invitation sent to kemi@example.com.");
+    const shown = await screen.findByRole("region", { name: "Written interview" });
+    expect(within(shown).getByText("Invited")).toBeTruthy();
+    expect(within(shown).getByText(/Describe a deal you lost/)).toBeTruthy();
+    expect(within(shown).getByText(/once the candidate submits/)).toBeTruthy();
+    // Not submitted yet, so HR can send a new link.
+    expect(screen.getByRole("button", { name: /Resend Interview Invitation/ })).toBeTruthy();
+  });
+
+  it("shows the candidate's answers once they submit, with nothing more to send", async () => {
+    const submitted = interview({
+      state: "submitted",
+      submittedAt: "2026-12-22T09:00:00Z",
+      questions: [
+        { id: "q1", text: "Tell us about a team you led and what you changed.", answer: "I led six reps and moved us to weekly pipeline reviews." },
+        { id: "q2", text: "Describe a deal you lost and what you learnt.", answer: null },
+      ],
+    });
+    bcmsWith({ [`GET /applications/${APP}`]: { application: application({ status: "interview", interviews: [submitted] }) } }, withInterview);
+    renderWithAi(<CandidateProfileView candidateId={APP} />);
+    await userEvent.click(await screen.findByRole("tab", { name: "Interview" }));
+    const shown = await screen.findByRole("region", { name: "Written interview" });
+    expect(within(shown).getByText("Submitted")).toBeTruthy();
+    expect(within(shown).getByText(/weekly pipeline reviews/)).toBeTruthy();
+    expect(within(shown).getByText("No answer.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Interview Invitation/ })).toBeNull();
+  });
+
+  it("says why when the question set has too many questions, and sends nothing", async () => {
+    const many = { assessment: { questions: Array.from({ length: 11 }, (_, i) => ({ title: "", text: `Interview question number ${i + 1}?`, responseType: "WRITTEN" })) } };
+    const bcms = bcmsWith(
+      { [`GET /applications/${APP}`]: { application: application({ interviews: [] }) }, [`GET /org-assessments/${SET}`]: many },
+      withInterview,
+    );
+    renderWithAi(<CandidateProfileView candidateId={APP} />);
+    await userEvent.click(await screen.findByRole("button", { name: /Send Interview Invitation/ }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("A written interview can have at most 10 questions; this question set has 11."));
+    expect(bcms.sent("POST", `/applications/${APP}/interview-invite`)).toHaveLength(0);
+  });
+
+  it("waits for the assessment's pass mark when the vacancy has one", async () => {
+    bcmsWith(
+      { [`GET /applications/${APP}`]: { application: application({ interviews: [], assessments: [] }) } },
+      vacancy({ interview: withInterview.interview }),
+    );
+    renderWithAi(<CandidateProfileView candidateId={APP} />);
+    expect(await screen.findByRole("button", { name: /Send Assessment Invitation/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Interview Invitation/ })).toBeNull();
+  });
+
+  it("keeps the interviews when the candidate list reloads", () => {
+    putLiveRecord("applications", applicationFromBcms(application({ interviews: [interview()] }), ORG));
+    putLiveRecord("applications", applicationFromBcms(application(), ORG));
+    expect(recruitmentStore.data().applications.find((a) => a.id === APP)?.liveInterviews?.[0]?.id).toBe(INTERVIEW);
   });
 });
 
