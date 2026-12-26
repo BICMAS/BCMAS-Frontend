@@ -8,6 +8,7 @@ import type {
   AssessmentRef,
   CvBankEntry,
   EmploymentType,
+  HmDecision,
   Vacancy,
   VacancyEvent,
   VacancyStatus,
@@ -21,9 +22,12 @@ import { DEFAULT_CONSENT, putLiveRecord, dropLiveRecord, RecruitmentError, showL
  *
  * BCMS's model is simpler than the sample one. Not in BCMS, and so empty or hidden when live:
  * pass-mark approval snapshots beyond the one decision, the AI-avatar interview set, camera policy,
- * consent wording per vacancy, saved CV analyses and fit checks, human review, proposed outcomes,
- * Hiring Manager decisions and the candidate email log. A vacancy's department is matched to BCMS's
- * departments by name. Closing a vacancy does not keep the reason.
+ * consent wording per vacancy, saved CV analyses and fit checks, human review, proposed outcomes
+ * and the candidate email log. A vacancy's department is matched to BCMS's departments by name.
+ * Closing a vacancy does not keep the reason.
+ *
+ * BCMS works out each candidate's outcome (qualified, not progressed or still pending) and keeps the
+ * Hiring Manager's decisions: the list has the latest one, a candidate's own record has them all.
  */
 
 type Person = { id: string; name: string; email?: string } | null;
@@ -62,10 +66,24 @@ export type BcmsApplication = {
   hasCv: boolean;
   appliedAt: string;
   updatedAt: string;
+  /** Where the candidate stands for the Hiring Manager. */
+  outcome?: "qualified" | "not_progressed" | "pending";
+  /** The latest Hiring Manager decision, in the list. */
+  hiringDecision?: BcmsHiringDecision | null;
   /** Only in the detail. */
+  hiringDecisions?: BcmsHiringDecision[];
   cvFileName?: string | null;
   consentAt?: string | null;
   notes?: Array<{ id: string; text: string; author: { id: string; name: string } | null; createdAt: string }>;
+};
+
+export type BcmsHiringDecision = {
+  id: string;
+  decision: "selected" | "hold" | "not_progressed" | "override";
+  note: string;
+  override: { from: "qualified" | "not_progressed"; to: "qualified" | "not_progressed" } | null;
+  by: { id: string | null; name: string };
+  at: string;
 };
 
 export type BcmsCvEntry = {
@@ -192,8 +210,21 @@ function stageOf(a: BcmsApplication): ApplicationStage {
   }
 }
 
+function decisionFromBcms(d: BcmsHiringDecision): HmDecision {
+  return {
+    id: d.id,
+    decision: d.decision,
+    note: d.note,
+    by: d.by.name,
+    at: d.at,
+    ...(d.override ? { override: { ...d.override, reason: d.note } } : {}),
+  };
+}
+
 export function applicationFromBcms(a: BcmsApplication, organisationId: string): Application {
-  const stage = stageOf(a);
+  // BCMS's outcome (pass mark, overrides) decides qualified or not progressed; otherwise the status does.
+  const stage = a.outcome === "qualified" || a.outcome === "not_progressed" ? a.outcome : stageOf(a);
+  const decisions = a.hiringDecisions ?? (a.hiringDecision ? [a.hiringDecision] : []);
   return {
     id: a.id,
     reference: a.id.slice(0, 8).toUpperCase(),
@@ -214,7 +245,7 @@ export function applicationFromBcms(a: BcmsApplication, organisationId: string):
     extractionIssue: null,
     notes: (a.notes ?? []).map((n) => ({ id: n.id, text: n.text, author: n.author?.name ?? "BCMS", at: n.createdAt })),
     proposedOutcome: null,
-    decisions: [],
+    decisions: decisions.map(decisionFromBcms),
     stageHistory: [{ stage, at: a.updatedAt, actor: "" }],
     bcmsStatus: a.status,
   };
@@ -408,6 +439,16 @@ export const liveRecruitment = {
   },
   async moveStage(organisationId: string, id: string, status: string) {
     const { application } = await send<{ application: BcmsApplication }>("POST", `/applications/${id}/stage`, { status });
+    putLiveRecord("applications", applicationFromBcms(application, organisationId));
+  },
+  /** The Hiring Manager's decision. BCMS emails the candidate when they are selected or not progressed. */
+  async hiringDecision(organisationId: string, id: string, decision: "selected" | "hold" | "not_progressed", note: string) {
+    const { application } = await send<{ application: BcmsApplication }>("POST", `/applications/${id}/hiring-decision`, { decision, note: note.trim() });
+    putLiveRecord("applications", applicationFromBcms(application, organisationId));
+  },
+  /** Changes the candidate's outcome, with the Hiring Manager's reason. The application's stage stays. */
+  async hiringOverride(organisationId: string, id: string, to: "qualified" | "not_progressed", reason: string) {
+    const { application } = await send<{ application: BcmsApplication }>("POST", `/applications/${id}/hiring-override`, { to, reason: reason.trim() });
     putLiveRecord("applications", applicationFromBcms(application, organisationId));
   },
   /** Emails the candidate a link to the vacancy's assessment. */

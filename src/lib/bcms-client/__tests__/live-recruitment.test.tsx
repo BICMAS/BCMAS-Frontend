@@ -6,9 +6,10 @@ import { renderWithAi } from "@/features/ai/testing";
 import { CandidateProfileView } from "@/features/recruitment/components/candidate-profile-view";
 import { CvBankView } from "@/features/recruitment/components/cv-bank-view";
 import { VacancyApprovalView } from "@/features/recruitment/components/hiring-manager-views";
+import { CandidateReportView, ShortlistView } from "@/features/recruitment/components/hiring-review-views";
 import { VacancyListView } from "@/features/recruitment/components/vacancy-list-view";
 import { VacancyView } from "@/features/recruitment/components/vacancy-view";
-import type { BcmsApplication, BcmsCvEntry, BcmsVacancy } from "@/features/recruitment/services/live-recruitment";
+import type { BcmsApplication, BcmsCvEntry, BcmsHiringDecision, BcmsVacancy } from "@/features/recruitment/services/live-recruitment";
 import { leaveLiveRecords } from "@/features/recruitment/services/vacancies";
 import { useSessionStore } from "@/stores/session-store";
 
@@ -253,6 +254,87 @@ describe("Moving a candidate between stages", () => {
     renderWithAi(<CandidateProfileView candidateId={APP} />);
     await screen.findByRole("button", { name: /Add HR Note/ });
     expect(screen.queryByRole("combobox", { name: "Move to stage" })).toBeNull();
+  });
+});
+
+describe("Hiring Manager decisions in BCMS", () => {
+  const hold = (o: Partial<BcmsHiringDecision> = {}): BcmsHiringDecision => ({
+    id: "hd1",
+    decision: "hold",
+    note: "Waiting on references.",
+    override: null,
+    by: { id: HM, name: "Hana Malik" },
+    at: "2026-12-21T09:00:00Z",
+    ...o,
+  });
+  /** BCMS with the Hiring Manager signed in and one candidate, as the list and as their own record. */
+  function asHiringManager(candidate: Partial<BcmsApplication>, extra: Record<string, unknown> = {}) {
+    signIn("line_manager", ["recruitment.view"]);
+    return fakeBcms({
+      "GET /vacancies": { vacancies: [vacancy({ status: "published" })], pagination: page },
+      "GET /applications": { applications: [application(candidate)], pagination: page },
+      "GET /cv-bank": { entries: [], pagination: page },
+      "GET /users": { users: [] },
+      ...extra,
+    });
+  }
+
+  it("shows BCMS's outcome and the latest decision on the shortlist", async () => {
+    asHiringManager({ status: "assessment", assessmentScore: 80, outcome: "qualified", hiringDecision: hold() });
+    render(<ShortlistView vacancyId={VAC} />);
+    const row = (await screen.findByText("Kemi Lawal")).closest("tr")!;
+    expect(row.textContent).toContain("Qualified");
+    expect(row.textContent).toContain("On hold");
+  });
+
+  it("records a selection in BCMS and shows every decision", async () => {
+    const candidate = { status: "assessment", assessmentScore: 80, outcome: "qualified" as const };
+    const bcms = asHiringManager(candidate, {
+      [`GET /applications/${APP}`]: { application: application({ ...candidate, hiringDecisions: [hold()] }) },
+      [`POST /applications/${APP}/hiring-decision`]: {
+        application: application({ ...candidate, hiringDecisions: [hold(), hold({ id: "hd2", decision: "selected", note: "", at: "2026-12-22T09:00:00Z" })] }),
+      },
+    });
+    render(<CandidateReportView applicationId={APP} />);
+    const history = await screen.findByRole("list", { name: "Decision history" });
+    expect(history.textContent).toContain("Waiting on references.");
+    await userEvent.click(screen.getByRole("button", { name: /Select for Physical Interview/ }));
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Select" }));
+    await waitFor(() => expect(bcms.sent("POST", `/applications/${APP}/hiring-decision`)[0]?.body).toEqual({ decision: "selected", note: "" }));
+    await waitFor(() => expect(screen.getByRole("list", { name: "Decision history" }).textContent).toContain("Selected for physical interview"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("overrides a not-progressed outcome in BCMS with the reason", async () => {
+    const reason = "Strong field results outweigh the written test.";
+    const bcms = asHiringManager(
+      { status: "assessment", assessmentScore: 40, outcome: "not_progressed" },
+      {
+        [`GET /applications/${APP}`]: { application: application({ status: "assessment", assessmentScore: 40, outcome: "not_progressed", hiringDecisions: [] }) },
+        [`POST /applications/${APP}/hiring-override`]: {
+          application: application({
+            status: "assessment",
+            assessmentScore: 40,
+            outcome: "qualified",
+            hiringDecisions: [hold({ decision: "override", note: reason, override: { from: "not_progressed", to: "qualified" } })],
+          }),
+        },
+      },
+    );
+    render(<CandidateReportView applicationId={APP} />);
+    expect((await screen.findByRole("button", { name: /Select for Physical Interview/ })).hasAttribute("disabled")).toBe(true);
+    await userEvent.click(screen.getByRole("button", { name: /Override Outcome/ }));
+    await userEvent.type(within(screen.getByRole("dialog")).getByRole("textbox"), reason);
+    await userEvent.click(screen.getByRole("button", { name: "Record override" }));
+    await waitFor(() => expect(bcms.sent("POST", `/applications/${APP}/hiring-override`)[0]?.body).toEqual({ to: "qualified", reason }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /Select for Physical Interview/ }).hasAttribute("disabled")).toBe(false));
+  });
+
+  it("offers no decisions once the application is closed", async () => {
+    asHiringManager({ status: "hired", outcome: "qualified" }, { [`GET /applications/${APP}`]: { application: application({ status: "hired", outcome: "qualified" }) } });
+    render(<CandidateReportView applicationId={APP} />);
+    expect(await screen.findByText(/This application is closed/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Hold/ })).toBeNull();
   });
 });
 

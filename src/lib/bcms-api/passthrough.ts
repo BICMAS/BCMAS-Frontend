@@ -168,7 +168,7 @@ const ENDPOINTS: Endpoint[] = [
   endpoint("GET", "applications"),
   endpoint("GET", "applications/:id"),
   endpoint("GET", "applications/:id/cv", "json", UPLOAD_TIMEOUT),
-  endpoint("POST", "applications/:id/(?:notes|assessment-invite|stage)"),
+  endpoint("POST", "applications/:id/(?:notes|assessment-invite|stage|hiring-decision|hiring-override)"),
   endpoint("GET", "cv-bank"),
   endpoint("POST", "cv-bank", "upload"),
   endpoint("PATCH", "cv-bank/:id"),
