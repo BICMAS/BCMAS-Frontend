@@ -1203,6 +1203,8 @@ export type BcmsRole = {
   requirements: BcmsRoleRequirement[];
   /** False when the role has been deactivated. */
   isActive: boolean;
+  /** Accepted skills out of all skills in the profile; null when BCMS leaves it out. */
+  coverage: { approved: number; total: number } | null;
 };
 
 export type RoleResult = { ok: true; role: BcmsRole } | OrgFailure;
@@ -1252,7 +1254,15 @@ export function roleFrom(value: unknown): BcmsRole | null {
     updatedAt: firstText(value, ["updated_at", "updatedAt", "last_updated", "lastUpdated"]),
     isActive: value.isActive !== false && value.is_active !== false,
     requirements: (rawRequirements as unknown[]).map(requirementFrom).filter((r): r is BcmsRoleRequirement => r !== null),
+    coverage: coverageFrom(value.coverage),
   };
+}
+
+function coverageFrom(value: unknown): BcmsRole["coverage"] {
+  if (!isObject(value)) return null;
+  const approved = firstNumber(value, ["approved"]);
+  const total = firstNumber(value, ["total"]);
+  return approved !== null && total !== null && approved >= 0 && total >= approved ? { approved, total } : null;
 }
 
 /** The role in a reply: bare, or under `jobRole` / `role` / `data` (and `data.jobRole` / `data.role`). */

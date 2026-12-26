@@ -16,14 +16,68 @@ import {
 import { createRolesFromImport, listRoleRecords, roleImportDepartments } from "@/features/roles/services/mock-roles";
 import { ROLE_TEMPLATE_COLUMNS, roleTemplateSheets, validateRoleRows, type RoleImportContext, type RoleImportRow } from "@/features/roles/services/role-import";
 import type { RoleRecord } from "@/features/roles/types";
+import { type BcmsFrameworkLevel, type BcmsSkill, isShown, statusOf } from "@/features/skills/services/live-skills";
 import { frameworkLevels, listSkills } from "@/features/skills/services/mock-skills";
+import { bcmsGet, bcmsSend } from "@/lib/bcms-client";
 import { downloadWorkbookSheets, readSpreadsheetRows } from "@/lib/spreadsheet";
 
 const SHOWN_ERRORS = 8;
+
+/** BCMS's roles, skills or levels could not be loaded to check the file against. */
+class ContextError extends Error {}
 const TEMPLATE_FILE = "bcms-roles-upload-template.xlsx";
 
-async function importContext(): Promise<RoleImportContext> {
-  return { roles: listRoleRecords(), departments: roleImportDepartments(), skills: await listSkills(), levels: frameworkLevels() };
+/** BCMS's roles and departments, when the directory is BCMS's. */
+type LiveDirectory = { roles: RoleRecord[]; departments: ReadonlyArray<{ id: string; name: string }> };
+
+async function importContext(live?: LiveDirectory): Promise<RoleImportContext> {
+  if (!live) {
+    return { roles: listRoleRecords(), departments: roleImportDepartments(), skills: await listSkills(), levels: frameworkLevels() };
+  }
+  const [skills, framework] = await Promise.all([
+    bcmsGet<{ skills: BcmsSkill[] }>("/skills?includeInactive=true"),
+    bcmsGet<{ levels: BcmsFrameworkLevel[] }>("/skills/framework"),
+  ]);
+  if (!skills.ok) throw new Error(skills.message);
+  if (!framework.ok) throw new Error(framework.message);
+  return {
+    roles: live.roles,
+    departments: [...live.departments],
+    // Only published skills can go into a role profile.
+    skills: skills.data.skills
+      .filter((s) => isShown(s) && statusOf(s) === "published")
+      .map((s) => ({ id: s.id, name: s.name, category: s.category as "technical" | "behavioural" | "knowledge" })),
+    levels: [...framework.data.levels].sort((a, b) => a.level - b.level).map((l) => ({ rank: l.level, label: l.label })),
+  };
+}
+
+/** BCMS's bulk upload: all the rows in one go, created as drafts (with skills) or not profiled. */
+async function createInBcms(rows: RoleImportRow[], levels: RoleImportContext["levels"]): Promise<number> {
+  const rank = new Map(levels.map((l) => [l.label, l.rank]));
+  const reply = await bcmsSend<{ created: number }>("POST", "/job-roles/bulk", {
+    roles: rows.map((row) => ({
+      title: row.title,
+      departmentId: row.department.id,
+      overview: row.overview,
+      skills: [
+        ...row.technicalSkills.map((s) => ({ name: s.name, category: "technical", requiredLevel: rank.get(s.levelLabel) ?? null })),
+        ...row.behaviouralSkills.map((name) => ({ name, category: "behavioural" })),
+      ],
+    })),
+  });
+  if (!reply.ok) {
+    const rowsWithProblems = (reply.details as { rows?: { row: number; problems: string[] }[] } | undefined)?.rows;
+    // BCMS counts rows from 1; the file's first role row is line 2.
+    throw new RefusedError(rowsWithProblems?.length ? rowsWithProblems.map((r) => `Row ${r.row + 1}: ${r.problems.join("; ")}.`) : [reply.message]);
+  }
+  return reply.data.created;
+}
+
+/** BCMS refused the upload: what to fix, a line per row. Nothing was created. */
+class RefusedError extends Error {
+  constructor(readonly lines: string[]) {
+    super(lines[0]);
+  }
 }
 
 /** Upload many roles from the template. Every row is checked first; nothing is created if any row fails. */
@@ -31,13 +85,17 @@ export function RoleBulkUploadDialog({
   open,
   onOpenChange,
   onCreated,
+  live,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** With BCMS's created roles the list reloads, so this gets none. */
   onCreated: (roles: RoleRecord[]) => void;
+  /** The directory is BCMS's: check against its roles, departments and skills, and create there. */
+  live?: LiveDirectory;
 }) {
   const [errors, setErrors] = useState<string[]>([]);
-  const [ready, setReady] = useState<{ fileName: string; rows: RoleImportRow[] } | null>(null);
+  const [ready, setReady] = useState<{ fileName: string; rows: RoleImportRow[]; levels: RoleImportContext["levels"] } | null>(null);
   const [busy, setBusy] = useState(false);
 
   const reset = () => {
@@ -47,7 +105,7 @@ export function RoleBulkUploadDialog({
 
   const downloadTemplate = async () => {
     try {
-      await downloadWorkbookSheets(TEMPLATE_FILE, roleTemplateSheets(await importContext()));
+      await downloadWorkbookSheets(TEMPLATE_FILE, roleTemplateSheets(await importContext(live)));
     } catch {
       toast.error("Could not create the template. Please try again.");
     }
@@ -57,15 +115,18 @@ export function RoleBulkUploadDialog({
     reset();
     setBusy(true);
     try {
-      const result = validateRoleRows(await readSpreadsheetRows(file), await importContext());
+      const context = await importContext(live).catch((error: Error) => {
+        throw new ContextError(error.message);
+      });
+      const result = validateRoleRows(await readSpreadsheetRows(file), context);
       if (result.errors.length) {
         const more = result.errors.length - SHOWN_ERRORS;
         setErrors(result.errors.slice(0, SHOWN_ERRORS).concat(more > 0 ? [`…and ${more} more.`] : []));
       } else {
-        setReady({ fileName: file.name, rows: result.rows });
+        setReady({ fileName: file.name, rows: result.rows, levels: context.levels });
       }
-    } catch {
-      setErrors(["The file could not be read. Upload the template as .xlsx or .csv."]);
+    } catch (error) {
+      setErrors([error instanceof ContextError ? error.message : "The file could not be read. Upload the template as .xlsx or .csv."]);
     } finally {
       setBusy(false);
     }
@@ -75,13 +136,18 @@ export function RoleBulkUploadDialog({
     if (!ready) return;
     setBusy(true);
     try {
-      const roles = await createRolesFromImport(ready.rows);
-      toast.success(`Created ${roles.length} role${roles.length === 1 ? "" : "s"} as drafts`);
+      const roles = live ? [] : await createRolesFromImport(ready.rows);
+      const count = live ? await createInBcms(ready.rows, ready.levels) : roles.length;
+      toast.success(`Created ${count} role${count === 1 ? "" : "s"} as drafts`);
       onCreated(roles);
       reset();
       onOpenChange(false);
-    } catch {
-      toast.error("The roles could not be created. Please try again.");
+    } catch (error) {
+      if (error instanceof RefusedError) {
+        const more = error.lines.length - SHOWN_ERRORS;
+        setErrors(error.lines.slice(0, SHOWN_ERRORS).concat(more > 0 ? [`…and ${more} more.`] : []));
+        setReady(null);
+      } else toast.error(live && error instanceof Error ? error.message : "The roles could not be created. Please try again.");
     } finally {
       setBusy(false);
     }

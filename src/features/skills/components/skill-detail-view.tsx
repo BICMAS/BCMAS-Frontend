@@ -16,7 +16,7 @@ import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { saveSkill } from "@/features/skills/services/mock-skills";
-import type { SkillRecord } from "@/features/skills/types";
+import type { SkillLevel, SkillRecord } from "@/features/skills/types";
 
 const skillFormSchema = z.object({
   name: z.string().min(2, "Skill name is required"),
@@ -42,8 +42,8 @@ type SkillFormInput = z.infer<typeof skillFormSchema>;
 
 type SkillDetailViewProps = {
   skill: SkillRecord;
-  /** Saves somewhere else (BCMS); the sample's save otherwise. Whether it worked. */
-  onSave?: (details: { name: string; description: string }, status: SkillRecord["status"]) => Promise<boolean>;
+  /** Saves somewhere else (BCMS), with the levels as edited; the sample's save otherwise. Whether it worked. */
+  onSave?: (details: { name: string; description: string }, status: SkillRecord["status"], levels: SkillLevel[]) => Promise<boolean>;
   /** The levels come from the organisation's framework, so they are shown but not edited here. */
   levelsReadOnly?: boolean;
   /** Whether the person may change skills. */
@@ -76,7 +76,7 @@ export function SkillDetailView({ skill, onSave, levelsReadOnly = false, canEdit
       return;
     }
     if (onSave) {
-      if (await onSave({ name: parsed.data.name, description: parsed.data.description }, status)) {
+      if (await onSave({ name: parsed.data.name, description: parsed.data.description }, status, parsed.data.levels)) {
         toast.success(status === "published" ? "Skill published" : "Draft saved");
       }
       return;
