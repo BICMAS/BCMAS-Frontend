@@ -198,6 +198,9 @@ describe("The pass-through for the extras", () => {
 
   it("still refuses the candidate decisions that were not connected", () => {
     expect(findEndpoint("POST", `applications/${VAC}/decision`)).toBeFalsy();
-    expect(findEndpoint("POST", `applications/${VAC}/interview-invite`)).toBeFalsy();
+  });
+
+  it("lets HR invite a candidate to the written interview", () => {
+    expect(findEndpoint("POST", `applications/${VAC}/interview-invite`)).toBeTruthy();
   });
 });

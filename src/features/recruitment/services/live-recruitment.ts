@@ -14,6 +14,7 @@ import type {
   EmploymentType,
   HmDecision,
   LiveAttempt,
+  LiveInterview,
   OutboxEmail,
   SavedCvAnalysis,
   Vacancy,
@@ -113,6 +114,8 @@ export type BcmsApplication = {
   notes?: Array<{ id: string; text: string; author: { id: string; name: string } | null; createdAt: string }>;
   /** Only in the detail: the candidate's assessment attempts, newest first. */
   assessments?: BcmsCandidateAssessment[];
+  /** Only in the detail: the candidate's written interviews, newest first. */
+  interviews?: LiveInterview[];
 };
 
 /** An assessment attempt in BCMS's application detail. */
@@ -389,6 +392,14 @@ export function applicationFromBcms(a: BcmsApplication, organisationId: string):
     stageHistory: [{ stage, at: a.updatedAt, actor: "" }],
     bcmsStatus: a.status,
     ...(a.assessments ? { liveAssessments: a.assessments.map(attemptFromBcms) } : {}),
+    ...(a.interviews
+      ? {
+          liveInterviews: a.interviews.map((i) => ({
+            ...i,
+            questions: i.questions.map((q) => ({ id: q.id, text: q.text, answer: q.answer ?? null })),
+          })),
+        }
+      : {}),
   };
 }
 
@@ -506,6 +517,41 @@ async function optional<T>(load: () => Promise<T>, fallback: T): Promise<T> {
 }
 
 let departments: Department[] = [];
+
+/**
+ * Whether HR can send (or send again) the written interview: the vacancy uses one with a question set, the
+ * application is still open and out of human review, and, when the vacancy has an assessment, the candidate
+ * met its pass mark. Once the candidate has submitted, there is nothing to send.
+ */
+export function liveInterviewInvite(candidate: Application, vacancy: Vacancy | null | undefined): { questionSetId: string; resend: boolean } | null {
+  const questionSetId = vacancy?.stages.interview.enabled ? vacancy.stages.interview.questionSet?.assessmentId : undefined;
+  if (!vacancy || !questionSetId) return null;
+  if (["hired", "rejected", "withdrawn"].includes(candidate.bcmsStatus ?? "") || candidate.stage === "human_review") return null;
+  if (vacancy.stages.assessment.enabled && !candidate.liveAssessments?.some((a) => a.passed === true)) return null;
+  const latest = candidate.liveInterviews?.[0];
+  if (latest?.state === "submitted") return null;
+  return { questionSetId, resend: !!latest };
+}
+
+/** BCMS takes 1 to 10 interview questions of 10 to 1,000 characters each. */
+const MAX_INTERVIEW_QUESTIONS = 10;
+
+/** The interview questions from the question set: its written questions, or every question if it has none. */
+async function interviewQuestions(questionSetId: string) {
+  const reply = await bcmsGet<{ assessment: { questions: Array<{ title: string; text: string; responseType: string }> } }>(
+    `/org-assessments/${questionSetId}`,
+  );
+  if (!reply.ok) throw new RecruitmentError(`Could not load the interview questions: ${reply.message}`);
+  const { assessment } = reply.data;
+  const written = assessment.questions.filter((q) => q.responseType === "WRITTEN");
+  const questions = (written.length ? written : assessment.questions).map((q) => q.text.trim() || q.title.trim()).filter(Boolean);
+  if (!questions.length) throw new RecruitmentError("The interview question set has no questions.");
+  if (questions.length > MAX_INTERVIEW_QUESTIONS) {
+    throw new RecruitmentError(`A written interview can have at most ${MAX_INTERVIEW_QUESTIONS} questions; this question set has ${questions.length}.`);
+  }
+  if (questions.some((q) => q.length < 10)) throw new RecruitmentError("Each interview question needs at least 10 characters.");
+  return questions;
+}
 
 /** Loads the organisation's vacancies, candidates, CV bank and the editor's pick lists from BCMS. */
 export async function loadLiveRecruitment(organisationId: string) {
@@ -712,6 +758,16 @@ export const liveRecruitment = {
   /** Emails the candidate a link to the vacancy's assessment. */
   async inviteToAssessment(organisationId: string, id: string) {
     const { application } = await send<{ application: BcmsApplication }>("POST", `/applications/${id}/assessment-invite`, {});
+    putLiveRecord("applications", applicationFromBcms(application, organisationId));
+  },
+  /**
+   * Emails the candidate a link to a written interview with the questions of the vacancy's interview
+   * question set. BCMS moves the application to Interview. Sending again gives a new link with the same
+   * questions; earlier links keep working until they expire.
+   */
+  async inviteToInterview(organisationId: string, id: string, questionSetId: string) {
+    const questions = await interviewQuestions(questionSetId);
+    const { application } = await send<{ application: BcmsApplication }>("POST", `/applications/${id}/interview-invite`, { questions });
     putLiveRecord("applications", applicationFromBcms(application, organisationId));
   },
   async downloadCv(application: Application) {

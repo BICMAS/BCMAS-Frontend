@@ -48,6 +48,7 @@ import {
   canMoveStage,
   liveCvRequirements,
   liveCvText,
+  liveInterviewInvite,
   loadLiveCandidate,
   liveRecruitment,
   MOVABLE_STAGES,
@@ -55,7 +56,7 @@ import {
 import { getVacancy, isRecruitmentLive, listOutbox } from "../services/vacancies";
 import { HM_DECISION_LABEL, STAGE_LABEL } from "../types";
 import { AssessmentResults, LiveAssessmentResults } from "./assessment-results";
-import { InterviewResults } from "./interview-results";
+import { InterviewResults, LiveInterviewResults } from "./interview-results";
 import { StageBadge } from "./candidate-list-view";
 import { ProposedOutcome } from "./outcome-and-time";
 import { HrbpGate, formatDateTime, runAction, runCommand, useRecruitmentRevision } from "./recruitment-shared";
@@ -123,6 +124,7 @@ function CandidateProfile({ candidateId, organisationId, actor }: { candidateId:
   const usesAssessment = !!vacancy?.stages.assessment.enabled;
   const interview = interviewFor(organisationId, candidate.id);
   const canInvite = interviewEligibility(organisationId, candidate.id);
+  const liveInterview = live ? liveInterviewInvite(candidate, vacancy) : null;
 
   async function runAnalysis() {
     if (!candidate || !requirements) return;
@@ -264,6 +266,22 @@ function CandidateProfile({ candidateId, organisationId, actor }: { candidateId:
           >
             <MailIcon aria-hidden />
             Resend Invitation
+          </Button>
+        ) : null}
+        {liveInterview ? (
+          <Button
+            type="button"
+            variant={liveInterview.resend ? "secondary" : "accent"}
+            onClick={async () => {
+              const sent = await runCommand(
+                () => liveRecruitment.inviteToInterview(organisationId, candidate.id, liveInterview.questionSetId),
+                liveInterview.resend ? `New interview link sent to ${candidate.email}.` : `Interview invitation sent to ${candidate.email}.`,
+              );
+              if (sent) setTab("interview");
+            }}
+          >
+            <MailIcon aria-hidden />
+            {liveInterview.resend ? "Resend Interview Invitation" : "Send Interview Invitation"}
           </Button>
         ) : null}
         {!live && canInvite.ok ? (
@@ -483,7 +501,11 @@ function CandidateProfile({ candidateId, organisationId, actor }: { candidateId:
         </TabsContent>
 
         <TabsContent value="interview" className="mt-6">
-          <InterviewResults organisationId={organisationId} applicationId={candidate.id} actor={actor} />
+          {live ? (
+            <LiveInterviewResults candidate={candidate} />
+          ) : (
+            <InterviewResults organisationId={organisationId} applicationId={candidate.id} actor={actor} />
+          )}
         </TabsContent>
 
         <TabsContent value="history" className="mt-6 space-y-4">
