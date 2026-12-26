@@ -1,19 +1,36 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { renderWithAi } from "@/features/ai/testing";
+import { mockClient, renderWithAi } from "@/features/ai/testing";
 import { CandidateProfileView } from "@/features/recruitment/components/candidate-profile-view";
 import { CvBankView } from "@/features/recruitment/components/cv-bank-view";
 import { VacancyApprovalView } from "@/features/recruitment/components/hiring-manager-views";
 import { CandidateReportView, ShortlistView } from "@/features/recruitment/components/hiring-review-views";
 import { VacancyListView } from "@/features/recruitment/components/vacancy-list-view";
 import { VacancyView } from "@/features/recruitment/components/vacancy-view";
-import type { BcmsApplication, BcmsCvEntry, BcmsHiringDecision, BcmsVacancy } from "@/features/recruitment/services/live-recruitment";
+import {
+  applicationFromBcms,
+  vacancyFromBcms,
+  type BcmsApplication,
+  type BcmsCvAnalysis,
+  type BcmsCvEntry,
+  type BcmsHiringDecision,
+  type BcmsVacancy,
+} from "@/features/recruitment/services/live-recruitment";
+import { extractCvText } from "@/features/recruitment/services/cv-text";
 import { leaveLiveRecords } from "@/features/recruitment/services/vacancies";
 import { useSessionStore } from "@/stores/session-store";
 
 import { fakeBcms, refuse, type Call } from "./fake-bcms";
+
+vi.mock("@/features/recruitment/services/cv-text", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/features/recruitment/services/cv-text")>();
+  return { ...actual, extractCvText: vi.fn(actual.extractCvText) };
+});
+
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), message: vi.fn() } }));
 
 const push = vi.fn();
 vi.mock("next/navigation", () => ({
@@ -29,6 +46,16 @@ const VAC = "3c4d5e6f-7081-4a92-8d1e-2f3a4b5c6d7e";
 const APP = "4d5e6f70-8192-4aa3-9e2f-3a4b5c6d7e8f";
 const CV = "5e6f7081-92a3-4ab4-8f3a-4b5c6d7e8f90";
 const ASSESSMENT = "6f708192-a3b4-4bc5-9a4b-5c6d7e8f9a01";
+const ROLE = "8a9b0c1d-2e3f-4a50-9b6c-7d8e9f0a1b23";
+const CV_TEXT =
+  "Kemi Lawal. Field sales lead in Lagos for six years. I negotiated annual trading terms with key distributors and coached a team of eight.";
+/** The role BCMS gives for the CV checks, and the CV file itself. */
+const roleAndCv = (cvPath: string) => ({
+  [`GET /job-roles/${ROLE}`]: {
+    jobRole: { title: "Field Sales Lead", skills: [{ name: "Negotiation", category: "technical", requiredLevel: 3, isApproved: true }] },
+  },
+  [`GET ${cvPath}`]: () => new Response(new Blob(["%PDF"], { type: "application/pdf" })),
+});
 
 const vacancy = (o: Partial<BcmsVacancy> = {}): BcmsVacancy => ({
   id: VAC,
@@ -163,6 +190,57 @@ describe("Vacancies from BCMS", () => {
     await waitFor(() => expect(push).toHaveBeenCalledWith("/talent/vacancies"));
   });
 
+  it("closes a vacancy in BCMS with HR's reason", async () => {
+    const bcms = bcmsWith(
+      {
+        [`POST /vacancies/${VAC}/close`]: {
+          vacancy: vacancy({ status: "closed", publishedAt: "2026-12-05T09:00:00Z", closedAt: "2026-12-20T09:00:00Z", closeReason: "Filled internally." }),
+        },
+      },
+      vacancy({ status: "published", publishedAt: "2026-12-05T09:00:00Z" }),
+    );
+    render(<VacancyView vacancyId={VAC} />);
+    await userEvent.click(await screen.findByRole("button", { name: /^Close$/ }));
+    await userEvent.type(within(screen.getByRole("dialog")).getByRole("textbox"), "Filled internally.");
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close vacancy" }));
+    await waitFor(() => expect(bcms.sent("POST", `/vacancies/${VAC}/close`)[0]?.body).toEqual({ reason: "Filled internally." }));
+  });
+
+  it("reads the interview stage, camera, consent wording and close reason from BCMS", () => {
+    const v = vacancyFromBcms(
+      vacancy({
+        status: "closed",
+        closedAt: "2026-12-20T09:00:00Z",
+        closeReason: "Filled internally.",
+        consentText: null,
+        defaultConsentText: "I agree to BCMS keeping my details.",
+        camera: "required",
+        interview: { enabled: true, passMark: 70, questionSet: { id: "q1", name: "Sales interview", status: "approved", version: 3 } },
+      }),
+      ORG,
+    );
+    expect(v.stages.interview).toEqual({ enabled: true, threshold: 70, questionSet: expect.objectContaining({ assessmentId: "q1", version: "3" }) });
+    expect(v.camera).toBe("required");
+    expect(v.consentText).toBe("I agree to BCMS keeping my details.");
+    expect(v.history.find((e) => e.action === "Closed")?.note).toBe("Filled internally.");
+    expect(vacancyFromBcms(vacancy({ consentText: "Our own wording." }), ORG).consentText).toBe("Our own wording.");
+  });
+
+  it("reads a referral and BCMS's human review outcome", () => {
+    const a = applicationFromBcms(
+      application({
+        status: "assessed",
+        assessmentScore: 40,
+        outcome: "human_review",
+        passed: false,
+        referral: { reason: "Had a power cut.", by: { id: ME, name: "Priya Shah" }, at: "2026-12-20T09:00:00Z" },
+      }),
+      ORG,
+    );
+    expect(a.stage).toBe("human_review");
+    expect(a.proposedOutcome?.referral).toEqual({ by: "Priya Shah", at: "2026-12-20T09:00:00Z", reason: "Had a power cut." });
+  });
+
   it("offers Delete Draft only for a draft", async () => {
     bcmsWith();
     render(<VacancyView vacancyId={VAC} />);
@@ -192,7 +270,7 @@ describe("A candidate from BCMS", () => {
     renderWithAi(<CandidateProfileView candidateId={APP} />);
     await userEvent.click(await screen.findByRole("tab", { name: "History" }));
     expect(await screen.findByText("Strong references.")).toBeTruthy();
-    for (const name of [/CV Analysis/, /Human Review/, /Flag Extraction Issue/, /View CV/, /Interview Invitation/]) {
+    for (const name of [/Human Review/, /Flag Extraction Issue/, /View CV/, /Interview Invitation/]) {
       expect(screen.queryByRole("button", { name })).toBeNull();
     }
     expect(screen.getByRole("button", { name: /Download CV/ }).hasAttribute("disabled")).toBe(false);
@@ -220,6 +298,78 @@ describe("A candidate from BCMS", () => {
     await userEvent.click(await screen.findByRole("button", { name: /Send Assessment Invitation/ }));
     await waitFor(() => expect(bcms.sent("POST", `/applications/${APP}/assessment-invite`)[0]?.body).toEqual({}));
     await waitFor(() => expect(screen.queryByRole("button", { name: /Send Assessment Invitation/ })).toBeNull());
+  });
+});
+
+describe("CV analysis and human review in BCMS", () => {
+  it("reads the CV from BCMS, analyses it against the job role and saves the result", async () => {
+    vi.mocked(extractCvText).mockResolvedValueOnce(CV_TEXT);
+    const bcms = bcmsWith(
+      {
+        [`GET /applications/${APP}`]: { application: application({ cvFileName: "Kemi_CV.pdf" }) },
+        ...roleAndCv(`/applications/${APP}/cv`),
+        [`PUT /applications/${APP}/cv-analysis`]: (call: Call) => {
+          const body = call.body as { result: BcmsCvAnalysis["result"]; roleTitle: string };
+          return {
+            application: application({
+              cvFileName: "Kemi_CV.pdf",
+              cvAnalysis: { ...body, analysedAt: "2026-12-20T09:00:00Z", analysedBy: { id: ME, name: "Priya Shah" } },
+            }),
+          };
+        },
+      },
+      vacancy({ jobRole: { id: ROLE, title: "Field Sales Lead" } }),
+    );
+    renderWithAi(<CandidateProfileView candidateId={APP} />, mockClient("user-priya"));
+    const run = await screen.findByRole("button", { name: "Run CV Analysis" });
+    await waitFor(() => expect(run.hasAttribute("disabled")).toBe(false));
+    await userEvent.click(run);
+    await waitFor(() => expect(bcms.sent("PUT", `/applications/${APP}/cv-analysis`)).toHaveLength(1));
+    const sent = bcms.sent("PUT", `/applications/${APP}/cv-analysis`)[0]!.body as { result: BcmsCvAnalysis["result"]; roleTitle: string };
+    expect(sent.roleTitle).toBe("Field Sales Lead");
+    expect(sent.result.skills.map((x) => x.skill_name)).toEqual(["Negotiation"]);
+    expect(vi.mocked(extractCvText).mock.calls[0]![0].name).toBe("Kemi_CV.pdf");
+    expect(await screen.findByRole("table", { name: "CV evidence" })).toBeTruthy();
+  });
+
+  it("says so when the CV has no text to read, and saves nothing", async () => {
+    vi.mocked(extractCvText).mockResolvedValueOnce(null);
+    const bcms = bcmsWith(
+      { [`GET /applications/${APP}`]: { application: application({ cvFileName: "Kemi_CV.pdf" }) }, ...roleAndCv(`/applications/${APP}/cv`) },
+      vacancy({ jobRole: { id: ROLE, title: "Field Sales Lead" } }),
+    );
+    renderWithAi(<CandidateProfileView candidateId={APP} />, mockClient("user-priya"));
+    const run = await screen.findByRole("button", { name: "Run CV Analysis" });
+    await waitFor(() => expect(run.hasAttribute("disabled")).toBe(false));
+    await userEvent.click(run);
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/^No text could be read from this CV/)));
+    expect(bcms.sent("PUT", `/applications/${APP}/cv-analysis`)).toHaveLength(0);
+  });
+
+  it("cannot run without a job role to compare with", async () => {
+    bcmsWith({ [`GET /applications/${APP}`]: { application: application({ cvFileName: "Kemi_CV.pdf" }) } });
+    renderWithAi(<CandidateProfileView candidateId={APP} />, mockClient("user-priya"));
+    expect((await screen.findByRole("button", { name: "Run CV Analysis" })).hasAttribute("disabled")).toBe(true);
+  });
+
+  it("refers a below-pass-mark candidate to the Hiring Manager", async () => {
+    const below = application({ status: "assessed", assessmentScore: 40, outcome: "not_progressed", passed: false });
+    const bcms = bcmsWith({
+      "GET /applications": { applications: [below], pagination: page },
+      [`GET /applications/${APP}`]: { application: below },
+      [`POST /applications/${APP}/refer`]: {
+        application: { ...below, outcome: "human_review", referral: { reason: "Had a power cut.", by: { id: ME, name: "Priya Shah" }, at: "2026-12-20T09:00:00Z" } },
+      },
+    });
+    renderWithAi(<CandidateProfileView candidateId={APP} />);
+    expect(await screen.findByText("Outcome to confirm: Not Progressed")).toBeTruthy();
+    expect(screen.getByText("Scored 40%, below the pass mark.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Confirm Not Progressed" })).toBeNull();
+    await userEvent.type(screen.getByLabelText("Why you are referring"), "Had a power cut.");
+    await userEvent.click(screen.getByRole("button", { name: "Refer to Hiring Manager" }));
+    await waitFor(() => expect(bcms.sent("POST", `/applications/${APP}/refer`)[0]?.body).toEqual({ reason: "Had a power cut." }));
+    expect(await screen.findByText(/Referred to the Hiring Manager by Priya Shah/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Refer to Hiring Manager" })).toBeNull();
   });
 });
 
@@ -339,6 +489,48 @@ describe("Hiring Manager decisions in BCMS", () => {
 });
 
 describe("The CV bank from BCMS", () => {
+  it("checks a CV's fit against a vacancy's job role and saves it in BCMS", async () => {
+    vi.mocked(extractCvText).mockResolvedValueOnce(CV_TEXT);
+    const bcms = bcmsWith(
+      {
+        ...roleAndCv(`/cv-bank/${CV}/cv`),
+        [`PUT /cv-bank/${CV}/fit-checks/${VAC}`]: (call: Call) => {
+          const body = call.body as { result: BcmsCvAnalysis["result"]; roleTitle: string };
+          return {
+            entry: entry({
+              fitChecks: [
+                { ...body, analysedAt: "2026-12-20T09:00:00Z", analysedBy: { id: ME, name: "Priya Shah" }, vacancy: { id: VAC, title: "Field Sales Lead" } },
+              ],
+            }),
+          };
+        },
+      },
+      vacancy({ status: "published", jobRole: { id: ROLE, title: "Field Sales Lead" } }),
+    );
+    renderWithAi(<CvBankView />, mockClient("user-priya"));
+    await userEvent.selectOptions(await screen.findByLabelText("Compare with vacancy"), VAC);
+    const row = screen.getByText("Tunde Bello").closest("tr")!;
+    await userEvent.click(await within(row).findByRole("button", { name: "Check fit" }));
+    await waitFor(() => expect(bcms.sent("PUT", `/cv-bank/${CV}/fit-checks/${VAC}`)).toHaveLength(1));
+    expect((bcms.sent("PUT", `/cv-bank/${CV}/fit-checks/${VAC}`)[0]!.body as { roleTitle: string }).roleTitle).toBe("Field Sales Lead");
+    await waitFor(() => expect(within(screen.getByText("Tunde Bello").closest("tr")!).queryByRole("button", { name: "Check fit" })).toBeNull());
+  });
+
+  it("shows the emails BCMS sent the person", async () => {
+    bcmsWith({
+      [`GET /cv-bank/${CV}/emails`]: {
+        emails: [
+          { id: "e1", to: "tunde@example.com", subject: "Your CV is in our talent pool", kind: "cv_bank_added", status: "sent", sentAt: "2026-12-01T09:00:00Z", applicationId: null },
+          { id: "e2", to: "tunde@example.com", subject: "A role you may like", kind: "cv_bank_invite", status: "failed", sentAt: "2026-12-05T09:00:00Z", applicationId: null },
+        ],
+      },
+    });
+    renderWithAi(<CvBankView />);
+    await userEvent.click(await screen.findByRole("button", { name: "View Tunde Bello" }));
+    expect(await screen.findByText("Your CV is in our talent pool")).toBeTruthy();
+    expect(screen.getByText("A role you may like (not delivered)")).toBeTruthy();
+  });
+
   it("adds a CV with the file and the person's consent", async () => {
     const bcms = bcmsWith({ "POST /cv-bank": { entry: entry({ id: "7f8192a3-b4c5-4cd6-8b5c-6d7e8f9a0b12", fullName: "Kemi Lawal", email: "kemi@example.com" }) } });
     renderWithAi(<CvBankView />);

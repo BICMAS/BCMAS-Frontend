@@ -1,30 +1,46 @@
+import type { CvAnalysis } from "@ai/contracts";
+
 import type { RoleRecord } from "@/features/roles/types";
-import { bcmsDownload, bcmsGet, bcmsSend, query, type BcmsReply } from "@/lib/bcms-client";
+import { bcmsDownload, bcmsFile, bcmsGet, bcmsSend, query, type BcmsReply } from "@/lib/bcms-client";
 import type { BcmsUser, JobRoleSummary } from "@/lib/bcms-client/types";
 
 import type {
   Application,
   ApplicationStage,
   AssessmentRef,
+  CameraPolicy,
   CvBankEntry,
   EmploymentType,
   HmDecision,
+  OutboxEmail,
+  SavedCvAnalysis,
   Vacancy,
   VacancyEvent,
   VacancyStatus,
 } from "../types";
 import type { CvBankInput } from "./cv-bank";
-import { DEFAULT_CONSENT, putLiveRecord, dropLiveRecord, RecruitmentError, showLiveRecords, type LiveRecruitmentOptions, type VacancyDetails } from "./vacancies";
+import { extractCvText } from "./cv-text";
+import {
+  DEFAULT_CONSENT,
+  dropLiveRecord,
+  putLiveEmails,
+  putLiveRecord,
+  RecruitmentError,
+  showLiveRecords,
+  type LiveRecruitmentOptions,
+  type VacancyDetails,
+} from "./vacancies";
 
 /**
  * Recruitment records from BCMS (`/vacancies`, `/applications`, `/cv-bank`) in the shapes the
  * recruitment screens use, and the commands that change them there.
  *
- * BCMS's model is simpler than the sample one. Not in BCMS, and so empty or hidden when live:
- * pass-mark approval snapshots beyond the one decision, the AI-avatar interview set, camera policy,
- * consent wording per vacancy, saved CV analyses and fit checks, human review, proposed outcomes
- * and the candidate email log. A vacancy's department is matched to BCMS's departments by name.
- * Closing a vacancy does not keep the reason.
+ * BCMS keeps the vacancy's consent wording, AI-avatar interview stage and camera setting, the
+ * reason a vacancy was closed, saved CV analyses and CV bank fit checks, HR's referrals for human
+ * review and a log of the emails sent to candidates. Not in BCMS, and so empty or hidden when live:
+ * pass-mark approval snapshots beyond the one decision, and CV text kept in the browser (it is read
+ * from the CV file when an analysis runs). A vacancy's department is matched to BCMS's departments
+ * by name.
  *
  * BCMS works out each candidate's outcome (qualified, not progressed or still pending) and keeps the
  * Hiring Manager's decisions: the list has the latest one, a candidate's own record has them all.
@@ -46,6 +62,16 @@ export type BcmsVacancy = {
   jobRole: { id: string; title: string } | null;
   department: { id: string; name: string } | null;
   assessment: { id: string; name: string; status: string; durationMinutes: number | null; passMark: number | null } | null;
+  /** null when the vacancy uses BCMS's default wording (defaultConsentText). */
+  consentText?: string | null;
+  defaultConsentText?: string;
+  interview?: {
+    enabled: boolean;
+    passMark: number | null;
+    questionSet: { id: string; name: string; status: string; version?: number | null } | null;
+  };
+  camera?: CameraPolicy;
+  closeReason?: string | null;
   hiringManager: Person;
   createdBy: Person;
   submittedAt: string | null;
@@ -67,7 +93,15 @@ export type BcmsApplication = {
   appliedAt: string;
   updatedAt: string;
   /** Where the candidate stands for the Hiring Manager. */
-  outcome?: "qualified" | "not_progressed" | "pending";
+  outcome?: "qualified" | "not_progressed" | "pending" | "human_review";
+  /** Whether the assessment score reached the pass mark; null without both. */
+  passed?: boolean | null;
+  /** HR's referral of a below-pass-mark candidate to the Hiring Manager. */
+  referral?: { reason: string; by: { id: string | null; name: string | null }; at: string } | null;
+  /** The latest saved CV analysis. */
+  cvAnalysis?: BcmsCvAnalysis | null;
+  /** Only in the detail: the consent wording the candidate agreed to. */
+  consentText?: string;
   /** The latest Hiring Manager decision, in the list. */
   hiringDecision?: BcmsHiringDecision | null;
   /** Only in the detail. */
@@ -86,6 +120,8 @@ export type BcmsHiringDecision = {
   at: string;
 };
 
+export type BcmsCvAnalysis = { result: CvAnalysis; roleTitle: string; analysedAt: string; analysedBy: { id: string | null; name: string | null } };
+
 export type BcmsCvEntry = {
   id: string;
   fullName: string;
@@ -99,9 +135,21 @@ export type BcmsCvEntry = {
   consentUntil: string;
   lastInvitedAt: string | null;
   createdAt: string;
+  /** How well the CV fits each vacancy it was checked against, newest first. */
+  fitChecks?: Array<BcmsCvAnalysis & { vacancy: { id: string; title: string } }>;
 };
 
-type BcmsOrgAssessment = { id: string; name: string; status: string; durationMinutes: number | null; questionCount?: number };
+export type BcmsEmail = {
+  id: string;
+  to: string;
+  subject: string;
+  kind: string;
+  status: "sent" | "failed";
+  sentAt: string;
+  applicationId: string | null;
+};
+
+type BcmsOrgAssessment = { id: string; name: string; status: string; durationMinutes: number | null; questionCount?: number; version?: number };
 type Department = { id: string; name: string };
 
 /* ── user ids ──────────────────────────────────────────────────────────── */
@@ -131,16 +179,25 @@ const VACANCY_STATUS: Record<string, VacancyStatus> = {
   closed: "closed",
 };
 
-/** BCMS keeps one version of an organisation assessment, so every reference is version 1. */
-const ASSESSMENT_VERSION = "1";
-
-function assessmentRef(a: { id: string; name: string; durationMinutes: number | null }, itemCount = 0): AssessmentRef {
-  return { assessmentId: a.id, version: ASSESSMENT_VERSION, name: a.name, itemCount, durationMinutes: a.durationMinutes ?? 0 };
+function assessmentRef(a: { id: string; name: string; durationMinutes?: number | null; version?: number | null }, itemCount = 0): AssessmentRef {
+  return { assessmentId: a.id, version: String(a.version || 1), name: a.name, itemCount, durationMinutes: a.durationMinutes ?? 0 };
 }
+
+/** BCMS's default consent wording, as its vacancies report it. */
+let defaultConsent: string | null = null;
+
+const savedAnalysis = (a: BcmsCvAnalysis): SavedCvAnalysis => ({
+  result: a.result,
+  analysedAt: a.analysedAt,
+  analysedBy: a.analysedBy?.name ?? "BCMS",
+  roleTitle: a.roleTitle,
+});
 
 export function vacancyFromBcms(v: BcmsVacancy, organisationId: string): Vacancy {
   const status = VACANCY_STATUS[v.status] ?? "draft";
   const ref = v.assessment ? assessmentRef(v.assessment) : null;
+  const questionSet = v.interview?.questionSet ? assessmentRef(v.interview.questionSet) : null;
+  if (v.defaultConsentText) defaultConsent = v.defaultConsentText;
   const decided = v.decidedAt && ["approved", "published", "paused", "closed"].includes(v.status);
   const history: VacancyEvent[] = [];
   const event = (action: VacancyEvent["action"], at: string | null, actor: string, note?: string) => {
@@ -150,7 +207,7 @@ export function vacancyFromBcms(v: BcmsVacancy, organisationId: string): Vacancy
   event("Sent for approval", v.submittedAt, v.createdBy?.name ?? "");
   if (v.decidedAt) event(v.status === "returned" ? "Returned for changes" : "Approved", v.decidedAt, v.hiringManager?.name ?? "", v.returnNote ?? undefined);
   event("Published", v.publishedAt, v.createdBy?.name ?? "");
-  event("Closed", v.closedAt, v.createdBy?.name ?? "");
+  event("Closed", v.closedAt, v.createdBy?.name ?? "", v.closeReason ?? undefined);
   return {
     id: v.id,
     organisationId,
@@ -166,10 +223,10 @@ export function vacancyFromBcms(v: BcmsVacancy, organisationId: string): Vacancy
     assessment: ref,
     stages: {
       assessment: { enabled: ref !== null, threshold: v.assessment?.passMark ?? null },
-      interview: { enabled: false, threshold: null, questionSet: null },
+      interview: { enabled: v.interview?.enabled ?? false, threshold: v.interview?.passMark ?? null, questionSet },
     },
-    camera: "off",
-    consentText: DEFAULT_CONSENT,
+    camera: v.camera ?? "off",
+    consentText: v.consentText ?? v.defaultConsentText ?? DEFAULT_CONSENT,
     hiringManager: v.hiringManager ? { userId: appUserId(v.hiringManager.id), name: v.hiringManager.name } : null,
     owner: v.createdBy?.name ?? "",
     status,
@@ -178,9 +235,9 @@ export function vacancyFromBcms(v: BcmsVacancy, organisationId: string): Vacancy
           {
             version: 1,
             assessment: v.assessment?.passMark ?? null,
-            interview: null,
+            interview: v.interview?.enabled ? v.interview.passMark : null,
             assessmentRef: ref,
-            interviewRef: null,
+            interviewRef: v.interview?.enabled ? questionSet : null,
             approvedBy: v.hiringManager?.name ?? "",
             approvedAt: v.decidedAt!,
           },
@@ -221,9 +278,31 @@ function decisionFromBcms(d: BcmsHiringDecision): HmDecision {
   };
 }
 
+/** Application statuses that end it: nothing more can happen. */
+const CLOSED = ["hired", "rejected", "withdrawn"];
+
+/**
+ * A below-pass-mark result HR may still refer to the Hiring Manager (BCMS's human review), or one
+ * already referred. Null otherwise.
+ */
+function proposedOutcomeOf(a: BcmsApplication, decided: boolean): Application["proposedOutcome"] {
+  const referral = a.referral
+    ? { by: a.referral.by?.name ?? "HR", at: a.referral.at, reason: a.referral.reason }
+    : null;
+  const below = a.outcome === "not_progressed" && a.passed === false && !decided && !CLOSED.includes(a.status);
+  if (!referral && !below) return null;
+  return {
+    stage: "assessment",
+    reason: `Scored ${a.assessmentScore ?? 0}%, below the pass mark.`,
+    at: referral?.at ?? a.updatedAt,
+    referral,
+  };
+}
+
 export function applicationFromBcms(a: BcmsApplication, organisationId: string): Application {
-  // BCMS's outcome (pass mark, overrides) decides qualified or not progressed; otherwise the status does.
-  const stage = a.outcome === "qualified" || a.outcome === "not_progressed" ? a.outcome : stageOf(a);
+  // BCMS's outcome (pass mark, overrides, human review) decides; otherwise the status does.
+  const stage =
+    a.outcome === "qualified" || a.outcome === "not_progressed" || a.outcome === "human_review" ? a.outcome : stageOf(a);
   const decisions = a.hiringDecisions ?? (a.hiringDecision ? [a.hiringDecision] : []);
   return {
     id: a.id,
@@ -234,17 +313,17 @@ export function applicationFromBcms(a: BcmsApplication, organisationId: string):
     email: a.email,
     phone: a.phone,
     cv: { fileName: a.cvFileName ?? (a.hasCv ? "CV" : ""), sizeBytes: 0, mimeType: "" },
-    consentText: "",
+    consentText: a.consentText ?? "",
     consentAt: a.consentAt ?? a.appliedAt,
     submittedAt: a.appliedAt,
     stage,
     thresholdVersion: 1,
     possibleDuplicateOf: null,
     cvText: null,
-    cvAnalysis: null,
+    cvAnalysis: a.cvAnalysis ? savedAnalysis(a.cvAnalysis) : null,
     extractionIssue: null,
     notes: (a.notes ?? []).map((n) => ({ id: n.id, text: n.text, author: n.author?.name ?? "BCMS", at: n.createdAt })),
-    proposedOutcome: null,
+    proposedOutcome: proposedOutcomeOf(a, decisions.length > 0),
     decisions: decisions.map(decisionFromBcms),
     stageHistory: [{ stage, at: a.updatedAt, actor: "" }],
     bcmsStatus: a.status,
@@ -282,9 +361,39 @@ export function cvEntryFromBcms(e: BcmsCvEntry, organisationId: string): CvBankE
     addedAt: e.createdAt,
     expiresAt: e.consentUntil,
     withdrawToken: "",
-    matches: [],
+    matches: (e.fitChecks ?? []).map((f) => ({ vacancyId: f.vacancy.id, vacancyTitle: f.vacancy.title, analysis: savedAnalysis(f) })),
     invitations: [],
     history: [],
+  };
+}
+
+const EMAIL_KIND: Record<string, OutboxEmail["kind"]> = {
+  application_received: "application_confirmation",
+  assessment_invite: "assessment_invitation",
+  interview_invite: "interview_invitation",
+  decision: "shortlist_outcome",
+  hiring_decision: "shortlist_outcome",
+  cv_bank_added: "cv_bank_added",
+  cv_bank_invite: "cv_bank_invitation",
+};
+
+/** A logged email. BCMS keeps no body, because its links are personal. */
+export function emailFromBcms(
+  e: BcmsEmail,
+  organisationId: string,
+  about: { vacancyId?: string | null; cvBankEntryId?: string },
+): OutboxEmail {
+  return {
+    id: e.id,
+    organisationId,
+    vacancyId: about.vacancyId ?? null,
+    applicationId: e.applicationId,
+    to: e.to,
+    subject: e.status === "failed" ? `${e.subject} (not delivered)` : e.subject,
+    body: "",
+    kind: EMAIL_KIND[e.kind] ?? "shortlist_outcome",
+    ...(about.cvBankEntryId ? { cvBankEntryId: about.cvBankEntryId } : {}),
+    at: e.sentAt,
   };
 }
 
@@ -354,6 +463,8 @@ export async function loadLiveRecruitment(organisationId: string) {
     roles: roles.map(roleFromBcms),
     managers: users.map((u) => ({ userId: appUserId(u.id), name: `${u.firstName} ${u.lastName}`.trim(), jobTitle: u.role?.name ?? "" })),
     assessments: assessments.map((a) => assessmentRef(a, a.questionCount ?? 0)),
+    // BCMS accepts any approved organisation assessment as the interview's questions.
+    interviewSets: assessments.map((a) => assessmentRef(a, a.questionCount ?? 0)),
   };
   showLiveRecords(
     organisationId,
@@ -366,10 +477,59 @@ export async function loadLiveRecruitment(organisationId: string) {
   );
 }
 
-/** A candidate's notes and CV file name, which only the detail has. */
+/** A candidate's notes, CV file name and consent wording, which only the detail has, and their emails. */
 export async function loadLiveCandidate(organisationId: string, id: string) {
-  const reply = await bcmsGet<{ application: BcmsApplication }>(`/applications/${id}`);
-  if (reply.ok) putLiveRecord("applications", applicationFromBcms(reply.data.application, organisationId));
+  const [reply, emails] = await Promise.all([
+    bcmsGet<{ application: BcmsApplication }>(`/applications/${id}`),
+    bcmsGet<{ emails: BcmsEmail[] }>(`/applications/${id}/emails`),
+  ]);
+  if (reply.ok) {
+    putLiveRecord("applications", applicationFromBcms(reply.data.application, organisationId));
+    if (emails.ok) putLiveEmails(emails.data.emails.map((e) => emailFromBcms(e, organisationId, { vacancyId: reply.data.application.vacancy.id })));
+  }
+}
+
+/** The emails sent about a vacancy's candidates. */
+export async function loadLiveVacancyEmails(organisationId: string, vacancyId: string) {
+  const reply = await bcmsGet<{ emails: BcmsEmail[] }>(`/vacancies/${vacancyId}/emails`);
+  if (reply.ok) putLiveEmails(reply.data.emails.map((e) => emailFromBcms(e, organisationId, { vacancyId })));
+}
+
+/** The emails sent to someone in the CV bank. */
+export async function loadLiveCvBankEmails(organisationId: string, entryId: string) {
+  const reply = await bcmsGet<{ emails: BcmsEmail[] }>(`/cv-bank/${entryId}/emails`);
+  if (reply.ok) putLiveEmails(reply.data.emails.map((e) => emailFromBcms(e, organisationId, { cvBankEntryId: entryId })));
+}
+
+/* ── CV analysis inputs ────────────────────────────────────────────────── */
+
+type ProfileSkill = { name: string; category: string | null; requiredLevel: number | null; isApproved?: boolean };
+
+/**
+ * What a vacancy's role profile asks for, from BCMS, to compare a CV with. Null when the vacancy
+ * has no role or the role has no accepted skills.
+ */
+export async function liveCvRequirements(vacancy: Pick<Vacancy, "roleId" | "roleTitle">) {
+  if (!vacancy.roleId) return null;
+  const reply = await bcmsGet<{ jobRole: { title: string; skills: ProfileSkill[] } }>(`/job-roles/${vacancy.roleId}`);
+  if (!reply.ok) throw new RecruitmentError(reply.message);
+  const skills = reply.data.jobRole.skills.filter((s) => s.isApproved !== false);
+  if (!skills.length) return null;
+  return {
+    roleTitle: reply.data.jobRole.title,
+    requirements: skills.map((s) => ({
+      skill_name: s.name,
+      category: s.category === "behavioural" ? ("behavioural" as const) : ("technical" as const),
+      target_level: s.requiredLevel ? `Level ${s.requiredLevel}` : null,
+    })),
+  };
+}
+
+/** The text of a CV kept in BCMS, read in the browser. Null when it has none (e.g. a scanned PDF). */
+export async function liveCvText(kind: "applications" | "cv-bank", id: string, fileName: string) {
+  const file = await bcmsFile(`/${kind}/${id}/cv`);
+  if (typeof file === "string") throw new RecruitmentError(file);
+  return extractCvText(new File([file], fileName || "cv", { type: file.type }));
 }
 
 /* ── commands ──────────────────────────────────────────────────────────── */
@@ -385,6 +545,12 @@ async function send<T>(method: "POST" | "PUT" | "PATCH" | "DELETE", path: string
 }
 
 const departmentId = (name: string) => departments.find((d) => d.name.trim().toLowerCase() === name.trim().toLowerCase())?.id ?? null;
+
+/** BCMS's default wording (or the app's, which a new vacancy starts with) is sent as null: "use the default". */
+function consentFor(text: string) {
+  const t = text.trim();
+  return !t || t === DEFAULT_CONSENT.trim() || t === defaultConsent?.trim() ? null : t;
+}
 
 /** The editor's details as BCMS fields. Once approved, BCMS only lets these few change. */
 function vacancyBody(details: VacancyDetails, onlyLiveFields: boolean) {
@@ -403,6 +569,14 @@ function vacancyBody(details: VacancyDetails, onlyLiveFields: boolean) {
     jobRoleId: details.roleId,
     departmentId: departmentId(details.department),
     assessmentId: details.stages.assessment.enabled ? details.assessment?.assessmentId ?? null : null,
+    consentText: consentFor(details.consentText),
+    interview: {
+      enabled: details.stages.interview.enabled,
+      passMark: details.stages.interview.enabled ? details.stages.interview.threshold : null,
+      questionSetId: details.stages.interview.enabled ? details.stages.interview.questionSet?.assessmentId ?? null : null,
+    },
+    // The camera only matters with an assessment or interview.
+    camera: details.stages.assessment.enabled || details.stages.interview.enabled ? details.camera : "off",
   };
 }
 
@@ -431,7 +605,8 @@ export const liveRecruitment = {
   /** Publishes an approved vacancy, or reopens a paused one. */
   publish: (organisationId: string, id: string) => vacancyChange(organisationId, `/vacancies/${id}/publish`),
   pause: (organisationId: string, id: string) => vacancyChange(organisationId, `/vacancies/${id}/pause`),
-  close: (organisationId: string, id: string) => vacancyChange(organisationId, `/vacancies/${id}/close`),
+  close: (organisationId: string, id: string, reason: string) =>
+    vacancyChange(organisationId, `/vacancies/${id}/close`, reason.trim() ? { reason: reason.trim() } : {}),
 
   async addNote(organisationId: string, id: string, text: string) {
     const { application } = await send<{ application: BcmsApplication }>("POST", `/applications/${id}/notes`, { text });
@@ -449,6 +624,16 @@ export const liveRecruitment = {
   /** Changes the candidate's outcome, with the Hiring Manager's reason. The application's stage stays. */
   async hiringOverride(organisationId: string, id: string, to: "qualified" | "not_progressed", reason: string) {
     const { application } = await send<{ application: BcmsApplication }>("POST", `/applications/${id}/hiring-override`, { to, reason: reason.trim() });
+    putLiveRecord("applications", applicationFromBcms(application, organisationId));
+  },
+  /** Keeps the CV analysis in BCMS (the latest one is kept). */
+  async saveCvAnalysis(organisationId: string, id: string, result: CvAnalysis, roleTitle: string) {
+    const { application } = await send<{ application: BcmsApplication }>("PUT", `/applications/${id}/cv-analysis`, { result, roleTitle });
+    putLiveRecord("applications", applicationFromBcms(application, organisationId));
+  },
+  /** Sends a below-pass-mark candidate to the Hiring Manager for human review. */
+  async refer(organisationId: string, id: string, reason: string) {
+    const { application } = await send<{ application: BcmsApplication }>("POST", `/applications/${id}/refer`, { reason: reason.trim() });
     putLiveRecord("applications", applicationFromBcms(application, organisationId));
   },
   /** Emails the candidate a link to the vacancy's assessment. */
@@ -483,6 +668,11 @@ export const liveRecruitment = {
   async removeCv(id: string) {
     await send<null>("DELETE", `/cv-bank/${id}`);
     dropLiveRecord("cvBank", id);
+  },
+  /** Keeps a CV bank entry's fit check against one vacancy (the latest per vacancy is kept). */
+  async saveFitCheck(organisationId: string, id: string, vacancyId: string, result: CvAnalysis, roleTitle: string) {
+    const { entry } = await send<{ entry: BcmsCvEntry }>("PUT", `/cv-bank/${id}/fit-checks/${vacancyId}`, { result, roleTitle });
+    putLiveRecord("cvBank", cvEntryFromBcms(entry, organisationId));
   },
   /** Emails the person a link to an open vacancy. */
   async inviteToApply(organisationId: string, id: string, vacancyId: string) {
