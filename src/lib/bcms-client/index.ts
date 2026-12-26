@@ -68,6 +68,17 @@ export function query(values: Record<string, string | number | boolean | null | 
 }
 
 /** Downloads a file BCMS sends (an export or an evidence file). Returns the problem, or null. */
+/** A file from BCMS (e.g. a CV), or the reason it could not be had. */
+export async function bcmsFile(path: string): Promise<Blob | string> {
+  try {
+    const response = await fetch(`${BCMS_V1}${path}`, { cache: "no-store" });
+    if (!response.ok) return (await failureFrom(response)).message;
+    return await response.blob();
+  } catch {
+    return "Could not get the file. Check your connection and try again.";
+  }
+}
+
 export async function bcmsDownload(path: string, fileName: string): Promise<string | null> {
   try {
     const response = await fetch(`${BCMS_V1}${path}`, { cache: "no-store" });

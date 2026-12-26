@@ -22,7 +22,17 @@ import { getMockOrganisation } from "@/config/mock-users";
 
 import { cvRequirements } from "./candidates";
 import { forgetCvFile } from "./cv-text";
-import { CV_BANK_CONSENT, CV_BANK_MONTHS, CV_MAX_BYTES, CV_TYPES, RecruitmentError, getPublicVacancy, publicApplyPath, recruitmentStore } from "./vacancies";
+import {
+  CV_BANK_CONSENT,
+  CV_BANK_MONTHS,
+  CV_MAX_BYTES,
+  CV_TYPES,
+  RecruitmentError,
+  getPublicVacancy,
+  isRecruitmentLive,
+  publicApplyPath,
+  recruitmentStore,
+} from "./vacancies";
 
 import type { CvBankEntry, CvBankEvent, CvFile, Vacancy } from "../types";
 
@@ -104,7 +114,9 @@ export function cvBankCounts(organisationId: string) {
 
 /** Vacancies a banked CV can be checked against: not closed, with a role profile to compare with. */
 export function vacanciesForFitCheck(organisationId: string): Vacancy[] {
-  return data().vacancies.filter((v) => v.organisationId === organisationId && v.status !== "closed" && cvRequirements(v));
+  // Live: a BCMS job role's skills are read when a fit check runs, so any vacancy with a role counts.
+  const live = isRecruitmentLive();
+  return data().vacancies.filter((v) => v.organisationId === organisationId && v.status !== "closed" && (live ? !!v.roleId : cvRequirements(v)));
 }
 
 /** Why a person cannot be invited to apply for a vacancy now, or null if they can. */

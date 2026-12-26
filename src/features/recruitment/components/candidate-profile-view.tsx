@@ -44,7 +44,14 @@ import {
 import { cvFileFor } from "../services/cv-text";
 import { attemptFor, inviteToAssessment, resendInvitation } from "../services/delivery";
 import { interviewEligibility, interviewFor, inviteToInterview, resendInterview } from "../services/interview";
-import { canMoveStage, loadLiveCandidate, liveRecruitment, MOVABLE_STAGES } from "../services/live-recruitment";
+import {
+  canMoveStage,
+  liveCvRequirements,
+  liveCvText,
+  loadLiveCandidate,
+  liveRecruitment,
+  MOVABLE_STAGES,
+} from "../services/live-recruitment";
 import { getVacancy, isRecruitmentLive, listOutbox } from "../services/vacancies";
 import { HM_DECISION_LABEL, STAGE_LABEL } from "../types";
 import { AssessmentResults } from "./assessment-results";
@@ -81,6 +88,21 @@ function CandidateProfile({ candidateId, organisationId, actor }: { candidateId:
     if (live) void loadLiveCandidate(organisationId, candidateId);
   }, [live, organisationId, candidateId]);
 
+  // Live: the role profile to compare the CV with comes from BCMS's job role.
+  const roleId = candidate ? getVacancy(organisationId, candidate.vacancyId)?.roleId ?? null : null;
+  const [liveRequirements, setLiveRequirements] = useState<Awaited<ReturnType<typeof liveCvRequirements>>>(null);
+  const [reading, setReading] = useState(false);
+  useEffect(() => {
+    if (!live || !roleId) return;
+    let current = true;
+    liveCvRequirements({ roleId, roleTitle: "" })
+      .then((found) => current && setLiveRequirements(found))
+      .catch(() => current && setLiveRequirements(null));
+    return () => {
+      current = false;
+    };
+  }, [live, roleId]);
+
   if (!candidate) {
     return (
       <div className="space-y-3">
@@ -93,7 +115,7 @@ function CandidateProfile({ candidateId, organisationId, actor }: { candidateId:
   }
 
   const vacancy = getVacancy(organisationId, candidate.vacancyId);
-  const requirements = vacancy ? cvRequirements(vacancy) : null;
+  const requirements = live ? liveRequirements : vacancy ? cvRequirements(vacancy) : null;
   const analysis = candidate.cvAnalysis?.result ?? null;
   const emails = listOutbox(organisationId).filter((e) => e.applicationId === candidate.id);
   const original = cvFileFor(candidate.id);
@@ -103,7 +125,30 @@ function CandidateProfile({ candidateId, organisationId, actor }: { candidateId:
   const canInvite = interviewEligibility(organisationId, candidate.id);
 
   async function runAnalysis() {
-    if (!candidate?.cvText || !requirements) return;
+    if (!candidate || !requirements) return;
+    if (live) {
+      // BCMS keeps the CV file; its text is read here, then the analysis is kept in BCMS.
+      setReading(true);
+      let cvText: string | null = null;
+      try {
+        cvText = await liveCvText("applications", candidate.id, candidate.cv.fileName);
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : "Could not read the CV.");
+        return;
+      } finally {
+        setReading(false);
+      }
+      if (!cvText) {
+        toast.error("No text could be read from this CV (for example a scanned PDF), so it cannot be analysed.");
+        return;
+      }
+      const result = await analyse.run({ role_title: requirements.roleTitle, requirements: requirements.requirements, cv_text: cvText });
+      if (result && (await runCommand(() => liveRecruitment.saveCvAnalysis(organisationId, candidate.id, result, requirements.roleTitle), "CV analysis saved."))) {
+        setTab("evidence");
+      }
+      return;
+    }
+    if (!candidate.cvText) return;
     const result = await analyse.run({ role_title: requirements.roleTitle, requirements: requirements.requirements, cv_text: candidate.cvText });
     if (result && runAction(() => saveCvAnalysis(organisationId, candidate.id, result, actor), "CV analysis saved.")) {
       setTab("evidence");
@@ -173,12 +218,14 @@ function CandidateProfile({ candidateId, organisationId, actor }: { candidateId:
             ))}
           </NativeSelect>
         ) : null}
-        {live ? null : (
-          <Button type="button" disabled={!candidate.cvText || !requirements || analyse.pending} onClick={runAnalysis}>
-            <SparklesIcon aria-hidden />
-            {analyse.pending ? "Analysing…" : analysis ? "Re-run CV Analysis" : "Run CV Analysis"}
-          </Button>
-        )}
+        <Button
+          type="button"
+          disabled={(live ? !candidate.cv.fileName : !candidate.cvText) || !requirements || analyse.pending || reading}
+          onClick={runAnalysis}
+        >
+          <SparklesIcon aria-hidden />
+          {reading ? "Reading CV…" : analyse.pending ? "Analysing…" : analysis ? "Re-run CV Analysis" : "Run CV Analysis"}
+        </Button>
         {live && usesAssessment && (candidate.stage === "new_application" || candidate.stage === "cv_analysis") ? (
           <Button
             type="button"
@@ -278,14 +325,14 @@ function CandidateProfile({ candidateId, organisationId, actor }: { candidateId:
         )}
       </div>
       <AiInlineError error={analyse.error} />
-      <ProposedOutcome candidate={candidate} organisationId={organisationId} actor={actor} />
+      <ProposedOutcome candidate={candidate} organisationId={organisationId} actor={actor} live={live} />
       {!live && !candidate.cvText ? (
         <p className="rounded-xl bg-warning-soft px-4 py-3 text-sm text-warning-soft-foreground">
           No text could be read from this CV (for example a scanned PDF). Use Flag Extraction Issue to record the problem
           and paste the CV text so it can be analysed.
         </p>
       ) : null}
-      {!live && !requirements ? (
+      {(live ? roleId !== null && !requirements : !requirements) ? (
         <p className="rounded-xl bg-warning-soft px-4 py-3 text-sm text-warning-soft-foreground">
           The vacancy&apos;s role profile is not approved, so there is nothing to compare the CV with.
         </p>
@@ -388,7 +435,7 @@ function CandidateProfile({ candidateId, organisationId, actor }: { candidateId:
             </>
           ) : (
             <p className="rounded-xl border border-border-slate bg-white p-6 text-sm text-slate-500">
-              {live ? "CV analysis is not available for candidates from BCMS yet." : "Run CV Analysis to see evidence for each skill."}
+              Run CV Analysis to see evidence for each skill.
             </p>
           )}
         </TabsContent>

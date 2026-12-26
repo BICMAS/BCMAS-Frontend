@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
 import { FormDialog } from "@/components/bcms/dialogs";
@@ -49,7 +49,7 @@ import {
   vacancyProblems,
   type VacancyDetails,
 } from "../services/vacancies";
-import { liveRecruitment } from "../services/live-recruitment";
+import { liveRecruitment, loadLiveVacancyEmails } from "../services/live-recruitment";
 import { dropLiveRecord } from "../services/vacancies";
 import type { Vacancy } from "../types";
 import {
@@ -364,7 +364,7 @@ function VacancyDetailsScreen({ vacancyId, organisationId, actor }: { vacancyId:
         onCancel={() => setClosing(false)}
         onConfirm={(reason) => {
           void runCommand(
-            () => (live ? liveRecruitment.close(organisationId, vacancy.id) : closeVacancy(organisationId, vacancy.id, actor, reason)),
+            () => (live ? liveRecruitment.close(organisationId, vacancy.id, reason) : closeVacancy(organisationId, vacancy.id, actor, reason)),
             "Vacancy closed.",
           ).then((ok) => {
             if (ok) setClosing(false);
@@ -451,6 +451,10 @@ function ApplicantsTab({
 }) {
   const applications = listApplications(organisationId, vacancy.id);
   const emails = listOutbox(organisationId, vacancy.id);
+  // BCMS logs the emails sent to this vacancy's candidates; they are read when the tab opens.
+  useEffect(() => {
+    if (isRecruitmentLive()) void loadLiveVacancyEmails(organisationId, vacancy.id);
+  }, [organisationId, vacancy.id]);
   return (
     <div className="space-y-4">
       {applications.length === 0 ? (

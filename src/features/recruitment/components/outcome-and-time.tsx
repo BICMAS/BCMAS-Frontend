@@ -7,12 +7,23 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 
 import { grantExtraTime, MAX_EXTRA_MINUTES } from "../services/delivery";
+import { liveRecruitment } from "../services/live-recruitment";
 import { confirmNotProgressed, referToHiringManager } from "../services/outcome-review";
 import type { Application, AssessmentAttempt } from "../types";
-import { formatDateTime, runAction } from "./recruitment-shared";
+import { formatDateTime, runAction, runCommand } from "./recruitment-shared";
 
 /** HR confirms a below-pass-mark result before it becomes final. */
-export function ProposedOutcome({ candidate, organisationId, actor }: { candidate: Application; organisationId: string; actor: string }) {
+export function ProposedOutcome({
+  candidate,
+  organisationId,
+  actor,
+  live = false,
+}: {
+  candidate: Application;
+  organisationId: string;
+  actor: string;
+  live?: boolean;
+}) {
   const [reason, setReason] = useState("");
   const p = candidate.proposedOutcome;
   if (!p) return null;
@@ -21,7 +32,9 @@ export function ProposedOutcome({ candidate, organisationId, actor }: { candidat
       <h2 className="font-bold text-navy">Outcome to confirm: Not Progressed</h2>
       <p className="text-sm text-slate-600">{p.reason}</p>
       <p className="text-xs text-slate-500">
-        Check the answers, any adjustment or technical problem, and the written scores. Nothing is sent to the candidate until you decide.
+        {live
+          ? "Check the answers, any adjustment or technical problem, and the written scores. Refer the candidate if they should still be considered; otherwise record the outcome with Change Stage. Nothing is sent to the candidate until you decide."
+          : "Check the answers, any adjustment or technical problem, and the written scores. Nothing is sent to the candidate until you decide."}
       </p>
       {p.referral ? (
         <p className="rounded-lg bg-info-soft px-3 py-2 text-sm text-info-soft-foreground">
@@ -29,10 +42,11 @@ export function ProposedOutcome({ candidate, organisationId, actor }: { candidat
         </p>
       ) : null}
       <label className="block text-xs font-bold text-navy">
-        What you checked, or why you are referring
+        {live ? "Why you are referring" : "What you checked, or why you are referring"}
         <Textarea className="mt-1 font-normal" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} />
       </label>
       <div className="flex flex-wrap gap-2">
+        {live ? null : (
         <Button
           type="button"
           variant="destructive"
@@ -41,13 +55,17 @@ export function ProposedOutcome({ candidate, organisationId, actor }: { candidat
         >
           Confirm Not Progressed
         </Button>
+        )}
         {p.referral ? null : (
           <Button
             type="button"
             variant="secondary"
             disabled={!reason.trim()}
-            onClick={() => {
-              if (runAction(() => referToHiringManager(organisationId, candidate.id, reason, actor), "Referred to the Hiring Manager.")) setReason("");
+            onClick={async () => {
+              const done = live
+                ? await runCommand(() => liveRecruitment.refer(organisationId, candidate.id, reason.trim()), "Referred to the Hiring Manager.")
+                : runAction(() => referToHiringManager(organisationId, candidate.id, reason, actor), "Referred to the Hiring Manager.");
+              if (done) setReason("");
             }}
           >
             Refer to Hiring Manager

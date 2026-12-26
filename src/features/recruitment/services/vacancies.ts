@@ -314,6 +314,8 @@ export type LiveRecruitmentOptions = {
   roles: RoleRecord[];
   managers: Array<{ userId: string; name: string; jobTitle: string }>;
   assessments: AssessmentRef[];
+  /** Approved assessments that can be the AI-avatar interview's questions. */
+  interviewSets: AssessmentRef[];
 };
 
 /** Set while the signed-in organisation's records come from BCMS (see live-recruitment.ts). */
@@ -350,6 +352,15 @@ export function putLiveRecord(kind: "vacancies" | "applications" | "cvBank", rec
   const at = list.findIndex((x) => x.id === record.id);
   if (at >= 0) list[at] = record;
   else list.push(record);
+  save();
+}
+
+/** Puts the emails BCMS logged in place of the copies already shown (by id), adding new ones. */
+export function putLiveEmails(emails: OutboxEmail[]) {
+  if (!emails.length) return;
+  const store = db();
+  const ids = new Set(emails.map((e) => e.id));
+  store.outbox = [...store.outbox.filter((e) => !ids.has(e.id)), ...emails];
   save();
 }
 
@@ -542,8 +553,7 @@ export function assessmentOptions(organisationId: string): AssessmentRef[] {
  * rubrics only (the avatar asks them aloud; answers are spoken or typed).
  */
 export function interviewSetOptions(organisationId: string): AssessmentRef[] {
-  // BCMS asks for interview questions when inviting a candidate, not as a set on the vacancy.
-  if (live) return [];
+  if (live) return live.options.interviewSets;
   return listAssignableAssessments(organisationId)
     .filter((a) => a.version.items.length > 0 && a.version.items.every((i) => i.responseType === "case_response"))
     .map((a) => ({

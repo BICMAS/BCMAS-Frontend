@@ -36,7 +36,7 @@ import {
   type CvBankInput,
 } from "../services/cv-bank";
 import { cvFileFor, extractCvText, rememberCvFile } from "../services/cv-text";
-import { liveRecruitment } from "../services/live-recruitment";
+import { liveCvRequirements, liveCvText, liveRecruitment, loadLiveCvBankEmails } from "../services/live-recruitment";
 import { CV_MAX_BYTES, isRecruitmentLive } from "../services/vacancies";
 import type { CvBankEntry, Vacancy } from "../types";
 import { HrbpGate, formatDate, formatDateTime, runAction, runCommand, useRecruitmentRevision } from "./recruitment-shared";
@@ -74,14 +74,54 @@ function CvBank({ organisationId, actor }: { organisationId: string; actor: stri
   }, [organisationId, query, location, revision]);
 
   const vacancy = vacancies.find((v) => v.id === vacancyId) ?? null;
-  const unchecked = vacancy ? rows.filter((e) => e.cvText && !matchFor(e, vacancy.id)) : [];
+  // Live: BCMS keeps the CV file, and the role profile to compare it with is the vacancy's job role.
+  const hasCv = (e: CvBankEntry) => (live ? !!e.cv.fileName : !!e.cvText);
+  const vacancyRoleId = vacancy?.roleId ?? null;
+  const [liveRequirements, setLiveRequirements] = useState<{ roleId: string; found: Awaited<ReturnType<typeof liveCvRequirements>> } | null>(null);
+  useEffect(() => {
+    if (!live || !vacancyRoleId) return;
+    let current = true;
+    liveCvRequirements({ roleId: vacancyRoleId, roleTitle: "" })
+      .then((found) => current && setLiveRequirements({ roleId: vacancyRoleId, found }))
+      .catch(() => current && setLiveRequirements({ roleId: vacancyRoleId, found: null }));
+    return () => {
+      current = false;
+    };
+  }, [live, vacancyRoleId]);
+  const requirementsFor = (against: Vacancy) =>
+    live ? (liveRequirements && liveRequirements.roleId === against.roleId ? liveRequirements.found : null) : cvRequirements(against);
+  const unchecked = vacancy && (!live || requirementsFor(vacancy)) ? rows.filter((e) => hasCv(e) && !matchFor(e, vacancy.id)) : [];
   const viewed = viewing ? (rows.find((e) => e.id === viewing) ?? listCvBank(organisationId).find((e) => e.id === viewing) ?? null) : null;
 
+  /** Checks one CV against the vacancy; false stops "Check fit for all". */
   async function checkFit(entry: CvBankEntry, against: Vacancy) {
-    const requirements = cvRequirements(against);
-    if (!entry.cvText || !requirements) return false;
+    const requirements = requirementsFor(against);
+    if (!hasCv(entry) || !requirements) return false;
     setChecking(entry.id);
     try {
+      if (live) {
+        let cvText: string | null;
+        try {
+          cvText = await liveCvText("cv-bank", entry.id, entry.cv.fileName);
+        } catch (error) {
+          toast.error(error instanceof Error ? error.message : "Could not read the CV.");
+          return false;
+        }
+        if (!cvText) {
+          // A scanned CV has no text to read; skip it and go on with the rest.
+          toast.error(`No text could be read from ${entry.fullName}'s CV, so its fit cannot be checked.`);
+          return true;
+        }
+        const result = await analyse.run({ role_title: requirements.roleTitle, requirements: requirements.requirements, cv_text: cvText });
+        return (
+          !!result &&
+          (await runCommand(
+            () => liveRecruitment.saveFitCheck(organisationId, entry.id, against.id, result, requirements.roleTitle),
+            `Fit check saved for ${entry.fullName}.`,
+          ))
+        );
+      }
+      if (!entry.cvText) return false;
       const result = await analyse.run({ role_title: requirements.roleTitle, requirements: requirements.requirements, cv_text: entry.cvText });
       return !!result && runAction(() => saveFitCheck(organisationId, entry.id, against.id, result, actor), `Fit check saved for ${entry.fullName}.`);
     } finally {
@@ -125,7 +165,10 @@ function CvBank({ organisationId, actor }: { organisationId: string; actor: stri
                 const signal = fitSignal(match.analysis.result);
                 return <Badge variant={signal.tone}>{signal.label}</Badge>;
               }
-              if (!row.cvText) return <Badge variant="secondary">CV text unavailable</Badge>;
+              if (!hasCv(row)) return <Badge variant="secondary">CV text unavailable</Badge>;
+              if (live && liveRequirements?.roleId === vacancy.roleId && !liveRequirements.found) {
+                return <Badge variant="secondary">No role profile</Badge>;
+              }
               return (
                 <Button type="button" size="sm" variant="secondary" disabled={analyse.pending} onClick={() => void checkFit(row, vacancy)}>
                   <SparklesIcon aria-hidden />
@@ -274,6 +317,11 @@ function CvBank({ organisationId, actor }: { organisationId: string; actor: stri
 function EntryDialog({ entry, organisationId, onClose }: { entry: CvBankEntry | null; organisationId: string; onClose: () => void }) {
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [editing, setEditing] = useState(false);
+  const entryId = entry?.id ?? null;
+  const liveDialog = isRecruitmentLive();
+  useEffect(() => {
+    if (liveDialog && entryId) void loadLiveCvBankEmails(organisationId, entryId);
+  }, [liveDialog, organisationId, entryId]);
   const close = () => {
     setConfirmRemove(false);
     setEditing(false);
@@ -386,7 +434,7 @@ function EntryDialog({ entry, organisationId, onClose }: { entry: CvBankEntry | 
                   <li key={m.id} className="rounded-lg bg-slate-50 p-3 text-xs">
                     <p className="font-bold text-navy">{m.subject}</p>
                     <p className="text-slate-400">{formatDateTime(m.at)}</p>
-                    <p className="mt-1 whitespace-pre-line text-slate-600">{m.body}</p>
+                    {m.body ? <p className="mt-1 whitespace-pre-line text-slate-600">{m.body}</p> : null}
                   </li>
                 ))}
               </ul>
