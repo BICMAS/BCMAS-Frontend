@@ -1,4 +1,6 @@
 import { bcmsGet, bcmsSend, type BcmsReply } from "@/lib/bcms-client";
+import { LEVEL_NAMES } from "@/lib/bcms-client/levels";
+import type { JobRoleDetail, JobRoleSummary } from "@/lib/bcms-client/types";
 
 import type {
   AssessmentType,
@@ -14,6 +16,7 @@ import type {
   VersionEvent,
   VersionStatus,
 } from "../types";
+import type { RoleCompetency } from "./ai-builder";
 import { dropLiveAssessment, putLiveAssessment, showLiveLibrary, type MasterChoice } from "./org-library";
 import { LibraryError } from "./versioning";
 
@@ -305,12 +308,38 @@ async function read<T>(path: string): Promise<T> {
 
 let masters: MasterChoice[] = [];
 let organisation = "";
+/** BCMS's limit on an assessment's competencies. */
+const MAX_COMPETENCIES = 20;
 /** BCMS's job roles an assessment can be linked to, by title. */
 let jobRoles = new Map<string, string>();
+
+/** BCMS's approved or published job roles, which the AI Assessment Builder builds against. */
+let profiledRoles: Array<{ id: string; title: string; departmentName: string }> = [];
 
 /** The job roles an assessment can be linked to (titles), from BCMS. */
 export function liveJobRoleTitles() {
   return [...jobRoles.keys()].sort((a, b) => a.localeCompare(b));
+}
+
+/** The job roles with an approved or published skills profile, for the AI Assessment Builder. */
+export function liveProfiledRoles() {
+  return profiledRoles;
+}
+
+/** A job role's approved skills from BCMS, as the competencies the AI Assessment Builder covers. */
+export async function liveRoleCompetencies(roleId: string): Promise<RoleCompetency[]> {
+  const { jobRole } = await read<{ jobRole: JobRoleDetail }>(`/job-roles/${roleId}`);
+  return jobRole.skills
+    .filter((s) => s.isApproved !== false)
+    .map((s) =>
+      s.category === "behavioural"
+        ? { name: s.name, level: "—", category: "behavioural" as const }
+        : {
+            name: s.name,
+            level: s.requiredLevel ? (LEVEL_NAMES[s.requiredLevel] ?? `Level ${s.requiredLevel}`) : "Not set",
+            category: "technical" as const,
+          },
+    );
 }
 
 /** Loads the organisation's assessments, the published masters to start from and the job roles. */
@@ -318,11 +347,15 @@ export async function loadLiveLibrary(organisationId: string) {
   const [list, templates, roles] = await Promise.all([
     read<{ assessments: BcmsOrgAssessment[] }>("/org-assessments"),
     read<{ templates: BcmsMasterTemplate[] }>("/org-assessments/templates").catch(() => ({ templates: [] })),
-    read<{ jobRoles: Array<{ id: string; title: string; isActive?: boolean }> }>("/job-roles").catch(() => ({ jobRoles: [] })),
+    read<{ jobRoles: JobRoleSummary[] }>("/job-roles").catch(() => ({ jobRoles: [] as JobRoleSummary[] })),
   ]);
   masters = templates.templates.map(masterFromBcms);
   savedVersions.clear();
   jobRoles = new Map(roles.jobRoles.filter((r) => r.isActive !== false).map((r) => [r.title, r.id]));
+  profiledRoles = roles.jobRoles
+    .filter((r) => r.isActive !== false && (r.status === "approved" || r.status === "published"))
+    .map((r) => ({ id: r.id, title: r.title, departmentName: r.department?.name ?? "No department" }))
+    .sort((a, b) => a.title.localeCompare(b.title));
   organisation = organisationId;
   showLiveLibrary(
     organisationId,
@@ -443,6 +476,33 @@ export const liveLibrary = {
     [ids[index], ids[index + by]] = [ids[index + by]!, ids[index]!];
     await send("PUT", `/org-assessments/${id}/questions/order`, { questionIds: ids });
     await loadLiveAssessment(organisation, id);
+  },
+  /**
+   * Adds the AI Assessment Builder's questions to the draft, in order. BCMS takes only questions for the
+   * assessment's own competencies, so any new ones are added to it first, and the role is linked when the
+   * assessment has none. BCMS does not record that a question was drafted by AI.
+   */
+  async addQuestions(id: string, items: TemplateItem[], roleId: string | null) {
+    if (!items.length) throw new LibraryError("Choose at least one draft item to save.");
+    const bodies = items.map(questionBody);
+    const { assessment } = await read<{ assessment: BcmsOrgAssessment }>(`/org-assessments/${id}`);
+    const known = new Set(assessment.competencies.map((c) => c.toLowerCase()));
+    const added = [...new Set(items.map((i) => i.competency.trim()).filter((c) => c && !known.has(c.toLowerCase())))];
+    const competencies = assessment.competencies.length && added.length ? [...assessment.competencies, ...added] : null;
+    if (competencies && competencies.length > MAX_COMPETENCIES) {
+      throw new LibraryError(
+        `An assessment can cover at most ${MAX_COMPETENCIES} competencies; these items would bring it to ${competencies.length}. Leave some out.`,
+      );
+    }
+    const linkRole = roleId && !assessment.jobRoles?.length ? [roleId] : null;
+    if (competencies || linkRole) {
+      await send("PATCH", `/org-assessments/${id}`, { ...(competencies ? { competencies } : {}), ...(linkRole ? { jobRoleIds: linkRole } : {}) });
+    }
+    try {
+      for (const body of bodies) await send("POST", `/org-assessments/${id}/questions`, body);
+    } finally {
+      await loadLiveAssessment(organisation, id).catch(() => undefined);
+    }
   },
   submit: (id: string) => change(`/org-assessments/${id}/submit`),
   /** The submitter takes it back to draft before anyone decides. */
