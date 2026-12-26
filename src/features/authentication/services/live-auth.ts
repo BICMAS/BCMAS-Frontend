@@ -95,6 +95,8 @@ async function post<T>(path: string, body: unknown): Promise<Sent<T>> {
 /** Emails a reset link, when the address has an account. */
 export const liveForgotPassword = (email: string) => post("forgot-password", { email });
 export const liveVerifyMfa = (code: string) => post<{ user: SessionUser }>("mfa/verify", { code });
+/** Signs in with one backup code instead of the emailed code; each works once. */
+export const liveVerifyBackupCode = (backupCode: string) => post<{ user: SessionUser }>("mfa/verify", { backupCode });
 export const liveResendMfa = () => post("mfa/resend", {});
 /** Where to sign in with Microsoft. Microsoft sends the person back to /auth/microsoft/callback. */
 export const liveStartMicrosoft = (email: string, next: string | null) => post<{ url: string }>("microsoft/start", { email, next });

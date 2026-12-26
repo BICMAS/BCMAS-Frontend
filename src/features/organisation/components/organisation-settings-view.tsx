@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { setupMethodFor } from "@/features/accounts/services/accounts";
 import { createSupportTicket, platformRevision, subscribePlatform, tenantForOrganisation, type TenantRecord, type TicketPriority } from "@/features/platform/services/mock-platform";
+import { countryOptions } from "@/lib/countries";
 import { cn } from "@/lib/utils";
 import { useSessionStore } from "@/stores/session-store";
 import type { MockUser } from "@/types/user";
@@ -41,7 +42,13 @@ const SAVED_AT = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "shor
 
 export type FlowOption = { label: string; hint: string; strong: boolean };
 /** The form's values. The approval rules are the keys of the screen's flow options. */
-export type SettingsValues = Omit<SettingsInput, "profileVerification" | "skillAddition"> & { profileVerification: string; skillAddition: string };
+export type SettingsValues = Omit<SettingsInput, "profileVerification" | "skillAddition"> & {
+  profileVerification: string;
+  skillAddition: string;
+  /** Live only: BCMS keeps the organisation's industry and country (ISO code), shown on the overview. */
+  industry?: string;
+  country?: string;
+};
 export type SettingsErrors = Partial<Record<keyof SettingsValues, string>>;
 export type SettingsScreenProps = {
   saved: SettingsValues;
@@ -222,6 +229,30 @@ export function OrganisationSettingsScreen({
                   </Button>
                 </div>
               </Field>
+              {form.industry !== undefined ? (
+                <>
+                  <Field label="Industry" htmlFor="org-industry" error={errors.industry}>
+                    <Input
+                      id="org-industry"
+                      value={form.industry}
+                      maxLength={100}
+                      placeholder="e.g. Manufacturing"
+                      onChange={(e) => set("industry", e.target.value)}
+                      aria-invalid={Boolean(errors.industry)}
+                    />
+                  </Field>
+                  <Field label="Country" htmlFor="org-country" error={errors.country}>
+                    <select id="org-country" className={selectClass} value={form.country ?? ""} onChange={(e) => set("country", e.target.value)}>
+                      <option value="">Not set</option>
+                      {countryOptions().map((c) => (
+                        <option key={c.code} value={c.code}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                </>
+              ) : null}
               <Field label="Admin Contact Email" htmlFor="org-admin-email" error={errors.adminEmail} className="md:col-span-2">
                 <Input id="org-admin-email" type="email" value={form.adminEmail} onChange={(e) => set("adminEmail", e.target.value)} aria-invalid={Boolean(errors.adminEmail)} />
               </Field>

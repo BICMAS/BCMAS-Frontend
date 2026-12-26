@@ -13,6 +13,10 @@ export type BcmsOrgSettings = {
   accentColour: string | null;
   profileVerification: string;
   skillAddition: string;
+  industry?: string | null;
+  /** ISO 3166 alpha-2, like "NG". */
+  country?: string | null;
+  countryName?: string | null;
 };
 
 /** The organisation's sign-in settings (`/org/sso`, organisation admins only). */
@@ -46,6 +50,8 @@ export function valuesOf(s: BcmsOrgSettings): SettingsValues {
     accentColor: (s.accentColour ?? DEFAULT_ACCENT).toUpperCase(),
     profileVerification: s.profileVerification,
     skillAddition: s.skillAddition,
+    industry: s.industry ?? "",
+    country: s.country ?? "",
   };
 }
 
@@ -58,6 +64,8 @@ export function changesOf(saved: SettingsValues, form: SettingsValues): Record<s
   if (form.accentColor.toUpperCase() !== saved.accentColor) changes.accentColour = form.accentColor;
   if (form.profileVerification !== saved.profileVerification) changes.profileVerification = form.profileVerification;
   if (form.skillAddition !== saved.skillAddition) changes.skillAddition = form.skillAddition;
+  if ((form.industry ?? "").trim() !== (saved.industry ?? "")) changes.industry = form.industry?.trim() || null;
+  if ((form.country ?? "") !== (saved.country ?? "")) changes.country = form.country || null;
   return changes;
 }
 
@@ -68,6 +76,8 @@ const FIELD: Record<string, keyof SettingsValues> = {
   accentColour: "accentColor",
   profileVerification: "profileVerification",
   skillAddition: "skillAddition",
+  industry: "industry",
+  country: "country",
 };
 
 /** BCMS's problems by its field names, as the form's. */

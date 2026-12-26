@@ -60,6 +60,16 @@ describe("GET /org/overview", () => {
       { department: "Finance", shortLabel: "Finance", approved: 1, pending: 2, draft: 1, dominant: "pending", heightPercent: 80 },
     ]);
     expect(page.structureHealth.map((h) => h.percent)).toEqual([55, 92]);
+    // No industry or country set yet.
+    expect([page.industry, page.country]).toEqual(["", ""]);
+  });
+
+  it("shows the industry and country the organisation admin set", async () => {
+    const withOrganisation = { ...OVERVIEW, organisation: { name: "Reflex Ltd.", industry: "Manufacturing", country: "NG", countryName: "Nigeria" } };
+    const result = await getOrgOverview(CONFIG, "tok", asFetch(async () => json(withOrganisation)));
+    if (!result.ok) throw new Error("expected the overview");
+    const page = overviewDataFrom(result.overview, "Reflex Ltd.");
+    expect([page.industry, page.country]).toEqual(["Manufacturing", "Nigeria"]);
   });
 
   it("says why when BCMS refuses or cannot answer", async () => {

@@ -73,6 +73,25 @@ const GOALS = {
 };
 
 describe("Growth Hub from BCMS", () => {
+  it("shows the line manager's review of each piece of evidence, with their note", async () => {
+    const at = `${year}-02-02T09:00:00.000Z`;
+    fakeBcms({
+      "GET /me/goals": GOALS,
+      "GET /me/evidence": {
+        evidence: [
+          evidence({ review: { status: "accepted", note: null, reviewer: { id: "m1", name: "Hana Malik" }, at } }),
+          evidence({ id: FILE, title: "Draft runbook", review: { status: "needs_more", note: "Add the rollback steps.", reviewer: { id: "m1", name: "Hana Malik" }, at } }),
+        ],
+      },
+      "GET /me/timeline": { events: EVENTS },
+    });
+    render(<LiveGrowthHub />);
+    const locker = (await screen.findByText("My Evidence Locker")).closest("section")!;
+    expect(within(locker).getByText("Accepted")).toBeTruthy();
+    expect(within(locker).getByText("More Needed")).toBeTruthy();
+    expect(within(locker).getByText("Your manager: Add the rollback steps.")).toBeTruthy();
+  });
+
   it("shows the employee's goals, evidence locker and verified skills", async () => {
     fakeBcms({ "GET /me/goals": GOALS, "GET /me/evidence": { evidence: [evidence()] }, "GET /me/timeline": { events: EVENTS } });
     render(<LiveGrowthHub />);
@@ -91,8 +110,8 @@ describe("Growth Hub from BCMS", () => {
 
     const locker = screen.getByText("My Evidence Locker").closest("section")!;
     expect(within(locker).getByText(/Linked to: Lead an architecture review/)).toBeTruthy();
-    // Personal evidence isn't reviewed in BCMS.
-    expect(within(locker).queryByText("Awaiting Review")).toBeNull();
+    // The line manager hasn't reviewed it yet.
+    expect(within(locker).getByText("Awaiting Review")).toBeTruthy();
 
     expect(screen.getByText("40%")).toBeTruthy();
     expect(screen.getByText("1 skill verified")).toBeTruthy();

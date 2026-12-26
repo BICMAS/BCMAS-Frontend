@@ -78,6 +78,17 @@ describe("Sign-in with a code", () => {
     expect(jar.values.has("bcms_mfa")).toBe(false);
   });
 
+  it("finishes the sign-in with a backup code, and refuses one that can't be right", async () => {
+    jar.values.set("bcms_mfa", "mfa-secret");
+    expect((await verify(post({ backupCode: "nope" }))).status).toBe(400);
+    const calls = backend(() => Response.json(SESSION));
+    const reply = await verify(post({ backupCode: " ab2c-de3f-gh4j " }));
+    expect(reply.status).toBe(200);
+    expect(calls[0]).toMatchObject({ url: "https://api.example/api/v1/auth/mfa/verify", body: { mfaToken: "mfa-secret", backupCode: "AB2CDE3FGH4J" } });
+    expect(calls[0]!.body).not.toHaveProperty("code");
+    expect(jar.values.get("bcms_session")).toBe("secret-token");
+  });
+
   it("passes on a wrong code, resends, and says when the sign-in has expired", async () => {
     expect((await verify(post({ code: "123456" }))).status).toBe(401);
     jar.values.set("bcms_mfa", "mfa-secret");
