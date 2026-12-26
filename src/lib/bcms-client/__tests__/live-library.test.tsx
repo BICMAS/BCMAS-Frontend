@@ -2,6 +2,8 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { mockClient, renderWithAi } from "@/features/ai/testing";
+import { AiBuilderView } from "@/features/assessment-library/components/ai-builder-view";
 import { OrgAssessmentDetailsView } from "@/features/assessment-library/components/org-assessment-details-view";
 import { OrgLibraryView } from "@/features/assessment-library/components/org-library-view";
 import { ReviewView } from "@/features/assessment-library/components/review-view";
@@ -213,14 +215,14 @@ describe("The organisation library from BCMS", () => {
 });
 
 describe("An assessment from BCMS", () => {
-  it("shows its questions, its linked roles and hides the AI generator", async () => {
+  it("shows its questions, its linked roles and the AI generator", async () => {
     bcmsWith({}, assessment({ jobRoles: [{ id: ROLE, title: "Sales Lead" }] }));
     render(<OrgAssessmentDetailsView assessmentId={ID} />);
     expect(await screen.findByRole("button", { name: /Add Question/ })).toBeTruthy();
     expect(screen.getByText(/Role: Sales Lead/)).toBeTruthy();
     await userEvent.click(screen.getByRole("tab", { name: "Items" }));
     expect(screen.getByText(/Prioritising calls/)).toBeTruthy();
-    expect(screen.queryByRole("link", { name: /Generate with AI/ })).toBeNull();
+    expect(screen.getByRole("link", { name: /Generate with AI/ }).getAttribute("href")).toBe(`/talent/library/${ID}/builder`);
   });
 
   it("changes the linked role with the draft's settings", async () => {
@@ -371,6 +373,93 @@ describe("An assessment from BCMS", () => {
     await userEvent.click(await screen.findByRole("button", { name: /Withdraw from Review/ }));
     await waitFor(() => expect(bcms.sent("POST", `/org-assessments/${ID}/withdraw`)).toHaveLength(1));
     expect(await screen.findByRole("button", { name: /Submit for Approval/ })).toBeTruthy();
+  });
+});
+
+describe("The AI Assessment Builder with BCMS", () => {
+  /** The mock AI design for a role, with the BCMS role's skills set to two of its competencies. */
+  async function builderSetup(a = assessment(), extra: Record<string, unknown> = {}) {
+    const client = mockClient("user-priya");
+    const envelope = await client.designAssessment({ role_id: "role-ssa", questions_per_competency: 1 });
+    const [first, second] = envelope.draft.payload.competencies;
+    const design = vi.spyOn(client, "designAssessment").mockResolvedValue(envelope);
+    const bcms = bcmsWith(
+      {
+        "GET /job-roles": {
+          jobRoles: [
+            { id: ROLE, title: "Sales Lead", status: "published", isActive: true, department: { id: "d1", name: "Sales" } },
+            { id: "9b0c1d2e-3f40-4a51-8c6d-7e8f9a0b1c2d", title: "Not profiled yet", status: "draft", isActive: true, department: null },
+          ],
+        },
+        [`GET /job-roles/${ROLE}`]: {
+          jobRole: {
+            title: "Sales Lead",
+            skills: [
+              { name: first!.skill_name, category: "technical", requiredLevel: 4, isApproved: true },
+              { name: second!.skill_name, category: "behavioural", requiredLevel: null, isApproved: true },
+            ],
+          },
+        },
+        [`PATCH /org-assessments/${ID}`]: { assessment: a },
+        [`POST /org-assessments/${ID}/questions`]: { question: question() },
+        [`POST /org-assessments/${ID}/submit`]: { assessment: { ...a, status: "awaiting_approval" } },
+        ...extra,
+      },
+      a,
+    );
+    return { client, design, bcms, names: [first!.skill_name, second!.skill_name] };
+  }
+
+  it("builds against BCMS's profiled roles and saves the chosen drafts as questions", async () => {
+    const user = userEvent.setup();
+    const { client, design, bcms, names } = await builderSetup();
+    renderWithAi(<AiBuilderView assessmentId={ID} />, client);
+    const roles = await screen.findByLabelText("Approved role profile");
+    expect(within(roles).getAllByRole("option").map((o) => o.textContent)).toEqual(["Sales Lead · Sales"]);
+    // BCMS does not show a master's questions before copying it.
+    expect(screen.queryByRole("tab", { name: "Template" })).toBeNull();
+
+    await user.click(screen.getByRole("tab", { name: "Generate" }));
+    await user.click(await screen.findByRole("button", { name: "Generate Draft Items" }));
+    expect(design.mock.calls[0]![0]).toMatchObject({ role_id: ROLE });
+    const list = await screen.findByRole("list", { name: "Draft items" });
+    // Only the role's own competencies are chosen.
+    expect(within(list).getAllByText(/is not in the selected role profile/).length).toBeGreaterThan(0);
+    await user.click(screen.getByRole("button", { name: "Save Draft (2)" }));
+
+    await waitFor(() => expect(bcms.sent("POST", `/org-assessments/${ID}/questions`)).toHaveLength(2));
+    expect(bcms.sent("PATCH", `/org-assessments/${ID}`)[0]?.body).toEqual({ competencies: ["Customer focus", ...names], jobRoleIds: [ROLE] });
+    const bodies = bcms.sent("POST", `/org-assessments/${ID}/questions`).map((c) => c.body as { competency: string; responseType: string });
+    expect(bodies.map((b) => b.competency).sort()).toEqual([...names].sort());
+    expect(bodies.every((b) => ["SITUATIONAL_JUDGEMENT", "WRITTEN"].includes(b.responseType))).toBe(true);
+    await waitFor(() => expect(screen.queryByRole("list", { name: "Draft items" })).toBeNull());
+  });
+
+  it("saves and sends the draft for review", async () => {
+    const user = userEvent.setup();
+    const { client, bcms } = await builderSetup(assessment({ jobRoles: [{ id: ROLE, title: "Sales Lead" }], competencies: [] }));
+    renderWithAi(<AiBuilderView assessmentId={ID} />, client);
+    await user.click(await screen.findByRole("tab", { name: "Generate" }));
+    await user.click(await screen.findByRole("button", { name: "Generate Draft Items" }));
+    await screen.findByRole("list", { name: "Draft items" });
+    await user.click(screen.getByRole("button", { name: /Save and Send for Review/ }));
+    await waitFor(() => expect(bcms.sent("POST", `/org-assessments/${ID}/submit`)).toHaveLength(1));
+    // Already linked, and with no competencies BCMS takes any: nothing to change first.
+    expect(bcms.sent("PATCH", `/org-assessments/${ID}`)).toHaveLength(0);
+    expect(bcms.sent("POST", `/org-assessments/${ID}/questions`)).toHaveLength(2);
+    await waitFor(() => expect(push).toHaveBeenCalledWith(`/talent/library/${ID}`));
+  });
+
+  it("starts a new version of an approved assessment before adding drafts", async () => {
+    const user = userEvent.setup();
+    const approved = assessment({ status: "approved", version: 1 });
+    const { client, bcms } = await builderSetup(approved, {
+      [`GET /org-assessments/${ID}/versions/1`]: { version: saved(1) },
+      [`POST /org-assessments/${ID}/revise`]: { assessment: { ...approved, status: "draft", revising: true, version: 1 } },
+    });
+    renderWithAi(<AiBuilderView assessmentId={ID} />, client);
+    await user.click(await screen.findByRole("button", { name: "Start a new draft version" }));
+    await waitFor(() => expect(bcms.sent("POST", `/org-assessments/${ID}/revise`)).toHaveLength(1));
   });
 });
 

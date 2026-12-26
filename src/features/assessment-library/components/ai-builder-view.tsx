@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -32,14 +32,16 @@ import {
   recommendTemplates,
   roleCompetencies,
   type DraftCandidate,
+  type RoleCompetency,
   type TemplateRecommendation,
 } from "../services/ai-builder";
 import { listPublishedMasters } from "../services/central-library";
+import { liveLibrary, liveProfiledRoles, liveRoleCompetencies } from "../services/live-library";
 import { addItemsToDraft, getOrgAssessment, isLibraryLive, startOrgVersion, submitForApproval } from "../services/org-library";
 import { currentVersion, openVersion } from "../services/versioning";
 import { DIFFICULTY_LABEL, RESPONSE_TYPE_LABEL, type TemplateItem } from "../types";
 import { fieldSelectClass, formatDateTime } from "./library-shared";
-import { OrgLibraryGate, useOrgLibraryRevision } from "./org-shared";
+import { libraryCommand, LiveAssessment, OrgLibraryGate, useOrgLibraryRevision } from "./org-shared";
 import { QuestionDialog } from "./question-dialog";
 import { runCommand } from "./template-tabs";
 
@@ -60,20 +62,12 @@ function approvedRoles() {
 export function AiBuilderView({ assessmentId }: { assessmentId: string }) {
   return (
     <OrgLibraryGate>
-      {(ctx) => (isLibraryLive() ? <NotFromBcms assessmentId={assessmentId} /> : <AiBuilder assessmentId={assessmentId} {...ctx} />)}
+      {(ctx) => (
+        <LiveAssessment organisationId={ctx.organisationId} assessmentId={assessmentId}>
+          <AiBuilder assessmentId={assessmentId} {...ctx} />
+        </LiveAssessment>
+      )}
     </OrgLibraryGate>
-  );
-}
-
-/** BCMS cannot store AI-drafted items yet, so the builder is not offered for its assessments. */
-function NotFromBcms({ assessmentId }: { assessmentId: string }) {
-  return (
-    <div className="space-y-3">
-      <p className="text-sm text-slate-500">The AI Assessment Builder is not available for assessments from BCMS yet. Add questions on the assessment page.</p>
-      <Link href={`/talent/library/${assessmentId}`} className="text-sm font-bold text-navy hover:underline">
-        ← Back to the assessment
-      </Link>
-    </div>
   );
 }
 
@@ -84,7 +78,13 @@ function AiBuilder({ assessmentId, organisationId, actor }: { assessmentId: stri
     void revision;
     return getOrgAssessment(organisationId, assessmentId);
   }, [organisationId, assessmentId, revision]);
-  const roles = useMemo(() => approvedRoles(), []);
+  // Live: BCMS's job roles with an approved or published profile; the AI service reads the role from BCMS.
+  const live = isLibraryLive();
+  const sampleRoles = useMemo(() => (live ? [] : approvedRoles()), [live]);
+  const roles = useMemo(
+    () => (live ? liveProfiledRoles() : sampleRoles.map((r) => ({ id: r.id, title: r.title, departmentName: r.departmentName }))),
+    [live, sampleRoles],
+  );
   const [roleId, setRoleId] = useState(
     () => roles.find((r) => r.title === assessment?.linkedRole)?.id ?? roles[0]?.id ?? "",
   );
@@ -106,7 +106,28 @@ function AiBuilder({ assessmentId, organisationId, actor }: { assessmentId: stri
   );
 
   const role = roles.find((r) => r.id === roleId) ?? null;
-  const profile = useMemo(() => (role ? roleCompetencies(role) : []), [role]);
+  const sampleRole = sampleRoles.find((r) => r.id === roleId) ?? null;
+  const [liveProfile, setLiveProfile] = useState<{ roleId: string; competencies: RoleCompetency[] } | null>(null);
+  useEffect(() => {
+    if (!live || !roleId) return;
+    let current = true;
+    liveRoleCompetencies(roleId).then(
+      (competencies) => current && setLiveProfile({ roleId, competencies }),
+      () => {
+        if (!current) return;
+        setLiveProfile({ roleId, competencies: [] });
+        toast.error("Could not load the role's skills from BCMS.");
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [live, roleId]);
+  const profileReady = !live || liveProfile?.roleId === roleId;
+  const profile = useMemo(
+    () => (live ? (liveProfile?.roleId === roleId ? liveProfile.competencies : []) : sampleRole ? roleCompetencies(sampleRole) : []),
+    [live, liveProfile, roleId, sampleRole],
+  );
 
   if (!assessment) {
     return (
@@ -146,7 +167,13 @@ function AiBuilder({ assessmentId, organisationId, actor }: { assessmentId: stri
             </p>
             <Button
               type="button"
-              onClick={() => runCommand(() => startOrgVersion(organisationId, assessment.id, actor), "New draft version created.")}
+              onClick={() =>
+                libraryCommand(
+                  live ? () => liveLibrary.revise(assessment.id) : null,
+                  () => startOrgVersion(organisationId, assessment.id, actor),
+                  "New draft version created.",
+                )
+              }
             >
               Start a new draft version
             </Button>
@@ -177,6 +204,20 @@ function AiBuilder({ assessmentId, organisationId, actor }: { assessmentId: stri
   function save(thenSubmit: boolean) {
     if (!assessment) return;
     const items: TemplateItem[] = included.map((c) => c.item);
+    const saved = `${items.length} draft item${items.length === 1 ? "" : "s"} saved to v${open!.version}.`;
+    if (live) {
+      const id = assessment.id;
+      libraryCommand(
+        () => liveLibrary.addQuestions(id, items, role?.id ?? null),
+        () => undefined,
+        saved,
+        () => {
+          setCandidates([]);
+          if (thenSubmit) libraryCommand(() => liveLibrary.submit(id), () => undefined, "Sent for review.", () => router.push(backHref));
+        },
+      );
+      return;
+    }
     const ok = runCommand(
       () => addItemsToDraft(organisationId, assessment.id, items, role?.title ?? null, actor),
       `${items.length} draft item${items.length === 1 ? "" : "s"} saved to v${open!.version}.`,
@@ -222,7 +263,8 @@ function AiBuilder({ assessmentId, organisationId, actor }: { assessmentId: stri
       <Tabs value={tab} onValueChange={(value) => setTab(String(value))}>
         <TabsList variant="line">
           <TabsTrigger value="role">Role &amp; Skills</TabsTrigger>
-          <TabsTrigger value="template">Template</TabsTrigger>
+          {/* BCMS does not show a master template's questions before it is copied. */}
+          {live ? null : <TabsTrigger value="template">Template</TabsTrigger>}
           <TabsTrigger value="generate">Generate</TabsTrigger>
           <TabsTrigger value="review">Review Draft{candidates.length ? ` (${candidates.length})` : ""}</TabsTrigger>
         </TabsList>
@@ -325,7 +367,7 @@ function AiBuilder({ assessmentId, organisationId, actor }: { assessmentId: stri
               </select>
             </label>
           </div>
-          <Button type="button" disabled={generate.pending || !role} onClick={() => runGenerate(null)}>
+          <Button type="button" disabled={generate.pending || !role || !profileReady} onClick={() => runGenerate(null)}>
             <SparklesIcon aria-hidden />
             {generate.pending ? "Generating…" : candidates.some((c) => c.item.origin?.kind === "ai") ? "Regenerate all" : "Generate Draft Items"}
           </Button>
@@ -340,7 +382,9 @@ function AiBuilder({ assessmentId, organisationId, actor }: { assessmentId: stri
         <TabsContent value="review" className="mt-6 space-y-4">
           {candidates.length === 0 ? (
             <p className="rounded-xl border border-border-slate bg-white p-6 text-sm text-slate-500">
-              No draft items yet. Generate them with AI or add questions from a recommended template.
+              {live
+                ? "No draft items yet. Generate them with AI."
+                : "No draft items yet. Generate them with AI or add questions from a recommended template."}
             </p>
           ) : (
             <>

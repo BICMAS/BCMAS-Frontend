@@ -119,7 +119,7 @@ function OrgAssessmentDetails({
   const viewingOpen = open !== null && viewed === open;
   const editable = viewingOpen && open.status === "draft";
   const masterStillPublished = assessment.source ? findMasterChoice(assessment.source.templateId) : null;
-  // From BCMS: no AI builder, and a revision cannot be discarded (BCMS keeps approved versions).
+  // From BCMS: a revision cannot be discarded (BCMS keeps approved versions).
   const fromBcms = isLibraryLive();
   const sourceVersion = assessment.source?.version ? ` v${assessment.source.version}` : "";
 
@@ -192,12 +192,10 @@ function OrgAssessmentDetails({
                 <PlusIcon aria-hidden />
                 Add Question
               </Button>
-              {fromBcms ? null : (
-                <Link href={`/talent/library/${id}/builder`} className={buttonVariants({ variant: "secondary" })}>
-                  <SparklesIcon aria-hidden />
-                  Generate with AI
-                </Link>
-              )}
+              <Link href={`/talent/library/${id}/builder`} className={buttonVariants({ variant: "secondary" })}>
+                <SparklesIcon aria-hidden />
+                Generate with AI
+              </Link>
             </>
           ) : null}
           {!open && live ? (
