@@ -54,7 +54,7 @@ import {
 } from "../services/live-recruitment";
 import { getVacancy, isRecruitmentLive, listOutbox } from "../services/vacancies";
 import { HM_DECISION_LABEL, STAGE_LABEL } from "../types";
-import { AssessmentResults } from "./assessment-results";
+import { AssessmentResults, LiveAssessmentResults } from "./assessment-results";
 import { InterviewResults } from "./interview-results";
 import { StageBadge } from "./candidate-list-view";
 import { ProposedOutcome } from "./outcome-and-time";
@@ -475,7 +475,11 @@ function CandidateProfile({ candidateId, organisationId, actor }: { candidateId:
         </TabsContent>
 
         <TabsContent value="assessment" className="mt-6">
-          <AssessmentResults organisationId={organisationId} applicationId={candidate.id} actor={actor} />
+          {live ? (
+            <LiveAssessmentResults organisationId={organisationId} candidate={candidate} />
+          ) : (
+            <AssessmentResults organisationId={organisationId} applicationId={candidate.id} actor={actor} />
+          )}
         </TabsContent>
 
         <TabsContent value="interview" className="mt-6">

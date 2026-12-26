@@ -350,7 +350,9 @@ export function putLiveRecord(kind: "vacancies" | "applications" | "cvBank", rec
   const store = db();
   const list = store[kind] as Array<{ id: string }>;
   const at = list.findIndex((x) => x.id === record.id);
-  if (at >= 0) list[at] = record;
+  // A candidate from the list has no assessment attempts; keep the ones its own record brought.
+  const kept = at >= 0 && kind === "applications" && !("liveAssessments" in record && record.liveAssessments) ? (list[at] as Application).liveAssessments : undefined;
+  if (at >= 0) list[at] = kept ? { ...(record as Application), liveAssessments: kept } : record;
   else list.push(record);
   save();
 }

@@ -14,13 +14,14 @@ import {
   applicationFromBcms,
   vacancyFromBcms,
   type BcmsApplication,
+  type BcmsCandidateAssessment,
   type BcmsCvAnalysis,
   type BcmsCvEntry,
   type BcmsHiringDecision,
   type BcmsVacancy,
 } from "@/features/recruitment/services/live-recruitment";
 import { extractCvText } from "@/features/recruitment/services/cv-text";
-import { leaveLiveRecords } from "@/features/recruitment/services/vacancies";
+import { leaveLiveRecords, putLiveRecord, recruitmentStore } from "@/features/recruitment/services/vacancies";
 import { useSessionStore } from "@/stores/session-store";
 
 import { fakeBcms, refuse, type Call } from "./fake-bcms";
@@ -370,6 +371,102 @@ describe("CV analysis and human review in BCMS", () => {
     await waitFor(() => expect(bcms.sent("POST", `/applications/${APP}/refer`)[0]?.body).toEqual({ reason: "Had a power cut." }));
     expect(await screen.findByText(/Referred to the Hiring Manager by Priya Shah/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Refer to Hiring Manager" })).toBeNull();
+  });
+});
+
+describe("Assessment results and written marking from BCMS", () => {
+  const ATTEMPT = "9a0b1c2d-3e4f-4a51-8b6c-7d8e9f0a1b2c";
+  const WQ = "0b1c2d3e-4f50-4a61-9c7d-8e9f0a1b2c3d";
+  const attempt = (o: Partial<BcmsCandidateAssessment> = {}): BcmsCandidateAssessment => ({
+    id: ATTEMPT,
+    assessment: { id: ASSESSMENT, name: "Sales aptitude" },
+    state: "submitted",
+    invitedAt: "2026-12-11T09:00:00Z",
+    expiresAt: "2026-12-18T09:00:00Z",
+    startedAt: "2026-12-12T09:00:00Z",
+    submittedAt: "2026-12-12T09:25:00Z",
+    score: null,
+    correct: 3,
+    total: 4,
+    version: 2,
+    passed: null,
+    late: false,
+    awaitingMarking: 1,
+    written: [
+      {
+        questionId: WQ,
+        title: "Handling a complaint",
+        text: "A customer complains about a late delivery. What do you do?",
+        rubric: "1: Apologises\n3: Apologises and fixes it",
+        answer: "I apologise, check the order and arrange a new delivery date.",
+        maxScore: 5,
+        mark: null,
+      },
+    ],
+    ...o,
+  });
+
+  it("shows the attempt, its score waiting for marking, and the written answer with its rubric", async () => {
+    bcmsWith({ [`GET /applications/${APP}`]: { application: application({ status: "assessment", assessments: [attempt()] }) } });
+    renderWithAi(<CandidateProfileView candidateId={APP} />);
+    await userEvent.click(await screen.findByRole("tab", { name: "Assessment" }));
+    expect(await screen.findByText("Sales aptitude v2")).toBeTruthy();
+    const result = screen.getByRole("region", { name: "Assessment result" });
+    expect(within(result).getByText("Pending")).toBeTruthy();
+    expect(within(result).getByText("Awaiting written scoring")).toBeTruthy();
+    const written = screen.getByRole("region", { name: "Written answers" });
+    expect(within(written).getByText(/arrange a new delivery date/)).toBeTruthy();
+    expect(within(written).getByText(/Apologises and fixes it/)).toBeTruthy();
+    // BCMS marks out of 5, whatever the rubric's levels.
+    expect(within(written).getAllByRole("radio")).toHaveLength(6);
+  });
+
+  it("marks a written answer in BCMS, which then works out the score", async () => {
+    const bcms = bcmsWith({
+      [`GET /applications/${APP}`]: { application: application({ status: "assessment", assessments: [attempt()] }) },
+      [`PUT /applications/${APP}/assessments/${ATTEMPT}/written/${WQ}`]: (call: Call) => {
+        const { score, comment } = call.body as { score: number; comment: string };
+        const marked = attempt({
+          score: 95,
+          passed: true,
+          awaitingMarking: 0,
+          written: [
+            {
+              ...attempt().written[0]!,
+              mark: { score, maxScore: 5, comment, scoredById: ME, scoredByName: "Priya Shah", scoredAt: "2026-12-20T09:00:00Z" },
+            },
+          ],
+        });
+        return { application: application({ status: "assessment", assessmentScore: 95, assessments: [marked] }) };
+      },
+    });
+    renderWithAi(<CandidateProfileView candidateId={APP} />);
+    await userEvent.click(await screen.findByRole("tab", { name: "Assessment" }));
+    const written = await screen.findByRole("region", { name: "Written answers" });
+    await userEvent.click(within(written).getByLabelText("Score 4"));
+    await userEvent.type(within(written).getByLabelText("Evidence for this score (optional)"), "Clear plan, no follow-up.");
+    await userEvent.click(within(written).getByRole("button", { name: "Save score" }));
+    await waitFor(() =>
+      expect(bcms.sent("PUT", `/applications/${APP}/assessments/${ATTEMPT}/written/${WQ}`)[0]?.body).toEqual({ score: 4, comment: "Clear plan, no follow-up." }),
+    );
+    const result = screen.getByRole("region", { name: "Assessment result" });
+    expect(await within(result).findByText("95%")).toBeTruthy();
+    expect(within(result).getByText("Met the pass mark")).toBeTruthy();
+    expect(screen.getByText(/Scored 4\/5 by Priya Shah/)).toBeTruthy();
+  });
+
+  it("says when the candidate has not been invited, and before they submit", async () => {
+    bcmsWith({ [`GET /applications/${APP}`]: { application: application({ assessments: [] }) } });
+    renderWithAi(<CandidateProfileView candidateId={APP} />);
+    await userEvent.click(await screen.findByRole("tab", { name: "Assessment" }));
+    expect(await screen.findByText(/Not invited yet/)).toBeTruthy();
+  });
+
+  it("keeps the attempts when the candidate list reloads", () => {
+    const detail = applicationFromBcms(application({ assessments: [attempt({ state: "in_progress", submittedAt: null, written: [] })] }), ORG);
+    putLiveRecord("applications", detail);
+    putLiveRecord("applications", applicationFromBcms(application(), ORG));
+    expect(recruitmentStore.data().applications.find((a) => a.id === APP)?.liveAssessments?.[0]?.state).toBe("in_progress");
   });
 });
 
