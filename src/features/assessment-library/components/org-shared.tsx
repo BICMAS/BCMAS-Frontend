@@ -24,7 +24,7 @@ import { useSessionStore } from "@/stores/session-store";
 import type { UserPortal } from "@/types";
 
 import { libraryRevision, subscribeLibrary } from "../services/central-library";
-import { loadLiveAssessment, loadLiveLibrary } from "../services/live-library";
+import { liveJobRoleTitles, loadLiveAssessment, loadLiveLibrary } from "../services/live-library";
 import {
   canApproveOrgAssessments,
   canManageOrgLibrary,
@@ -148,7 +148,8 @@ export function libraryCommand(live: (() => Promise<unknown>) | null, sample: ()
 
 /** Role titles from the organisation's role profiles, for the "Linked role" field. */
 export function useRoleOptions() {
-  return useMemo(() => [...new Set(listRoleRecords().map((role) => role.title))].sort(), []);
+  // Live: BCMS's job roles, read with the library.
+  return useMemo(() => (isLibraryLive() ? liveJobRoleTitles() : [...new Set(listRoleRecords().map((role) => role.title))].sort()), []);
 }
 
 /** "Use Template": name the organisation copy and optionally link it to a role. */
@@ -195,7 +196,6 @@ function UseTemplateForm({
   const [name, setName] = useState(`${master.name.replace(/ – Core$/, "")} – Custom`);
   const [role, setRole] = useState("");
   const existing = copiesOfMaster(organisationId, master.templateId);
-  const live = isLibraryLive();
 
   return (
     <>
@@ -217,7 +217,6 @@ function UseTemplateForm({
         Name of your copy
         <Input className="mt-1" value={name} maxLength={120} onChange={(e) => setName(e.target.value)} />
       </label>
-      {live ? null : (
       <label className="text-xs font-bold text-navy">
         Linked role (optional)
         <Input
@@ -233,7 +232,6 @@ function UseTemplateForm({
           ))}
         </datalist>
       </label>
-      )}
       <DialogFooter>
         <Button type="button" variant="secondary" onClick={onCancel}>
           Cancel

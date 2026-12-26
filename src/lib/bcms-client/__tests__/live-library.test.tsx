@@ -5,7 +5,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OrgAssessmentDetailsView } from "@/features/assessment-library/components/org-assessment-details-view";
 import { OrgLibraryView } from "@/features/assessment-library/components/org-library-view";
 import { ReviewView } from "@/features/assessment-library/components/review-view";
-import type { BcmsMasterTemplate, BcmsOrgAssessment, BcmsQuestion } from "@/features/assessment-library/services/live-library";
+import {
+  rubricFromBcms,
+  rubricToBcms,
+  type BcmsMasterTemplate,
+  type BcmsOrgAssessment,
+  type BcmsQuestion,
+  type BcmsVersion,
+} from "@/features/assessment-library/services/live-library";
 import { leaveLiveLibrary } from "@/features/assessment-library/services/org-library";
 import { useSessionStore } from "@/stores/session-store";
 
@@ -24,6 +31,7 @@ const ID = "3c4d5e6f-7081-4a92-8d1e-2f3a4b5c6d7e";
 const COPY = "4d5e6f70-8192-4aa3-9e2f-3a4b5c6d7e8f";
 const MASTER = "5e6f7081-92a3-4ab4-8f3a-4b5c6d7e8f90";
 const Q1 = "6f708192-a3b4-4bc5-9a4b-5c6d7e8f9a01";
+const ROLE = "8a9b0c1d-2e3f-4a50-9b6c-7d8e9f0a1b23";
 
 const question = (o: Partial<BcmsQuestion> = {}): BcmsQuestion => ({
   id: Q1,
@@ -73,12 +81,34 @@ const master: BcmsMasterTemplate = {
   questionCount: 12,
 };
 
+/** An approved version as BCMS saved it. */
+const saved = (version: number, o: Partial<BcmsVersion> = {}): BcmsVersion => {
+  const a = assessment();
+  return {
+    name: a.name,
+    purpose: a.purpose,
+    assessmentType: a.assessmentType,
+    roleFamily: a.roleFamily,
+    targetProficiency: a.targetProficiency,
+    durationMinutes: a.durationMinutes,
+    competencies: a.competencies,
+    passMark: a.passMark,
+    version,
+    current: false,
+    questions: [question()],
+    approvedBy: { id: ME, name: "Hana Malik" },
+    approvedAt: `2026-12-0${version + 1}T09:00:00Z`,
+    ...o,
+  };
+};
+
 /** BCMS with one assessment (and its questions), one master, and any extra answers. */
 function bcmsWith(extra: Record<string, unknown> = {}, a = assessment()) {
   return fakeBcms({
     "GET /org-assessments": { assessments: [a], counts: {} },
     "GET /org-assessments/templates": { templates: [master] },
     [`GET /org-assessments/${ID}`]: { assessment: { ...a, questions: [question()] } },
+    "GET /job-roles": { jobRoles: [{ id: ROLE, title: "Sales Lead", isActive: true }] },
     ...extra,
   });
 }
@@ -136,12 +166,13 @@ describe("The organisation library from BCMS", () => {
     expect(within(row).queryByRole("button", { name: /Preview/ })).toBeNull();
     await userEvent.click(within(row).getByRole("button", { name: /Use template/ }));
     const dialog = screen.getByRole("dialog");
-    expect(within(dialog).queryByText(/Linked role/)).toBeNull();
-    await userEvent.clear(within(dialog).getByRole("textbox"));
-    await userEvent.type(within(dialog).getByRole("textbox"), "Sales – Custom");
+    const name = within(dialog).getByLabelText("Name of your copy");
+    await userEvent.clear(name);
+    await userEvent.type(name, "Sales – Custom");
+    await userEvent.type(within(dialog).getByLabelText("Linked role (optional)"), "Sales Lead");
     await userEvent.click(within(dialog).getByRole("button", { name: "Create organisation copy" }));
     await waitFor(() => expect(push).toHaveBeenCalledWith(`/talent/library/${COPY}`));
-    expect(bcms.sent("POST", "/org-assessments")[0]!.body).toEqual({ templateId: MASTER, name: "Sales – Custom" });
+    expect(bcms.sent("POST", "/org-assessments")[0]!.body).toEqual({ templateId: MASTER, name: "Sales – Custom", jobRoleIds: [ROLE] });
   });
 
   it("creates an assessment with BCMS's codes", async () => {
@@ -165,19 +196,72 @@ describe("The organisation library from BCMS", () => {
       targetProficiency: "PROFICIENT",
       durationMinutes: 30,
       competencies: ["Safety", "Maintenance"],
+      jobRoleIds: [],
     });
+  });
+
+  it("refuses a linked role that is not a BCMS job role", async () => {
+    const bcms = bcmsWith();
+    render(<OrgLibraryView />);
+    await userEvent.click(await screen.findByRole("tab", { name: "Browse BCMS Library" }));
+    await userEvent.click(within(screen.getByText("Sales Executive – Core").closest("tr")!).getByRole("button", { name: /Use template/ }));
+    await userEvent.type(within(screen.getByRole("dialog")).getByLabelText("Linked role (optional)"), "Astronaut");
+    await userEvent.click(screen.getByRole("button", { name: "Create organisation copy" }));
+    await waitFor(() => expect(screen.getByRole("dialog")).toBeTruthy());
+    expect(bcms.sent("POST", "/org-assessments")).toHaveLength(0);
   });
 });
 
 describe("An assessment from BCMS", () => {
-  it("shows its questions and hides what BCMS does not have", async () => {
-    bcmsWith();
+  it("shows its questions, its linked roles and hides the AI generator", async () => {
+    bcmsWith({}, assessment({ jobRoles: [{ id: ROLE, title: "Sales Lead" }] }));
     render(<OrgAssessmentDetailsView assessmentId={ID} />);
     expect(await screen.findByRole("button", { name: /Add Question/ })).toBeTruthy();
+    expect(screen.getByText(/Role: Sales Lead/)).toBeTruthy();
     await userEvent.click(screen.getByRole("tab", { name: "Items" }));
     expect(screen.getByText(/Prioritising calls/)).toBeTruthy();
     expect(screen.queryByRole("link", { name: /Generate with AI/ })).toBeNull();
-    expect(screen.queryByRole("button", { name: /Compare Versions/ })).toBeNull();
+  });
+
+  it("changes the linked role with the draft's settings", async () => {
+    const bcms = bcmsWith({ [`PATCH /org-assessments/${ID}`]: { assessment: { ...assessment({ jobRoles: [{ id: ROLE, title: "Sales Lead" }] }), questions: [question()] } } });
+    render(<OrgAssessmentDetailsView assessmentId={ID} />);
+    await userEvent.click(await screen.findByRole("button", { name: /Customise/ }));
+    await userEvent.type(within(screen.getByRole("dialog")).getByLabelText("Linked role (optional)"), "Sales Lead");
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(bcms.sent("PATCH", `/org-assessments/${ID}`)).toHaveLength(1));
+    expect(bcms.sent("PATCH", `/org-assessments/${ID}`)[0]!.body).toMatchObject({ jobRoleIds: [ROLE] });
+  });
+
+  it("adds a written question with its marking guide", async () => {
+    const written = question({ id: "7081a2b3-c4d5-4e6f-8a7b-9c0d1e2f3a4b", number: 2, title: "Handling a complaint", responseType: "WRITTEN", rubric: "1: Apologises\n3: Apologises and fixes it", options: [] });
+    let questions = [question()];
+    const bcms = bcmsWith({
+      [`GET /org-assessments/${ID}`]: () => ({ assessment: { ...assessment(), questions } }),
+      [`POST /org-assessments/${ID}/questions`]: () => {
+        questions = [question(), written];
+        return { question: written };
+      },
+    });
+    render(<OrgAssessmentDetailsView assessmentId={ID} />);
+    await userEvent.click(await screen.findByRole("button", { name: /Add Question/ }));
+    const dialog = screen.getByRole("dialog");
+    await userEvent.selectOptions(within(dialog).getByLabelText("Response type"), "case_response");
+    await userEvent.type(within(dialog).getByLabelText("Short title"), "Handling a complaint");
+    await userEvent.type(within(dialog).getByLabelText("Question text"), "A customer complains. What do you do?");
+    const levels = within(dialog).getAllByRole("textbox").slice(-4);
+    await userEvent.type(levels[0]!, "Apologises");
+    await userEvent.type(levels[2]!, "Apologises and fixes it");
+    await userEvent.click(within(dialog).getByRole("button", { name: /Save question/ }));
+    await waitFor(() => expect(bcms.sent("POST", `/org-assessments/${ID}/questions`)).toHaveLength(1));
+    expect(bcms.sent("POST", `/org-assessments/${ID}/questions`)[0]!.body).toMatchObject({
+      title: "Handling a complaint",
+      responseType: "WRITTEN",
+      rubric: "1: Apologises\n3: Apologises and fixes it",
+      options: [],
+    });
+    await userEvent.click(screen.getByRole("tab", { name: "Items" }));
+    expect(await screen.findByText(/Handling a complaint/)).toBeTruthy();
   });
 
   it("edits a question in BCMS with its answer key", async () => {
@@ -186,8 +270,7 @@ describe("An assessment from BCMS", () => {
     await userEvent.click(await screen.findByRole("tab", { name: "Items" }));
     await userEvent.click(screen.getByRole("button", { name: "Edit Prioritising calls" }));
     const dialog = screen.getByRole("dialog");
-    // BCMS has no written responses.
-    expect(within(within(dialog).getByLabelText("Response type")).queryByRole("option", { name: "Written response" })).toBeNull();
+    expect(within(within(dialog).getByLabelText("Response type")).getByRole("option", { name: "Written response" })).toBeTruthy();
     const title = within(dialog).getByLabelText("Short title");
     await userEvent.clear(title);
     await userEvent.type(title, "Prioritising customers");
@@ -243,30 +326,95 @@ describe("An assessment from BCMS", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: /Submit for Approval/ })).toBeNull());
   });
 
-  it("changes an approved assessment through a draft copy", async () => {
-    const approved = assessment({ status: "approved", submittedAt: "2026-12-02T09:00:00Z", decidedAt: "2026-12-03T09:00:00Z" });
-    const bcms = bcmsWith({ [`POST /org-assessments/${ID}/copy`]: { assessment: assessment({ id: COPY, name: "Customer Service Screening (copy)" }) } }, approved);
+  it("revises an approved assessment as its next version, keeping the approved one in use", async () => {
+    const approved = assessment({ status: "approved", version: 1, submittedAt: "2026-12-02T09:00:00Z", decidedAt: "2026-12-03T09:00:00Z" });
+    const bcms = bcmsWith(
+      {
+        [`GET /org-assessments/${ID}/versions/1`]: { version: saved(1, { current: true }) },
+        [`POST /org-assessments/${ID}/revise`]: { assessment: { ...approved, status: "draft", revising: true, updatedAt: "2026-12-20T09:00:00Z", questions: [question()] } },
+      },
+      approved,
+    );
     render(<OrgAssessmentDetailsView assessmentId={ID} />);
     await userEvent.click(await screen.findByRole("button", { name: /Customise \(new version\)/ }));
-    await waitFor(() => expect(push).toHaveBeenCalledWith(`/talent/library/${COPY}`));
-    expect(bcms.sent("POST", `/org-assessments/${ID}/copy`)).toHaveLength(1);
+    await waitFor(() => expect(bcms.sent("POST", `/org-assessments/${ID}/revise`)).toHaveLength(1));
+    expect(await screen.findByText("In use: v1")).toBeTruthy();
+    const viewing = screen.getByLabelText("Viewing version") as HTMLSelectElement;
+    expect([...viewing.options].map((o) => o.textContent)).toEqual(["v2 · Draft", "v1 · Approved / Active"]);
+    expect(screen.getByRole("button", { name: /Submit for Approval/ })).toBeTruthy();
+    // BCMS keeps approved versions, so a revision cannot be discarded.
+    expect(screen.queryByRole("button", { name: /Discard Draft/ })).toBeNull();
+    expect(bcms.sent("POST", `/org-assessments/${ID}/copy`)).toHaveLength(0);
+  });
+
+  it("shows every approved version, read from BCMS", async () => {
+    const approved = assessment({ status: "approved", version: 2, decidedAt: "2026-12-03T09:00:00Z", name: "Customer Service Screening v2" });
+    bcmsWith(
+      {
+        [`GET /org-assessments/${ID}/versions/1`]: { version: saved(1, { name: "Customer Service Screening v1" }) },
+        [`GET /org-assessments/${ID}/versions/2`]: { version: saved(2, { current: true, name: "Customer Service Screening v2" }) },
+      },
+      approved,
+    );
+    render(<OrgAssessmentDetailsView assessmentId={ID} />);
+    const viewing = (await screen.findByLabelText("Viewing version")) as HTMLSelectElement;
+    expect([...viewing.options].map((o) => o.textContent)).toEqual(["v2 · Approved / Active", "v1 · Superseded"]);
+    await userEvent.selectOptions(viewing, "1");
+    expect(await screen.findByRole("heading", { name: "Customer Service Screening v1" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Compare Versions/ })).toBeTruthy();
+  });
+
+  it("withdraws a submitted assessment back to draft", async () => {
+    const waiting = assessment({ status: "awaiting_approval", submittedAt: "2026-12-20T09:00:00Z" });
+    const bcms = bcmsWith({ [`POST /org-assessments/${ID}/withdraw`]: { assessment: { ...assessment(), questions: [question()] } } }, waiting);
+    render(<OrgAssessmentDetailsView assessmentId={ID} />);
+    await userEvent.click(await screen.findByRole("button", { name: /Withdraw from Review/ }));
+    await waitFor(() => expect(bcms.sent("POST", `/org-assessments/${ID}/withdraw`)).toHaveLength(1));
+    expect(await screen.findByRole("button", { name: /Submit for Approval/ })).toBeTruthy();
   });
 });
 
 describe("Reviewing an assessment from BCMS", () => {
   const waiting = assessment({ status: "awaiting_approval", submittedAt: "2026-12-20T09:00:00Z" });
 
-  it("approves the whole assessment, without item-by-item review", async () => {
+  it("approves each question in BCMS, then the whole assessment", async () => {
     signIn("organisation_admin");
-    const bcms = bcmsWith({ [`POST /org-assessments/${ID}/approve`]: { assessment: { ...waiting, status: "approved", decidedAt: "2026-12-20T10:00:00Z", questions: [question()] } } }, waiting);
+    let review: BcmsQuestion["review"] = null;
+    const bcms = bcmsWith(
+      {
+        [`GET /org-assessments/${ID}`]: () => ({ assessment: { ...waiting, questions: [question({ review })] } }),
+        [`POST /org-assessments/${ID}/questions/${Q1}/review`]: (call: Call) => {
+          review = { ...(call.body as { decision: "approved" }), comment: null, reviewer: { id: ME, name: "Priya Shah" }, at: "2026-12-20T10:00:00Z" };
+          return { question: question({ review }) };
+        },
+        [`POST /org-assessments/${ID}/approve`]: { assessment: { ...waiting, status: "approved", version: 1, decidedAt: "2026-12-20T10:00:00Z", questions: [question()] } },
+        [`GET /org-assessments/${ID}/versions/1`]: { version: saved(1, { current: true }) },
+      },
+      waiting,
+    );
     render(<ReviewView assessmentId={ID} />);
     const approve = await screen.findByRole("button", { name: /Approve and Publish/ });
-    expect(screen.queryByLabelText("Review progress")).toBeNull();
+    expect(screen.getByLabelText("Review progress").textContent).toContain("0 of 1 items approved");
+    expect(approve.hasAttribute("disabled")).toBe(true);
     await userEvent.click(screen.getByRole("tab", { name: "Items" }));
-    expect(screen.queryByRole("button", { name: /^Approve Q1/ })).toBeNull();
-    expect(approve.hasAttribute("disabled")).toBe(false);
-    await userEvent.click(approve);
+    await userEvent.click(screen.getByRole("button", { name: "Approve Q1" }));
+    await waitFor(() => expect(bcms.sent("POST", `/org-assessments/${ID}/questions/${Q1}/review`)[0]?.body).toEqual({ decision: "approved" }));
+    await waitFor(() => expect(screen.getByLabelText("Review progress").textContent).toContain("1 of 1 items approved"));
+    await userEvent.click(screen.getByRole("button", { name: /Approve and Publish/ }));
     await waitFor(() => expect(bcms.sent("POST", `/org-assessments/${ID}/approve`)).toHaveLength(1));
+  });
+
+  it("returns a question with the reviewer's comment", async () => {
+    signIn("organisation_admin");
+    const bcms = bcmsWith({ [`POST /org-assessments/${ID}/questions/${Q1}/review`]: { question: question() } }, waiting);
+    render(<ReviewView assessmentId={ID} />);
+    await userEvent.click(await screen.findByRole("tab", { name: "Items" }));
+    await userEvent.click(screen.getByRole("button", { name: "Return Q1" }));
+    await userEvent.type(within(screen.getByRole("dialog")).getByRole("textbox"), "Make option B less obvious.");
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Return item" }));
+    await waitFor(() =>
+      expect(bcms.sent("POST", `/org-assessments/${ID}/questions/${Q1}/review`)[0]?.body).toEqual({ decision: "returned", comment: "Make option B less obvious." }),
+    );
   });
 
   it("returns it to the author with a comment", async () => {
@@ -281,5 +429,17 @@ describe("Reviewing an assessment from BCMS", () => {
     await userEvent.type(within(screen.getByRole("dialog")).getByRole("textbox"), "Add a question on complaints.");
     await userEvent.click(screen.getByRole("button", { name: "Return to draft" }));
     await waitFor(() => expect(bcms.sent("POST", `/org-assessments/${ID}/return`)[0]?.body).toEqual({ note: "Add a question on complaints." }));
+  });
+});
+
+describe("Written question marking guides", () => {
+  it("keeps the scored levels through BCMS's text", () => {
+    const levels = [
+      { score: 1, descriptor: "Apologises" },
+      { score: 3, descriptor: "Apologises and fixes it" },
+    ];
+    expect(rubricToBcms([...levels, { score: 4, descriptor: " " }])).toBe("1: Apologises\n3: Apologises and fixes it");
+    expect(rubricFromBcms(rubricToBcms(levels))).toEqual(levels);
+    expect(rubricFromBcms("Look for a clear plan and an apology.")).toEqual([{ score: 5, descriptor: "Look for a clear plan and an apology." }]);
   });
 });

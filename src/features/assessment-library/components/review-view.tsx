@@ -49,7 +49,7 @@ import {
 import { formatDateTime } from "./library-shared";
 import { LiveAssessment, OrgLibraryGate, libraryCommand, useOrgLibraryRevision } from "./org-shared";
 import { CompareDialog, PreviewDialog } from "./preview-compare-dialogs";
-import { OverviewTab, ReasonDialog, runCommand as run, type ReasonAction } from "./template-tabs";
+import { OverviewTab, ReasonDialog, type ReasonAction } from "./template-tabs";
 
 export function ReviewView({ assessmentId }: { assessmentId: string }) {
   return (
@@ -117,13 +117,15 @@ function Review({ assessmentId, organisationId, actor, portal }: { assessmentId:
   const canDecide = approver && !ownSubmission;
   const flags = reviewFlags(version);
   const progress = reviewProgress(version);
-  // BCMS approves or returns the whole assessment; it has no item-by-item review.
+  // From BCMS: each question's decision is kept there; BCMS also refuses the submitter's own decisions.
   const fromBcms = isLibraryLive();
   const submittedAt = [...version.history].reverse().find((e) => e.action === "Submitted for review")?.at;
-  const decide = (item: TemplateItem, decision: ItemReview["decision"], comment = "") =>
-    run(
+  const decide = (item: TemplateItem, decision: ItemReview["decision"], comment = "", after?: () => void) =>
+    libraryCommand(
+      fromBcms ? () => liveLibrary.reviewQuestion(assessment.id, item.id, decision, comment) : null,
       () => reviewItem(organisationId, assessment.id, item.id, decision, comment, actor, portal),
       decision === "approved" ? `${item.id.toUpperCase()} approved.` : decision === "returned" ? `${item.id.toUpperCase()} returned for changes.` : `${item.id.toUpperCase()} rejected.`,
+      after,
     );
 
   return (
@@ -138,9 +140,7 @@ function Review({ assessmentId, organisationId, actor, portal }: { assessmentId:
           {version.submittedBy ? ` by ${version.submittedBy}` : ""} {submittedAt ? `on ${formatDateTime(submittedAt)}` : ""}
         </p>
         <p className="mt-1 text-xs text-slate-500">
-          {fromBcms
-            ? "Review the questions and their answer keys. Candidates only receive an assessment after it is approved."
-            : "Review every item and its scoring. Candidates only receive an assessment after the whole version is approved."}
+          Review every item and its scoring. Candidates only receive an assessment after the whole version is approved.
         </p>
       </div>
 
@@ -168,7 +168,6 @@ function Review({ assessmentId, organisationId, actor, portal }: { assessmentId:
         ))}
       </div>
 
-      {fromBcms ? null : (
       <div className="rounded-xl border border-border-slate bg-white p-4" aria-label="Review progress">
         <p className="text-sm font-semibold text-navy">
           {progress.approved} of {progress.total} items approved
@@ -183,7 +182,6 @@ function Review({ assessmentId, organisationId, actor, portal }: { assessmentId:
           <div className="bg-red-400" style={{ width: `${(progress.rejected / Math.max(1, progress.total)) * 100}%` }} />
         </div>
       </div>
-      )}
 
       <Tabs value={tab} onValueChange={(v) => setTab(String(v))}>
         <TabsList variant="line">
@@ -208,7 +206,7 @@ function Review({ assessmentId, organisationId, actor, portal }: { assessmentId:
                 item={item}
                 review={version.itemReviews?.[item.id]}
                 flags={flags.filter((f) => f.itemId === item.id)}
-                canDecide={canDecide && !fromBcms}
+                canDecide={canDecide}
                 onApprove={() => decide(item, "approved")}
                 onReturn={() => setCommenting({ item, decision: "returned" })}
                 onReject={() => setCommenting({ item, decision: "rejected" })}
@@ -239,16 +237,14 @@ function Review({ assessmentId, organisationId, actor, portal }: { assessmentId:
               <Undo2Icon aria-hidden />
               Return for Changes
             </Button>
-            {fromBcms ? null : (
-              <Button type="button" variant="secondary" disabled={!live} onClick={() => setComparing(true)}>
-                <GitCompareIcon aria-hidden />
-                Compare{live ? ` with v${live.version}` : ""}
-              </Button>
-            )}
+            <Button type="button" variant="secondary" disabled={!live} onClick={() => setComparing(true)}>
+              <GitCompareIcon aria-hidden />
+              Compare{live ? ` with v${live.version}` : ""}
+            </Button>
             <Button
               type="button"
               variant="accent"
-              disabled={!fromBcms && !progress.readyToApprove}
+              disabled={!progress.readyToApprove}
               onClick={() =>
                 libraryCommand(
                   fromBcms ? () => liveLibrary.approve(assessment.id) : null,
@@ -262,7 +258,7 @@ function Review({ assessmentId, organisationId, actor, portal }: { assessmentId:
               Approve and Publish
             </Button>
           </div>
-          {!fromBcms && !progress.readyToApprove ? (
+          {!progress.readyToApprove ? (
             <p className="text-xs text-slate-500">
               {progress.pending
                 ? `Approve every item to publish (${progress.pending} still pending).`
@@ -278,7 +274,7 @@ function Review({ assessmentId, organisationId, actor, portal }: { assessmentId:
         action={commenting}
         onCancel={() => setCommenting(null)}
         onConfirm={(comment) => {
-          if (commenting && decide(commenting.item, commenting.decision, comment)) setCommenting(null);
+          if (commenting) decide(commenting.item, commenting.decision, comment, () => setCommenting(null));
         }}
       />
       <ReasonDialog

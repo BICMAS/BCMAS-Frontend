@@ -98,7 +98,7 @@ function OrgLibrary({ organisationId, actor }: { organisationId: string; actor: 
       const templateId = copying.templateId;
       let id = "";
       libraryCommand(
-        async () => (id = await liveLibrary.copyFromMaster(templateId, input.name)),
+        async () => (id = await liveLibrary.copyFromMaster(templateId, input.name, input.linkedRole)),
         () => {},
         "Organisation copy created as a draft. The BCMS master is unchanged.",
         () => {
@@ -335,7 +335,7 @@ function OrgLibrary({ organisationId, actor }: { organisationId: string; actor: 
           const message = "Draft assessment created. Add questions, then submit it for approval.";
           if (live) {
             let id = "";
-            libraryCommand(async () => (id = await liveLibrary.create(settings)), () => {}, message, () => done(id));
+            libraryCommand(async () => (id = await liveLibrary.create(settings, linkedRole)), () => {}, message, () => done(id));
             return;
           }
           const id = createOrgAssessment(organisationId, settings, linkedRole, actor);

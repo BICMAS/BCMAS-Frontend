@@ -335,7 +335,7 @@ export const BCMS_ROLE_FAMILIES = [
 /** The choices the assessment and question forms offer: BCMS's when live. */
 export function libraryChoices() {
   return live
-    ? { assessmentTypes: BCMS_ASSESSMENT_TYPES, responseTypes: BCMS_RESPONSE_TYPES, roleFamilies: BCMS_ROLE_FAMILIES, linkedRole: false }
+    ? { assessmentTypes: BCMS_ASSESSMENT_TYPES, responseTypes: BCMS_RESPONSE_TYPES, roleFamilies: BCMS_ROLE_FAMILIES, linkedRole: true }
     : { assessmentTypes: ASSESSMENT_TYPES, responseTypes: RESPONSE_TYPES, roleFamilies: null, linkedRole: true };
 }
 
