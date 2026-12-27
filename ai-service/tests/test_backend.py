@@ -45,9 +45,9 @@ def registry(env: Environment = Environment.TEST, **status_overrides: str) -> Ba
 def test_registry_loads_proposed_and_confirmed_endpoints() -> None:
     prod = BackendEndpointRegistry.load(REGISTRY_PATH, Environment.PROD)
     assert len(prod.ids()) == 44
-    # BCMS serves 24 of the AI service's reads (available, see test_bcms_contract.py); the frontend's
-    # writes it has built are confirmed.
-    assert prod.counts() == {"proposed": 13, "confirmed": 7, "available": 24}
+    # BCMS serves 24 of the AI service's reads and its OpenAPI document (available, see
+    # test_bcms_contract.py); the frontend's writes it has built are confirmed.
+    assert prod.counts() == {"proposed": 12, "confirmed": 7, "available": 25}
     assert {e for e in prod.ids() if prod.is_callable(e)} == {
         "BE-004",
         "BE-010",
@@ -73,6 +73,7 @@ def test_registry_loads_proposed_and_confirmed_endpoints() -> None:
         "BE-068",
         "BE-070",
         "BE-071",
+        "BE-090",
     }
 
 
@@ -80,7 +81,7 @@ def test_mocked_endpoints_callable_only_locally() -> None:
     dev = BackendEndpointRegistry.load(REGISTRY_PATH, Environment.DEV)
     assert dev.status("BE-010") == "mocked"
     assert dev.is_callable("BE-010")
-    assert not dev.is_callable("BE-090")  # proposed even in dev
+    assert not dev.is_callable("BE-090")  # the contract-mock does not serve it
     staging = registry(Environment.STAGING, **{"BE-010": "mocked"})
     assert not staging.is_callable("BE-010")  # 'mocked' never counts outside dev/test
     assert registry(Environment.STAGING, **{"BE-010": "available"}).is_callable("BE-010")

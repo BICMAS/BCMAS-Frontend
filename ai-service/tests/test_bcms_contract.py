@@ -4,6 +4,10 @@
 ``fixtures/capture_bcms_ai.mjs``). Every endpoint the AI service calls and the registry marks
 ``available`` in prod must have at least one recorded answer here, and every answer must validate,
 so an endpoint is only switched on once BCMS's real output is known to fit.
+
+``fixtures/bcms_openapi.json`` is BCMS's published OpenAPI document (BE-090), saved from
+``GET /api/ai/v1/openapi.json``. openapi_check compares it with the DTOs for every endpoint;
+refresh it when BCMS changes an answer.
 """
 
 from __future__ import annotations
@@ -17,10 +21,12 @@ import pytest
 from pydantic import BaseModel
 
 from cfp_ai.integrations.backend import dto
+from cfp_ai.integrations.backend.openapi_check import check
 from cfp_ai.integrations.backend.registry import BackendEndpointRegistry
 from cfp_ai.settings import DEFAULT_CONFIG_DIR, Environment
 
 ANSWERS = Path(__file__).parent / "fixtures" / "bcms_ai_answers.jsonl"
+OPENAPI = Path(__file__).parent / "fixtures" / "bcms_openapi.json"
 REGISTRY_PATH = DEFAULT_CONFIG_DIR / "backend-endpoints.registry.yaml"
 
 # Path pattern (after /api/ai/v1), endpoint, DTO, and whether BCMS answers a { items } page.
@@ -52,8 +58,17 @@ ROUTES: list[tuple[str, str, type[BaseModel], bool]] = [
 # Endpoints recorded under another's path: BE-021 (the service-token index feed) reads the same
 # /skills list as BE-026.
 SAME_ANSWER = {"BE-021": "BE-026"}
-# BE-071 answers with the file itself, not JSON, so there is no DTO to check.
-NOT_JSON = {"BE-071"}
+# BE-071 answers with the file itself, not JSON, so there is no DTO to check. BE-090 is the OpenAPI
+# document, checked below with openapi_check.
+NOT_JSON = {"BE-071", "BE-090"}
+
+# Fields BCMS's document says may be null where our DTO needs a value. BCMS sends null only in rare
+# cases (an assessor's account deleted; every skill an evidence backed removed): agreed with BCMS
+# which side changes before removing them from here.
+KNOWN_NULLABLE = {
+    "BE-060": ["`created_by` is ['string', 'null'], expected string"],
+    "BE-070": ["`skill_id` is ['string', 'null'], expected string"],
+}
 
 
 def _answers() -> list[dict[str, Any]]:
@@ -92,3 +107,19 @@ def test_every_available_read_has_a_recorded_answer() -> None:
                 available.add(SAME_ANSWER.get(endpoint_id, endpoint_id))
     assert available, "nothing is available in prod"
     assert available <= recorded, f"available without a recorded BCMS answer: {sorted(available - recorded)}"
+
+
+def test_bcms_openapi_document_fits_the_dtos() -> None:
+    spec = json.loads(OPENAPI.read_text(encoding="utf-8"))
+    assert spec["openapi"].startswith("3.1")
+    prod = BackendEndpointRegistry.load(REGISTRY_PATH, Environment.PROD)
+    report = {c.endpoint_id: c for c in check(spec, prod).checks}
+    for endpoint_id in prod.ids():
+        entry = prod.entry(endpoint_id)
+        if entry is None or entry.caller != "ai_service" or prod.status(endpoint_id) != "available":
+            continue
+        result = report[endpoint_id]
+        if endpoint_id in KNOWN_NULLABLE:
+            assert (result.status, result.issues) == ("schema_mismatch", KNOWN_NULLABLE[endpoint_id])
+        else:
+            assert result.status == "ok", f"{endpoint_id}: {result.status} {result.issues}"
