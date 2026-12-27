@@ -161,6 +161,9 @@ export function recommendTemplates(
     .sort((a, b) => b.score - a.score);
 }
 
+/** " v3", or nothing when the template has no version label (BCMS's masters have none). */
+export const versionSuffix = (version: TemplateVersion) => (version.version ? ` v${version.version}` : "");
+
 /** Candidates copied from a template's items for the role's competencies (not AI-generated). */
 export function candidatesFromTemplate(
   rec: { templateId: string; version: TemplateVersion },
@@ -172,11 +175,11 @@ export function candidatesFromTemplate(
       key: `tpl-${rec.templateId}-${item.id}`,
       item: {
         ...structuredClone(item),
-        origin: { kind: "template" as const, source: `BCMS master ${rec.version.name} v${rec.version.version} · ${item.id.toUpperCase()}` },
+        origin: { kind: "template" as const, source: `BCMS master ${rec.version.name}${versionSuffix(rec.version)} · ${item.id.toUpperCase()}` },
       },
       outsideProfile: false,
       skillId: null,
-      sourceTexts: [`${rec.version.name} v${rec.version.version}, question ${item.id.toUpperCase()}`],
+      sourceTexts: [`${rec.version.name}${versionSuffix(rec.version)}, question ${item.id.toUpperCase()}`],
       include: true,
     }));
 }

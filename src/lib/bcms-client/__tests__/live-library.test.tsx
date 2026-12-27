@@ -462,11 +462,15 @@ describe("An assessment from BCMS", () => {
 
 describe("The AI Assessment Builder with BCMS", () => {
   /** The mock AI design for a role, with the BCMS role's skills set to two of its competencies. */
-  async function builderSetup(a = assessment(), extra: Record<string, unknown> = {}) {
+  async function builderSetup(
+    a = assessment(),
+    extra: Record<string, unknown> | ((names: string[]) => Record<string, unknown>) = {},
+  ) {
     const client = mockClient("user-priya");
     const envelope = await client.designAssessment({ role_id: "role-ssa", questions_per_competency: 1 });
     const [first, second] = envelope.draft.payload.competencies;
     const design = vi.spyOn(client, "designAssessment").mockResolvedValue(envelope);
+    const more = typeof extra === "function" ? extra([first!.skill_name, second!.skill_name]) : extra;
     const bcms = bcmsWith(
       {
         "GET /job-roles": {
@@ -487,7 +491,7 @@ describe("The AI Assessment Builder with BCMS", () => {
         [`PATCH /org-assessments/${ID}`]: { assessment: a },
         [`POST /org-assessments/${ID}/questions`]: { question: question() },
         [`POST /org-assessments/${ID}/submit`]: { assessment: { ...a, status: "awaiting_approval" } },
-        ...extra,
+        ...more,
       },
       a,
     );
@@ -500,8 +504,6 @@ describe("The AI Assessment Builder with BCMS", () => {
     renderWithAi(<AiBuilderView assessmentId={ID} />, client);
     const roles = await screen.findByLabelText("Approved role profile");
     expect(within(roles).getAllByRole("option").map((o) => o.textContent)).toEqual(["Sales Lead · Sales"]);
-    // BCMS does not show a master's questions before copying it.
-    expect(screen.queryByRole("tab", { name: "Template" })).toBeNull();
 
     await user.click(screen.getByRole("tab", { name: "Generate" }));
     await user.click(await screen.findByRole("button", { name: "Generate Draft Items" }));
@@ -522,6 +524,65 @@ describe("The AI Assessment Builder with BCMS", () => {
       expect(new Date(body.origin!.generatedAt!).toISOString()).toBe(body.origin!.generatedAt);
     }
     await waitFor(() => expect(screen.queryByRole("list", { name: "Draft items" })).toBeNull());
+  });
+
+  it("recommends BCMS templates for the role and adds their matching questions", async () => {
+    const user = userEvent.setup();
+    const OTHER = "7081a2b3-c4d5-4e6f-8a7b-8c9d0e1f2a3b";
+    const { client, bcms, names } = await builderSetup(assessment(), ([first]) => {
+      const matching = { ...master, competencies: [first!, "Negotiation"], questionCount: 2 };
+      const unrelated = { ...master, id: OTHER, name: "Finance – Core", competencies: ["Budgeting"] };
+      return {
+        "GET /org-assessments/templates": { templates: [unrelated, matching] },
+        [`GET /org-assessments/templates/${MASTER}`]: {
+          template: {
+            ...matching,
+            questions: [
+              question({ number: 1, competency: first!, text: "How do you handle the first call of the day?" }),
+              question({ number: 2, competency: "Negotiation", text: "A buyer asks for a discount." }),
+            ],
+          },
+        },
+      };
+    });
+    renderWithAi(<AiBuilderView assessmentId={ID} />, client);
+    await user.click(await screen.findByRole("tab", { name: "Template" }));
+    await user.click(await screen.findByRole("button", { name: "Recommend Templates" }));
+
+    const list = await screen.findByRole("list", { name: "Recommended templates" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(1);
+    expect(within(list).getByText("Sales Executive – Core")).toBeTruthy();
+    expect(within(list).queryByText(/^ ?v/)).toBeNull();
+    expect(within(list).getByText(/with 1 ready-made question\./)).toBeTruthy();
+    // Only the templates that cover the role are read.
+    expect(bcms.sent("GET", `/org-assessments/templates/${OTHER}`)).toHaveLength(0);
+
+    await user.click(within(list).getByRole("button", { name: "Add matching questions" }));
+    const drafts = await screen.findByRole("list", { name: "Draft items" });
+    expect(within(drafts).getByText("How do you handle the first call of the day?")).toBeTruthy();
+    expect(within(drafts).queryByText("A buyer asks for a discount.")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Save Draft (1)" }));
+    await waitFor(() => expect(bcms.sent("POST", `/org-assessments/${ID}/questions`)).toHaveLength(1));
+    expect(bcms.sent("POST", `/org-assessments/${ID}/questions`)[0]!.body).toMatchObject({
+      text: "How do you handle the first call of the day?",
+      competency: names[0],
+      origin: { kind: "template", source: "BCMS master Sales Executive – Core · Q1" },
+    });
+  });
+
+  it("says why when the recommended templates cannot be read", async () => {
+    const user = userEvent.setup();
+    const { client } = await builderSetup(assessment(), ([first]) => ({
+      "GET /org-assessments/templates": { templates: [{ ...master, competencies: [first!] }] },
+      [`GET /org-assessments/templates/${MASTER}`]: refuse(404, "NOT_FOUND", "Template not found"),
+    }));
+    const error = vi.spyOn(toast, "error");
+    renderWithAi(<AiBuilderView assessmentId={ID} />, client);
+    await user.click(await screen.findByRole("tab", { name: "Template" }));
+    await user.click(await screen.findByRole("button", { name: "Recommend Templates" }));
+    await waitFor(() => expect(error).toHaveBeenCalledWith("Could not load the templates' questions from BCMS."));
+    expect(screen.queryByRole("list", { name: "Recommended templates" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Recommend Templates" })).toBeTruthy();
   });
 
   it("saves and sends the draft for review", async () => {
