@@ -44,7 +44,7 @@ function PreviewBody({ version, onClose }: { version: TemplateVersion; onClose: 
       <DialogHeader>
         <DialogTitle>Candidate preview: {view.name}</DialogTitle>
         <DialogDescription>
-          v{version.version} · This is what candidates see. Answer keys and rubrics are never sent to them.
+          {version.version ? `v${version.version} · ` : ""}This is what candidates see. Answer keys and rubrics are never sent to them.
         </DialogDescription>
       </DialogHeader>
       <div className="min-h-48 rounded-xl border border-border-slate bg-slate-50 p-5">
