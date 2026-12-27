@@ -11,10 +11,12 @@ import type {
   AssessmentRef,
   AttemptEvent,
   CameraEvent,
+  CameraLog,
   CameraPolicy,
   CvBankEntry,
   EmploymentType,
   HmDecision,
+  InterviewEvent,
   LiveAttempt,
   LiveInterview,
   OutboxEmail,
@@ -123,7 +125,7 @@ export type BcmsApplication = {
 };
 
 /** A written interview in BCMS's application detail; answers are marked 0-5 by a person. */
-export type BcmsInterview = Omit<LiveInterview, "questions" | "score" | "passed" | "awaitingMarking"> & {
+export type BcmsInterview = Omit<LiveInterview, "questions" | "score" | "passed" | "awaitingMarking" | "events" | "camera"> & {
   questions: Array<{
     id: string;
     text: string;
@@ -141,6 +143,8 @@ export type BcmsInterview = Omit<LiveInterview, "questions" | "score" | "passed"
   score?: number | null;
   passed?: boolean | null;
   awaitingMarking?: number;
+  events?: BcmsAttemptEvent[];
+  camera?: BcmsCameraLog;
 };
 
 export function interviewFromBcms(i: BcmsInterview): LiveInterview {
@@ -162,6 +166,8 @@ export function interviewFromBcms(i: BcmsInterview): LiveInterview {
     score: i.score ?? null,
     passed: i.passed ?? null,
     awaitingMarking: i.awaitingMarking ?? 0,
+    events: (i.events ?? []).map((e) => ({ type: e.type as InterviewEvent["type"], at: e.at, note: eventNote(e) })),
+    camera: cameraFromBcms(i.camera),
   };
 }
 
@@ -183,13 +189,7 @@ export type BcmsCandidateAssessment = {
   awaitingMarking: number;
   extraTime?: Array<{ minutes: number; reason: string; by: { id: string | null; name: string | null }; at: string }>;
   events?: BcmsAttemptEvent[];
-  camera?: {
-    policy: CameraPolicy;
-    agreedAt: string | null;
-    waived: { by: { id: string | null; name: string | null }; at: string; reason: string } | null;
-    on: boolean;
-    events: BcmsAttemptEvent[];
-  };
+  camera?: BcmsCameraLog;
   written: Array<{
     questionId: string;
     title: string;
@@ -203,8 +203,29 @@ export type BcmsCandidateAssessment = {
 
 type BcmsAttemptEvent = { type: string; at: string; note: string | null; by: { id: string | null; name: string | null } | null };
 
+/** The camera log BCMS keeps for an assessment attempt or an interview. */
+type BcmsCameraLog = {
+  policy: CameraPolicy;
+  agreedAt: string | null;
+  waived: { by: { id: string | null; name: string | null }; at: string; reason: string } | null;
+  on: boolean;
+  events: BcmsAttemptEvent[];
+};
+
 /** An event's note for HR, with who did it when HR did. */
 const eventNote = (e: BcmsAttemptEvent) => [e.by?.name ? `by ${e.by.name}` : "", e.note ?? ""].filter(Boolean).join(": ") || undefined;
+
+/** The camera log for HR; null when the vacancy has no camera. */
+function cameraFromBcms(c: BcmsCameraLog | undefined): CameraLog | null {
+  if (!c || c.policy === "off") return null;
+  return {
+    policy: c.policy,
+    agreedAt: c.agreedAt,
+    waived: c.waived ? { by: c.waived.by.name ?? "", at: c.waived.at, reason: c.waived.reason } : null,
+    on: c.on,
+    events: c.events.map((e) => ({ type: e.type as CameraEvent["type"], at: e.at, note: eventNote(e) })),
+  };
+}
 
 export function attemptFromBcms(c: BcmsCandidateAssessment): LiveAttempt {
   return {
@@ -224,16 +245,7 @@ export function attemptFromBcms(c: BcmsCandidateAssessment): LiveAttempt {
     awaitingMarking: c.awaitingMarking,
     extraTime: (c.extraTime ?? []).map((x) => ({ minutes: x.minutes, reason: x.reason, by: x.by.name ?? "", at: x.at })),
     events: (c.events ?? []).map((e) => ({ type: e.type as AttemptEvent["type"], at: e.at, note: eventNote(e) })),
-    camera:
-      c.camera && c.camera.policy !== "off"
-        ? {
-            policy: c.camera.policy,
-            agreedAt: c.camera.agreedAt,
-            waived: c.camera.waived ? { by: c.camera.waived.by.name ?? "", at: c.camera.waived.at, reason: c.camera.waived.reason } : null,
-            on: c.camera.on,
-            events: c.camera.events.map((e) => ({ type: e.type as CameraEvent["type"], at: e.at, note: eventNote(e) })),
-          }
-        : null,
+    camera: cameraFromBcms(c.camera),
     written: c.written.map((w) => ({
       questionId: w.questionId,
       title: w.title,
@@ -825,6 +837,14 @@ export const liveRecruitment = {
     const { application } = await send<{ application: BcmsApplication }>("PUT", `/applications/${id}/interviews/${interviewId}/answers/${questionId}`, {
       score,
       comment: comment.trim(),
+    });
+    putLiveRecord("applications", applicationFromBcms(application, organisationId));
+  },
+  /** Lets the candidate answer the interview without the camera the vacancy requires. */
+  async waiveInterviewCamera(organisationId: string, id: string, interviewId: string, reason: string) {
+    if (!reason.trim()) throw new RecruitmentError("Give a reason.");
+    const { application } = await send<{ application: BcmsApplication }>("POST", `/applications/${id}/interviews/${interviewId}/camera-waiver`, {
+      reason: reason.trim(),
     });
     putLiveRecord("applications", applicationFromBcms(application, organisationId));
   },

@@ -25,6 +25,7 @@ import { formatDateTime, runAction, runCommand } from "./recruitment-shared";
 const EVENT_LABEL: Record<string, string> = {
   invited: "Invitation sent",
   resent: "Invitation resent (new link)",
+  opened: "Link opened",
   consented: "Consent given",
   consent_declined: "Asked for an alternative",
   equipment_checked: "Equipment checked",
@@ -224,18 +225,24 @@ export function InterviewResults({
 
       <CameraLogPanel organisationId={organisationId} applicationId={applicationId} stage="interview" actor={actor} record={session} />
 
-      <section className="rounded-2xl border border-border-slate bg-white p-5" aria-label="Interview events">
-        <h2 className="font-bold text-navy">Consent and technical events</h2>
-        <ul className="mt-2 space-y-1 text-sm text-slate-600">
-          {[...session.events].reverse().map((e, i) => (
-            <li key={`${e.type}-${e.at}-${i}`}>
-              <span className="font-semibold text-navy">{EVENT_LABEL[e.type] ?? e.type}</span> · {formatDateTime(e.at)}
-              {e.note ? <span className="text-slate-500"> — {e.note}</span> : null}
-            </li>
-          ))}
-        </ul>
-      </section>
+      <InterviewEventList events={session.events} />
     </div>
+  );
+}
+
+function InterviewEventList({ events }: { events: Array<{ type: string; at: string; note?: string }> }) {
+  return (
+    <section className="rounded-2xl border border-border-slate bg-white p-5" aria-label="Interview events">
+      <h2 className="font-bold text-navy">Consent and technical events</h2>
+      <ul className="mt-2 space-y-1 text-sm text-slate-600">
+        {[...events].reverse().map((e, i) => (
+          <li key={`${e.type}-${e.at}-${i}`}>
+            <span className="font-semibold text-navy">{EVENT_LABEL[e.type] ?? e.type}</span> · {formatDateTime(e.at)}
+            {e.note ? <span className="text-slate-500"> — {e.note}</span> : null}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -343,6 +350,28 @@ export function LiveInterviewResults({ organisationId, candidate }: { organisati
                 ))}
               </ol>
             )}
+            {interview.camera ? (
+              <CameraLogPanel
+                organisationId={organisationId}
+                applicationId={candidate.id}
+                stage="interview"
+                actor=""
+                record={{
+                  camera: interview.camera,
+                  status: interview.state,
+                  // BCMS keeps no start time for a written interview: the log counts from when the link was opened.
+                  startedAt: interview.events.find((e) => e.type === "opened")?.at ?? interview.camera.agreedAt,
+                  submittedAt: interview.submittedAt,
+                }}
+                onAllow={(reason) =>
+                  runCommand(
+                    () => liveRecruitment.waiveInterviewCamera(organisationId, candidate.id, interview.id, reason),
+                    "Candidate can continue without a camera.",
+                  )
+                }
+              />
+            ) : null}
+            {interview.events.length ? <InterviewEventList events={interview.events} /> : null}
           </section>
         );
       })}

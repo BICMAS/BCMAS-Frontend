@@ -18,6 +18,8 @@ import {
   loadInterviewLink,
   reportAssessmentCamera,
   reportAssessmentEvent,
+  reportInterviewCamera,
+  reportInterviewEvent,
   startAssessmentLink,
   submitAssessmentLink,
   submitInterviewLink,
@@ -312,11 +314,21 @@ type KeptInterview = {
   mode: "voice" | "text" | null;
   answers: Record<string, { text: string; repeats: number }>;
   position: number;
+  agreed?: boolean;
+  opened?: boolean;
 };
 
 export function LiveCandidateInterviewView({ token }: { token: string }) {
   const { loading, data, error, setData } = useLoaded<BcmsCandidateInterview>(() => loadInterviewLink(token), token);
   const [kept, keep, forget] = useKept<KeptInterview>("interview", token, { started: false, mode: null, answers: {}, position: 0 });
+
+  // Tells HR the candidate opened the link (once from this browser).
+  const open = data?.state === "open";
+  useEffect(() => {
+    if (!open || kept.opened) return;
+    keep((k) => ({ ...k, opened: true }));
+    quietly(reportInterviewEvent(token, "opened"));
+  }, [open, kept.opened, keep, token]);
 
   if (!token) return <InterviewLinkNotFound />;
   if (loading) return <LoadingSkeleton rows={4} className="w-full max-w-2xl" />;
@@ -335,7 +347,7 @@ export function LiveCandidateInterviewView({ token }: { token: string }) {
     questions: data.questions.map((q) => ({ id: q.id, text: q.text, competency: "" })),
     answers: kept.answers,
     position: kept.position,
-    camera: { policy: "off", waived: false, agreed: false },
+    camera: { policy: data.camera ?? "off", waived: data.cameraWaived ?? false, agreed: kept.agreed ?? false },
     supportEmail: contact(data.organisation),
   };
 
@@ -355,6 +367,17 @@ export function LiveCandidateInterviewView({ token }: { token: string }) {
           await submitInterviewLink(token, Object.fromEntries(Object.entries(kept.answers).map(([id, a]) => [id, a.text])));
           forget();
           setData({ ...data, state: "submitted" });
+        },
+        declineConsent: (message) => quietly(reportInterviewEvent(token, "consent_declined", message)),
+        reportProblem: (message, reschedule) =>
+          quietly(reportInterviewEvent(token, reschedule ? "reschedule_requested" : "technical_issue", message)),
+        camera: {
+          record: (on, note) => quietly(reportInterviewCamera(token, on ? "on" : "off", note)),
+          agree: () => {
+            keep((k) => ({ ...k, agreed: true }));
+            quietly(reportInterviewCamera(token, "agreed"));
+          },
+          requestAlternative: (message) => quietly(reportInterviewCamera(token, "alternative_requested", message)),
         },
       }}
     />

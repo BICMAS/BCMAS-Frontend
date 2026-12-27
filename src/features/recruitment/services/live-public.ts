@@ -157,6 +157,9 @@ export const reportAssessmentCamera = (token: string, type: AssessmentCameraEven
 export type BcmsCandidateInterview = {
   organisation: string;
   vacancy: string;
+  /** The vacancy's camera setting, and whether HR let this candidate continue without one. */
+  camera?: "off" | "optional" | "required";
+  cameraWaived?: boolean;
   candidate: string;
   state: "open" | "submitted" | "expired";
   expiresAt: string;
@@ -168,6 +171,16 @@ const interviewPath = (token: string) => `/public/interviews/${encodeURIComponen
 export const loadInterviewLink = (token: string) => read<BcmsCandidateInterview>(interviewPath(token));
 export const submitInterviewLink = (token: string, answers: Record<string, string>) =>
   send<{ submitted: true }>("POST", `${interviewPath(token)}/submit`, { consent: true, answers });
+
+export type InterviewEvent = "opened" | "technical_issue" | "reschedule_requested" | "consent_declined";
+
+/** What the candidate's interview page reports; requests also reach the hiring team. */
+export const reportInterviewEvent = (token: string, type: InterviewEvent, note?: string) =>
+  send<null>("POST", `${interviewPath(token)}/events`, note ? { type, note: note.slice(0, 500) } : { type });
+
+/** The interview's camera log: times only, never a picture. */
+export const reportInterviewCamera = (token: string, type: AssessmentCameraEvent, note?: string) =>
+  send<null>("POST", `${interviewPath(token)}/camera`, note ? { type, note: note.slice(0, 500) } : { type });
 
 /* ── CV bank ───────────────────────────────────────────────────────────── */
 

@@ -218,6 +218,10 @@ export type LiveInterview = {
   passed: boolean | null;
   /** Answers still waiting for a mark. */
   awaitingMarking: number;
+  /** What happened on the link, oldest first, starting with the invitation. */
+  events: InterviewEvent[];
+  /** The camera log; null when the vacancy has no camera. */
+  camera: CameraLog | null;
 };
 
 /** A written answer as BCMS gives it with the attempt, marked 0-5 by a person against the rubric. */
@@ -411,6 +415,7 @@ export type InterviewEvent = {
   type:
     | "invited"
     | "resent"
+    | "opened"
     | "consented"
     | "consent_declined"
     | "equipment_checked"
