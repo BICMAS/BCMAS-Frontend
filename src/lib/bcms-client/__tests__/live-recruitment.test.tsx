@@ -675,6 +675,48 @@ describe("Written interviews in BCMS", () => {
     expect(within(shown).getByText(/Scored 4\/5 by Priya Shah/)).toBeTruthy();
   });
 
+  it("shows the interview's events and camera log, and lets HR allow it without a camera", async () => {
+    const camera = { policy: "required" as const, agreedAt: null, waived: null, on: false, events: [] };
+    const events = [
+      { type: "invited", at: "2026-12-20T09:00:00Z", note: null, by: null },
+      { type: "opened", at: "2026-12-20T10:00:00Z", note: null, by: null },
+      { type: "technical_issue", at: "2026-12-20T10:05:00Z", note: "My microphone stopped", by: null },
+    ];
+    const open = interview({ events, camera });
+    const bcms = bcmsWith(
+      {
+        [`GET /applications/${APP}`]: { application: application({ status: "interview", interviews: [open] }) },
+        [`POST /applications/${APP}/interviews/${INTERVIEW}/camera-waiver`]: (call: Call) => {
+          const waived = { by: { id: ME, name: "Priya Shah" }, at: "2026-12-20T11:00:00Z", reason: (call.body as { reason: string }).reason };
+          return { application: application({ status: "interview", interviews: [interview({ events, camera: { ...camera, waived } })] }) };
+        },
+      },
+      vacancy({ camera: "required", assessment: null, interview: withInterview.interview }),
+    );
+    renderWithAi(<CandidateProfileView candidateId={APP} />);
+    await userEvent.click(await screen.findByRole("tab", { name: "Interview" }));
+    const list = await screen.findByRole("region", { name: "Interview events" });
+    expect(within(list).getByText("Link opened")).toBeTruthy();
+    expect(within(list).getByText("Technical problem reported")).toBeTruthy();
+    expect(within(list).getByText(/My microphone stopped/)).toBeTruthy();
+    const log = screen.getByRole("region", { name: "Camera log" });
+    await userEvent.type(within(log).getByLabelText("Reason for allowing without camera"), "No webcam at home");
+    await userEvent.click(within(log).getByRole("button", { name: "Allow without camera" }));
+    await waitFor(() =>
+      expect(bcms.sent("POST", `/applications/${APP}/interviews/${INTERVIEW}/camera-waiver`)[0]?.body).toEqual({ reason: "No webcam at home" }),
+    );
+    expect(await within(screen.getByRole("region", { name: "Camera log" })).findByText(/Allowed without camera by Priya Shah/)).toBeTruthy();
+  });
+
+  it("shows no camera log when the vacancy has no camera", async () => {
+    const off = interview({ camera: { policy: "off", agreedAt: null, waived: null, on: false, events: [] } });
+    bcmsWith({ [`GET /applications/${APP}`]: { application: application({ status: "interview", interviews: [off] }) } }, withInterview);
+    renderWithAi(<CandidateProfileView candidateId={APP} />);
+    await userEvent.click(await screen.findByRole("tab", { name: "Interview" }));
+    expect(await screen.findByRole("region", { name: "Written interview" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Camera log" })).toBeNull();
+  });
+
   it("says why when the question set has too many questions, and sends nothing", async () => {
     const many = { assessment: { questions: Array.from({ length: 11 }, (_, i) => ({ title: "", text: `Interview question number ${i + 1}?`, responseType: "WRITTEN" })) } };
     const bcms = bcmsWith(

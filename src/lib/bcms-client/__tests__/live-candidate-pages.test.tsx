@@ -192,17 +192,16 @@ describe("A written interview link from BCMS", () => {
     const bcms = fakeBcms({
       [`GET /public/interviews/${TOKEN}`]: interview,
       [`POST /public/interviews/${TOKEN}/submit`]: (call: Call) => ({ submitted: (call.body as { consent: boolean }).consent }),
+      [`POST /public/interviews/${TOKEN}/events`]: null,
     });
     render(<LiveCandidateInterviewView token={TOKEN} />);
     expect(await screen.findByText(/agree to my answers being shared with the hiring team/)).toBeTruthy();
     expect(screen.queryByText(/AI suggests scores/)).toBeNull();
-    expect(screen.queryByRole("button", { name: /another way to take part/ })).toBeNull();
     await userEvent.click(screen.getByRole("checkbox"));
     await userEvent.click(screen.getByRole("button", { name: "Continue to equipment check" }));
     await userEvent.click(screen.getByRole("radio", { name: /Type my answers/ }));
     await userEvent.click(screen.getByRole("button", { name: "Start Interview" }));
     await userEvent.type(await screen.findByRole("textbox", { name: "Your answer" }), "I called them the same day and fixed the order.");
-    expect(screen.queryByRole("button", { name: /Report a problem/ })).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "End Interview" }));
     await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "End Interview" }));
     expect(await screen.findByText("Interview complete")).toBeTruthy();
@@ -210,6 +209,89 @@ describe("A written interview link from BCMS", () => {
       consent: true,
       answers: { q1: "I called them the same day and fixed the order." },
     });
+  });
+});
+
+describe("Reports and the camera on a written interview link", () => {
+  const interview: BcmsCandidateInterview = {
+    organisation: "Acme Foods",
+    vacancy: "Field Sales Lead",
+    candidate: "Kemi",
+    state: "open",
+    expiresAt: "2999-01-01T00:00:00Z",
+    questions: [{ id: "q1", text: "Tell us about a time you won back an unhappy customer." }],
+  };
+  const reports = (bcms: ReturnType<typeof fakeBcms>, what: "events" | "camera") =>
+    bcms.sent("POST", `/public/interviews/${TOKEN}/${what}`).map((c) => c.body);
+
+  async function startInterview() {
+    await screen.findByText(/agree to my answers being shared/);
+    await userEvent.click(screen.getByRole("checkbox"));
+    await userEvent.click(screen.getByRole("button", { name: "Continue to equipment check" }));
+    await userEvent.click(screen.getByRole("radio", { name: /Type my answers/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Start Interview" }));
+  }
+
+  it("tells BCMS once that the link was opened", async () => {
+    const bcms = fakeBcms({ [`GET /public/interviews/${TOKEN}`]: interview, [`POST /public/interviews/${TOKEN}/events`]: null });
+    const { unmount } = render(<LiveCandidateInterviewView token={TOKEN} />);
+    await waitFor(() => expect(reports(bcms, "events")).toEqual([{ type: "opened" }]));
+    unmount();
+    render(<LiveCandidateInterviewView token={TOKEN} />);
+    expect(await screen.findByText(/agree to my answers being shared/)).toBeTruthy();
+    expect(reports(bcms, "events")).toHaveLength(1);
+  });
+
+  it("asks for another way to take part", async () => {
+    const bcms = fakeBcms({ [`GET /public/interviews/${TOKEN}`]: interview, [`POST /public/interviews/${TOKEN}/events`]: null });
+    render(<LiveCandidateInterviewView token={TOKEN} />);
+    await userEvent.click(await screen.findByRole("button", { name: /another way to take part/ }));
+    await userEvent.type(within(screen.getByRole("dialog")).getByRole("textbox", { name: "Your message" }), "I need a phone call");
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Send" }));
+    expect(await screen.findByText(/will contact you about an alternative/)).toBeTruthy();
+    await waitFor(() => expect(reports(bcms, "events")).toContainEqual({ type: "consent_declined", note: "I need a phone call" }));
+  });
+
+  it("reports a problem, asking to reschedule", async () => {
+    const bcms = fakeBcms({ [`GET /public/interviews/${TOKEN}`]: interview, [`POST /public/interviews/${TOKEN}/events`]: null });
+    render(<LiveCandidateInterviewView token={TOKEN} />);
+    await startInterview();
+    await userEvent.click(await screen.findByRole("button", { name: /Report a problem/ }));
+    const dialog = screen.getByRole("dialog");
+    await userEvent.type(within(dialog).getByRole("textbox", { name: "What happened?" }), "My laptop is failing");
+    await userEvent.click(within(dialog).getByRole("checkbox", { name: "I would like to reschedule" }));
+    await userEvent.click(within(dialog).getByRole("button", { name: "Send" }));
+    await waitFor(() =>
+      expect(reports(bcms, "events")).toContainEqual({ type: "reschedule_requested", note: "My laptop is failing" }),
+    );
+  });
+
+  it("follows the vacancy's camera setting and records the candidate's agreement", async () => {
+    const bcms = fakeBcms({
+      [`GET /public/interviews/${TOKEN}`]: { ...interview, camera: "required" },
+      [`POST /public/interviews/${TOKEN}/events`]: null,
+      [`POST /public/interviews/${TOKEN}/camera`]: null,
+    });
+    render(<LiveCandidateInterviewView token={TOKEN} />);
+    await screen.findByText(/agree to my answers being shared/);
+    await userEvent.click(screen.getByRole("checkbox"));
+    await userEvent.click(screen.getByRole("button", { name: "Continue to equipment check" }));
+    expect(await screen.findByRole("heading", { name: "Camera required" })).toBeTruthy();
+    await userEvent.click(screen.getByRole("checkbox", { name: "I agree to use my camera" }));
+    await userEvent.click(screen.getByRole("button", { name: "Turn on camera" }));
+    await waitFor(() => expect(reports(bcms, "camera")).toContainEqual({ type: "agreed" }));
+  });
+
+  it("says when the recruitment team allowed the candidate to continue without a camera", async () => {
+    fakeBcms({
+      [`GET /public/interviews/${TOKEN}`]: { ...interview, camera: "required", cameraWaived: true },
+      [`POST /public/interviews/${TOKEN}/events`]: null,
+    });
+    render(<LiveCandidateInterviewView token={TOKEN} />);
+    await screen.findByText(/agree to my answers being shared/);
+    await userEvent.click(screen.getByRole("checkbox"));
+    await userEvent.click(screen.getByRole("button", { name: "Continue to equipment check" }));
+    expect(await screen.findByText("The recruitment team has confirmed you can continue without a camera.")).toBeTruthy();
   });
 });
 

@@ -34,7 +34,7 @@ import {
   submitInterview,
 } from "../services/interview";
 import { RecruitmentError, recruitmentRevision, subscribeRecruitment } from "../services/vacancies";
-import { CameraSetup, CameraStrip, useSessionCamera } from "./candidate-camera";
+import { CameraSetup, CameraStrip, useSessionCamera, type CameraLink } from "./candidate-camera";
 import { formatDate } from "./recruitment-shared";
 
 export const AI_INTERVIEWER = { name: "Ada", role: "AI interviewer" } as const;
@@ -54,6 +54,8 @@ export type InterviewActions = {
   submit: () => void | Promise<void>;
   declineConsent?: (message: string) => void;
   reportProblem?: (message: string, reschedule: boolean) => void;
+  /** Where the camera log goes (BCMS for a live link); the sample records without it. */
+  camera?: CameraLink;
   written?: boolean;
 };
 
@@ -99,7 +101,7 @@ export function InterviewScreen({ token, view, actions }: { token: string; view:
   const [error, setError] = useState<string | null>(null);
   const [step, setStep] = useState<"intro" | "equipment">("intro");
 
-  const { camera, blocked } = useSessionCamera("interview", token, view);
+  const { camera, blocked } = useSessionCamera("interview", token, view, actions.camera);
 
   const run = (fn: () => void) => {
     try {
@@ -164,7 +166,7 @@ export function InterviewScreen({ token, view, actions }: { token: string; view:
             {view.consentGiven ? (
               <p className="mt-4 text-sm text-slate-600">You have agreed to how the interview works. Check your equipment, then start.</p>
             ) : null}
-            <CameraSetup stage="interview" token={token} value={view.camera} camera={camera} supportEmail={view.supportEmail} />
+            <CameraSetup stage="interview" token={token} value={view.camera} camera={camera} supportEmail={view.supportEmail} link={actions.camera} />
             <Equipment
               cameraBlocked={blocked}
               initialMode={view.answerMode ?? "text"}
@@ -183,7 +185,7 @@ export function InterviewScreen({ token, view, actions }: { token: string; view:
     <Card wide>
       {header}
       {blocked ? (
-        <CameraSetup stage="interview" token={token} value={view.camera} camera={camera} supportEmail={view.supportEmail} paused />
+        <CameraSetup stage="interview" token={token} value={view.camera} camera={camera} supportEmail={view.supportEmail} link={actions.camera} paused />
       ) : (
         <CameraStrip value={view.camera} camera={camera} />
       )}
