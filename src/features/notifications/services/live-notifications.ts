@@ -139,8 +139,7 @@ export function relativeTime(iso: string, now: Date): string {
 
 /**
  * A BCMS notification in the shape the Notifications page shows. Unread ones are listed under "New";
- * the section is fixed when loaded, so marking one read doesn't move it. BCMS can't delete
- * notifications, so there is no Dismiss.
+ * the section is fixed when loaded, so marking one read doesn't move it. Dismiss deletes it in BCMS.
  */
 export function toAppNotification(n: BcmsNotification, portal: UserPortal, now: Date): AppNotification {
   const action = notificationAction(n, portal);
@@ -153,6 +152,7 @@ export function toAppNotification(n: BcmsNotification, portal: UserPortal, now: 
     read: n.isRead,
     section: n.isRead ? "earlier" : "new",
     ...(action ? { primaryAction: action } : {}),
+    dismissible: true,
     icon: iconFor(n.kind),
   };
 }

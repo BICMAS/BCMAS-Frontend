@@ -99,7 +99,7 @@ describe("Where a BCMS notification leads", () => {
 });
 
 describe("Notifications page from BCMS", () => {
-  it("lists the person's notifications, unread ones as new, without Dismiss", async () => {
+  it("lists the person's notifications, unread ones as new, each with Dismiss", async () => {
     const bcms = fakeBcms({ "GET /notifications": PAGE });
     await showLive();
     expect(bcms.calls[0]!.path).toBe("/notifications?limit=100");
@@ -116,8 +116,41 @@ describe("Notifications page from BCMS", () => {
     expect(within(earlier).getByText("BICMAS support has read-only access to your organisation")).toBeTruthy();
     expect(within(earlier).queryByRole("link")).toBeNull();
 
-    // BCMS can't delete notifications.
-    expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
+    expect(screen.getAllByRole("button", { name: /^Dismiss/ })).toHaveLength(3);
+    expect(useNotificationsStore.getState().unreadCount()).toBe(2);
+  });
+
+  it("dismisses one in BCMS", async () => {
+    const bcms = fakeBcms({ "GET /notifications": PAGE, [`DELETE /notifications/${B}`]: null });
+    await showLive();
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss: New training: AI Ethics" }));
+    expect(screen.queryByText("New training: AI Ethics")).toBeNull();
+    await waitFor(() => expect(bcms.sent("DELETE", `/notifications/${B}`)).toHaveLength(1));
+    // It was unread, so the count goes down.
+    expect(useNotificationsStore.getState().unreadCount()).toBe(1);
+  });
+
+  it("puts a notification back when BCMS refuses to dismiss it", async () => {
+    fakeBcms({ "GET /notifications": PAGE, [`DELETE /notifications/${B}`]: refuse(500, "INTERNAL_SERVER_ERROR", "An unexpected error occurred") });
+    await showLive();
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss: New training: AI Ethics" }));
+    expect(await screen.findByText("New training: AI Ethics")).toBeTruthy();
+    const newer = screen.getByText("New Notifications").closest("section")!;
+    // Back in its place, after the first one.
+    expect(within(newer).getAllByRole("heading", { level: 4 }).map((h) => h.textContent)).toEqual([
+      "Your assessment results are ready: 2026 Review",
+      "New training: AI Ethics",
+    ]);
+    expect(useNotificationsStore.getState().unreadCount()).toBe(2);
+  });
+
+  it("treats one already gone in BCMS as dismissed", async () => {
+    fakeBcms({ "GET /notifications": PAGE, [`DELETE /notifications/${C}`]: refuse(404, "NOT_FOUND", "Notification not found") });
+    await showLive();
+    await userEvent.click(screen.getByRole("button", { name: /^Dismiss: BICMAS support/ }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByText("BICMAS support has read-only access to your organisation")).toBeNull();
+    // It was already read, so the count stays.
     expect(useNotificationsStore.getState().unreadCount()).toBe(2);
   });
 

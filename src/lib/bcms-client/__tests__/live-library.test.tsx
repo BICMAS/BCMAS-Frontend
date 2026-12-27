@@ -401,9 +401,36 @@ describe("An assessment from BCMS", () => {
     const viewing = screen.getByLabelText("Viewing version") as HTMLSelectElement;
     expect([...viewing.options].map((o) => o.textContent)).toEqual(["v2 · Draft", "v1 · Approved / Active"]);
     expect(screen.getByRole("button", { name: /Submit for Approval/ })).toBeTruthy();
-    // BCMS keeps approved versions, so a revision cannot be discarded.
-    expect(screen.queryByRole("button", { name: /Discard Draft/ })).toBeNull();
     expect(bcms.sent("POST", `/org-assessments/${ID}/copy`)).toHaveLength(0);
+  });
+
+  it("discards a revision, going back to the approved version", async () => {
+    const revising = assessment({ status: "draft", version: 1, revising: true, decidedAt: "2026-12-03T09:00:00Z", name: "Screening (changed)" });
+    const approved = assessment({ status: "approved", version: 1, decidedAt: "2026-12-03T09:00:00Z" });
+    const bcms = bcmsWith(
+      {
+        [`GET /org-assessments/${ID}/versions/1`]: { version: saved(1, { current: true }) },
+        [`POST /org-assessments/${ID}/discard-revision`]: { assessment: { ...approved, questions: [question()] } },
+      },
+      revising,
+    );
+    render(<OrgAssessmentDetailsView assessmentId={ID} />);
+    await userEvent.click(await screen.findByRole("button", { name: /Discard Draft/ }));
+    await waitFor(() => expect(bcms.sent("POST", `/org-assessments/${ID}/discard-revision`)).toHaveLength(1));
+    expect(bcms.sent("DELETE", `/org-assessments/${ID}`)).toHaveLength(0);
+    // The assessment stays, back on its approved version.
+    expect(push).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole("button", { name: /Submit for Approval/ })).toBeNull());
+    expect(await screen.findByRole("button", { name: /Customise \(new version\)/ })).toBeTruthy();
+  });
+
+  it("deletes a draft that was never approved", async () => {
+    const bcms = bcmsWith({ [`DELETE /org-assessments/${ID}`]: null });
+    render(<OrgAssessmentDetailsView assessmentId={ID} />);
+    await userEvent.click(await screen.findByRole("button", { name: /Discard Draft/ }));
+    await waitFor(() => expect(bcms.sent("DELETE", `/org-assessments/${ID}`)).toHaveLength(1));
+    expect(bcms.sent("POST", `/org-assessments/${ID}/discard-revision`)).toHaveLength(0);
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/talent/library"));
   });
 
   it("shows every approved version, read from BCMS", async () => {

@@ -10,5 +10,7 @@ export type AppNotification = {
   section: "new" | "earlier";
   primaryAction?: { label: string; href: string };
   secondaryActionLabel?: string;
+  /** A Dismiss button alongside Mark read (BCMS notifications). */
+  dismissible?: boolean;
   icon: "assessment" | "evidence" | "learning" | "system";
 };

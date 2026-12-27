@@ -156,7 +156,7 @@ const ENDPOINTS: Endpoint[] = [
   endpoint("GET", "org-assessments/:id"),
   endpoint("PATCH", "org-assessments/:id"),
   endpoint("DELETE", "org-assessments/:id"),
-  endpoint("POST", "org-assessments/:id/(?:copy|submit|withdraw|approve|return|revise|retire|questions)"),
+  endpoint("POST", "org-assessments/:id/(?:copy|submit|withdraw|approve|return|revise|discard-revision|retire|questions)"),
   endpoint("GET", "org-assessments/:id/versions(?:/[1-9][0-9]{0,5})?"),
   endpoint("POST", "org-assessments/:id/questions/:id/review"),
   endpoint("PUT", "org-assessments/:id/questions/order"),
@@ -204,6 +204,7 @@ const ENDPOINTS: Endpoint[] = [
   endpoint("GET", "notifications"),
   endpoint("POST", "notifications/read-all"),
   endpoint("POST", "notifications/:id/read"),
+  endpoint("DELETE", "notifications/:id"),
   // Learning library, training plan and development plans (the L&D Library feature)
   endpoint("GET", "learning/resources"),
   endpoint("POST", "learning/resources"),
