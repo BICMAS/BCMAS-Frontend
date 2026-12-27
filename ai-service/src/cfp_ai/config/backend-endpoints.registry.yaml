@@ -3,7 +3,8 @@
 # STATUS: BCMS serves the AI service's reads under /api/ai/v1. Those it has deployed and that pass
 # the contract test (tests/test_bcms_contract.py, against answers recorded from BCMS's own tests)
 # are AVAILABLE in staging and prod: BE-004, 010, 011, 012, 020, 021, 022, 023, 024, 025, 026, 030,
-# 031, 032, 040, 041, 042, 050, 051, 060, 061, 068, 070 and 071. BCMS answers BE-021 and BE-025 only
+# 031, 032, 040, 041, 042, 050, 051, 060, 061, 068, 070 and 071. BCMS also publishes its OpenAPI
+# document (BE-090), which tests/test_bcms_contract.py checks with openapi_check. BCMS answers BE-021 and BE-025 only
 # with a user's token: the service token they are listed with needs BE-003. The frontend's writes BCMS has built (BE-052, 053, 063, 067, 069, 072, 073) are
 # CONFIRMED. Everything else is PROPOSED and still needs the backend team.
 #
@@ -428,4 +429,6 @@ endpoints:
     auth: none
     purpose: Published OpenAPI 3.1 for client generation and contract tests (CI)
     used_by: [ci]
-    status: { dev: proposed, staging: proposed, prod: proposed }
+    # Served without sign-in at /api/ai/v1/openapi.json. Not served by the contract-mock, so not in dev.
+    status: { dev: proposed, staging: available, prod: available }
+    contract_ref: BCMS README, "API description (BE-090)" (BCMS #47); checked by tests/test_bcms_contract.py
