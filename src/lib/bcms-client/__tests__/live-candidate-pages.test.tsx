@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -93,7 +93,6 @@ describe("An assessment link from BCMS", () => {
     render(<LiveCandidateAssessmentView token={TOKEN} />);
     await userEvent.click(await screen.findByRole("button", { name: "Start Assessment" }));
     expect(await screen.findByText("Which customer do you call first?")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /Request Support/ })).toBeNull();
     await userEvent.click(screen.getByRole("radio", { name: "The biggest" }));
     expect(window.localStorage.getItem(`bcms-assessment-${TOKEN.slice(0, 24)}`)).toContain("a2");
     await userEvent.click(screen.getByRole("button", { name: "Next" }));
@@ -102,6 +101,68 @@ describe("An assessment link from BCMS", () => {
     expect(await screen.findByText("Assessment submitted")).toBeTruthy();
     expect(bcms.sent("POST", `/public/assessments/${TOKEN}/submit`)[0]!.body).toEqual({ answers: { [Q1]: "a2" } });
     expect(window.localStorage.getItem(`bcms-assessment-${TOKEN.slice(0, 24)}`)).toBeNull();
+  });
+
+  it("sends a written answer as text, and tells BCMS once that the link was opened", async () => {
+    const written: BcmsCandidateAssessment = {
+      ...started,
+      questions: [{ id: Q1, number: 1, title: "Q1", text: "How would you win back a lost shop?", responseType: "WRITTEN", options: [] }],
+    };
+    const bcms = fakeBcms({
+      [`GET /public/assessments/${TOKEN}`]: written,
+      [`POST /public/assessments/${TOKEN}/events`]: { recorded: true },
+      [`POST /public/assessments/${TOKEN}/submit`]: { submitted: true },
+    });
+    const { unmount } = render(<LiveCandidateAssessmentView token={TOKEN} />);
+    await userEvent.type(await screen.findByRole("textbox", { name: "Your answer" }), "Visit the owner and offer a trial order.");
+    expect(await screen.findByText("Saved", {}, { timeout: 3000 })).toBeTruthy();
+    await waitFor(() => expect(bcms.sent("POST", `/public/assessments/${TOKEN}/events`)).toHaveLength(1));
+    expect(bcms.sent("POST", `/public/assessments/${TOKEN}/events`)[0]!.body).toEqual({ type: "opened" });
+    unmount();
+    render(<LiveCandidateAssessmentView token={TOKEN} />);
+    expect(await screen.findByDisplayValue("Visit the owner and offer a trial order.")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Submit Assessment" }));
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Submit" }));
+    expect(await screen.findByText("Assessment submitted")).toBeTruthy();
+    expect(bcms.sent("POST", `/public/assessments/${TOKEN}/submit`)[0]!.body).toEqual({ answers: { [Q1]: "Visit the owner and offer a trial order." } });
+    expect(bcms.sent("POST", `/public/assessments/${TOKEN}/events`)).toHaveLength(1);
+  });
+
+  it("sends a support request to BCMS", async () => {
+    const bcms = fakeBcms({ [`GET /public/assessments/${TOKEN}`]: started, [`POST /public/assessments/${TOKEN}/events`]: { recorded: true } });
+    render(<LiveCandidateAssessmentView token={TOKEN} />);
+    await userEvent.click(await screen.findByRole("button", { name: /Request Support/ }));
+    await userEvent.type(within(screen.getByRole("dialog")).getByRole("textbox"), "The page froze");
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Send" }));
+    expect(await screen.findByText(/The recruitment team has your message/)).toBeTruthy();
+    expect(bcms.sent("POST", `/public/assessments/${TOKEN}/events`).map((c) => c.body)).toContainEqual({ type: "support_requested", note: "The page froze" });
+  });
+
+  it("adds HR's extra minutes to the time allowed", async () => {
+    fakeBcms({ [`GET /public/assessments/${TOKEN}`]: { ...base, extraMinutes: 10 } });
+    render(<LiveCandidateAssessmentView token={TOKEN} />);
+    expect(await screen.findByText("30 minutes")).toBeTruthy();
+  });
+
+  it("asks for the camera when the vacancy needs it, and records the candidate's agreement", async () => {
+    const bcms = fakeBcms({ [`GET /public/assessments/${TOKEN}`]: { ...base, camera: "required" }, [`POST /public/assessments/${TOKEN}/camera`]: { recorded: true } });
+    render(<LiveCandidateAssessmentView token={TOKEN} />);
+    expect(await screen.findByRole("heading", { name: "Camera required" })).toBeTruthy();
+    await userEvent.click(screen.getByRole("checkbox", { name: "I agree to use my camera" }));
+    await userEvent.click(screen.getByRole("button", { name: "Turn on camera" }));
+    await waitFor(() => expect(bcms.sent("POST", `/public/assessments/${TOKEN}/camera`).map((c) => c.body)).toContainEqual({ type: "agreed" }));
+    await userEvent.click(screen.getByRole("button", { name: "I can't use a camera" }));
+    await userEvent.type(screen.getByRole("textbox", { name: /Tell us what would work for you/ }), "No webcam at home");
+    await userEvent.click(screen.getByRole("button", { name: "Ask for another arrangement" }));
+    await waitFor(() =>
+      expect(bcms.sent("POST", `/public/assessments/${TOKEN}/camera`).map((c) => c.body)).toContainEqual({ type: "alternative_requested", note: "No webcam at home" }),
+    );
+  });
+
+  it("says when the recruitment team allowed the candidate to continue without a camera", async () => {
+    fakeBcms({ [`GET /public/assessments/${TOKEN}`]: { ...base, camera: "required", cameraWaived: true } });
+    render(<LiveCandidateAssessmentView token={TOKEN} />);
+    expect(await screen.findByText("The recruitment team has confirmed you can continue without a camera.")).toBeTruthy();
   });
 
   it("says why when the link is not valid", async () => {

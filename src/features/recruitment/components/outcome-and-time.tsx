@@ -78,14 +78,34 @@ export function ProposedOutcome({
 
 /** Extra time as an adjustment. */
 export function ExtraTime({ attempt, organisationId, actor }: { attempt: AssessmentAttempt; organisationId: string; actor: string }) {
+  return (
+    <ExtraTimeSection
+      entries={attempt.extraTime}
+      open={attempt.status === "invited" || attempt.status === "in_progress" || attempt.status === "expired"}
+      onAdd={(minutes, reason) =>
+        runAction(() => grantExtraTime(organisationId, attempt.applicationId, minutes, reason, actor), "Extra time added.")
+      }
+    />
+  );
+}
+
+/** The extra time given, and the form to give more while the attempt is open. `onAdd` says whether it worked. */
+export function ExtraTimeSection({
+  entries,
+  open,
+  onAdd,
+}: {
+  entries: Array<{ minutes: number; reason: string; by: string; at: string }>;
+  open: boolean;
+  onAdd: (minutes: number, reason: string) => boolean | Promise<boolean>;
+}) {
   const [minutes, setMinutes] = useState("");
   const [reason, setReason] = useState("");
-  const open = attempt.status === "invited" || attempt.status === "in_progress" || attempt.status === "expired";
-  if (!open && !attempt.extraTime.length) return null;
+  if (!open && !entries.length) return null;
   return (
     <section className="space-y-3 rounded-2xl border border-border-slate bg-white p-5" aria-label="Extra time">
       <h2 className="font-bold text-navy">Extra time</h2>
-      {attempt.extraTime.map((x) => (
+      {entries.map((x) => (
         <p key={x.at} className="text-sm text-slate-600">
           {x.minutes} minutes by {x.by}, {formatDateTime(x.at)}: {x.reason}
         </p>
@@ -93,9 +113,9 @@ export function ExtraTime({ attempt, organisationId, actor }: { attempt: Assessm
       {open ? (
         <form
           className="flex flex-col gap-2 sm:flex-row"
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault();
-            if (runAction(() => grantExtraTime(organisationId, attempt.applicationId, Number(minutes), reason, actor), "Extra time added.")) {
+            if (await onAdd(Number(minutes), reason)) {
               setMinutes("");
               setReason("");
             }

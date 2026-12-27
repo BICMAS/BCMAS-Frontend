@@ -30,7 +30,7 @@ import {
   submitAssessment,
   toggleFlag,
 } from "../services/delivery";
-import { CameraSetup, CameraStrip, useSessionCamera } from "./candidate-camera";
+import { CameraSetup, CameraStrip, useSessionCamera, type CameraLink } from "./candidate-camera";
 import { formatDate } from "./recruitment-shared";
 
 /**
@@ -45,6 +45,8 @@ export type AssessmentActions = {
   toggleFlag: (itemId: string) => void;
   submit: () => void | Promise<void>;
   requestSupport?: (message: string) => void;
+  /** Where the camera log goes (BCMS for a live link); the sample records without it. */
+  camera?: CameraLink;
 };
 
 /** Candidate assessment experience (guide §13). No login: the emailed link is the credential. */
@@ -102,7 +104,7 @@ export function AssessmentScreen({ token, view, actions }: { token: string; view
   const textTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
 
-  const { camera, blocked } = useSessionCamera("assessment", token, view);
+  const { camera, blocked } = useSessionCamera("assessment", token, view, actions.camera);
 
   const failed = (e: unknown) =>
     setError(e instanceof RecruitmentError ? e.message : "Something went wrong. Your saved answers are safe; please try again.");
@@ -202,7 +204,7 @@ export function AssessmentScreen({ token, view, actions }: { token: string; view
           </p>
           <p className="text-xs text-slate-500">This link is personal to you and expires on {formatDate(view.expiresAt)}.</p>
         </section>
-        <CameraSetup stage="assessment" token={token} value={view.camera} camera={camera} supportEmail={view.supportEmail} />
+        <CameraSetup stage="assessment" token={token} value={view.camera} camera={camera} supportEmail={view.supportEmail} link={actions.camera} />
         {error ? <ErrorText text={error} /> : null}
         <Button type="button" className="mt-6 w-full sm:w-auto" disabled={blocked || sending} onClick={() => attemptAsync(actions.start)}>
           Start Assessment
@@ -250,7 +252,15 @@ export function AssessmentScreen({ token, view, actions }: { token: string; view
       </div>
 
       {blocked ? (
-        <CameraSetup stage="assessment" token={token} value={view.camera} camera={camera} supportEmail={view.supportEmail} paused />
+        <CameraSetup
+          stage="assessment"
+          token={token}
+          value={view.camera}
+          camera={camera}
+          supportEmail={view.supportEmail}
+          link={actions.camera}
+          paused
+        />
       ) : (
         <CameraStrip value={view.camera} camera={camera} />
       )}

@@ -237,6 +237,12 @@ export type LiveAttempt = {
   late: boolean;
   awaitingMarking: number;
   written: LiveWrittenAnswer[];
+  /** Extra minutes HR gave, oldest first. */
+  extraTime: Array<{ minutes: number; reason: string; by: string; at: string }>;
+  /** What happened during the attempt, from the invitation on. */
+  events: AttemptEvent[];
+  /** The camera log; null when the vacancy does not use the camera. */
+  camera: CameraLog | null;
 };
 
 export type OutboxEmail = {
