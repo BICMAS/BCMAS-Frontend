@@ -66,10 +66,27 @@ export const useNotificationsStore = create<NotificationsState>((set, get) => ({
       toast.error(reply.message);
     });
   },
-  dismiss: (id) =>
+  dismiss: (id) => {
+    const { live, items } = get();
+    const index = items.findIndex((item) => item.id === id);
+    if (index < 0) return;
+    const gone = items[index]!;
     set((state) => ({
       items: state.items.filter((item) => item.id !== id),
-    })),
+      live: state.live && !gone.read ? { ...state.live, unread: Math.max(0, state.live.unread - 1) } : state.live,
+    }));
+    if (!live) return;
+    // Already gone in BCMS (404) counts as dismissed; otherwise put it back where it was.
+    void bcmsSend<null>("DELETE", `/notifications/${encodeURIComponent(id)}`).then((reply) => {
+      if (reply.ok || reply.status === 404) return;
+      set((state) => {
+        const restored = [...state.items];
+        restored.splice(Math.min(index, restored.length), 0, gone);
+        return { items: restored, live: state.live && !gone.read ? { ...state.live, unread: state.live.unread + 1 } : state.live };
+      });
+      toast.error(reply.message);
+    });
+  },
   unreadCount: () => {
     const { live, items } = get();
     return live ? live.unread : items.filter((item) => !item.read).length;

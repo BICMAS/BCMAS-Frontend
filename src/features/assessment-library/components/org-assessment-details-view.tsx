@@ -119,7 +119,6 @@ function OrgAssessmentDetails({
   const viewingOpen = open !== null && viewed === open;
   const editable = viewingOpen && open.status === "draft";
   const masterStillPublished = assessment.source ? findMasterChoice(assessment.source.templateId) : null;
-  // From BCMS: a revision cannot be discarded (BCMS keeps approved versions).
   const fromBcms = isLibraryLive();
   const sourceVersion = assessment.source?.version ? ` v${assessment.source.version}` : "";
 
@@ -240,21 +239,25 @@ function OrgAssessmentDetails({
                 <SendIcon aria-hidden />
                 Submit for Approval
               </Button>
-              {fromBcms && live ? null : (
               <Button
                 type="button"
                 variant="destructive"
                 onClick={() =>
-                  libraryCommand(fromBcms ? () => liveLibrary.discard(id) : null, () => discardOrgDraft(organisationId, id), "Draft discarded.", () => {
-                    if (fromBcms || assessment.versions.length === 1) router.push("/talent/library");
-                    setSelected(null);
-                  })
+                  libraryCommand(
+                    // From BCMS: a revision goes back to the approved version; a first draft is deleted.
+                    fromBcms ? (live ? () => liveLibrary.discardRevision(id) : () => liveLibrary.discard(id)) : null,
+                    () => discardOrgDraft(organisationId, id),
+                    live ? "Revision discarded. The approved version stays in use." : "Draft discarded.",
+                    () => {
+                      if (fromBcms ? !live : assessment.versions.length === 1) router.push("/talent/library");
+                      setSelected(null);
+                    },
+                  )
                 }
               >
                 <Trash2Icon aria-hidden />
                 Discard Draft
               </Button>
-              )}
             </>
           ) : null}
           {viewingOpen && open.status === "in_review" ? (

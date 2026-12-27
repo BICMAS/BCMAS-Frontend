@@ -30,8 +30,7 @@ import { LibraryError } from "./versioning";
  * draft, and the latest approved version stays in use until the revision is approved. So the
  * record is the open version (v1 before the first approval, the next number while revising) and
  * the saved versions are the ones before it. Approvers decide on each question while it is in
- * review. Not in BCMS, and so hidden when live: the AI Assessment Builder, and discarding a
- * revision (BCMS has no undo for revise; retire the assessment instead). BCMS does not say who
+ * review. Discarding a revision puts back the latest approved version. BCMS does not say who
  * submitted an assessment, so BCMS decides who may withdraw or approve it: only the submitter (or
  * the organisation admin) may withdraw it, and approving needs `recruitment.approve` and is refused
  * to the submitter unless they are the organisation admin.
@@ -555,6 +554,8 @@ export const liveLibrary = {
   retire: (id: string) => change(`/org-assessments/${id}/retire`),
   /** Takes an approved assessment back to draft as its next version; the approved one stays in use. */
   revise: (id: string) => change(`/org-assessments/${id}/revise`),
+  /** Drops a revision in draft or returned: BCMS puts back the latest approved version's settings and questions. */
+  discardRevision: (id: string) => change(`/org-assessments/${id}/discard-revision`),
   /** A new draft assessment copied from this one. */
   copy: (id: string) => change(`/org-assessments/${id}/copy`),
   async discard(id: string) {

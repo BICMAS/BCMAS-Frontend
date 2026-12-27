@@ -110,6 +110,20 @@ function NotificationCard({ item }: { item: AppNotification }) {
               Mark read
             </Button>
           ) : null}
+          {item.dismissible && !item.secondaryActionLabel ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              aria-label={`Dismiss: ${item.title}`}
+              onClick={() => {
+                dismiss(item.id);
+                toast.message("Notification dismissed");
+              }}
+            >
+              Dismiss
+            </Button>
+          ) : null}
         </div>
       </div>
     </div>
