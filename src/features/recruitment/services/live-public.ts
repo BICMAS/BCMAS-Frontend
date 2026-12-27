@@ -124,17 +124,33 @@ export type BcmsCandidateAssessment = {
   state: "not_started" | "in_progress" | "submitted" | "expired";
   expiresAt: string;
   startedAt: string | null;
+  /** When the time allowed ends, extra minutes included. */
   endsAt: string | null;
+  /** The vacancy's camera setting, and whether HR let this candidate continue without one. */
+  camera?: "off" | "optional" | "required";
+  cameraWaived?: boolean;
+  /** Extra minutes HR gave on top of the assessment's own time. */
+  extraMinutes?: number;
   questions?: Array<{ id: string; number: number; title: string; text: string; responseType: string; options: Array<{ id: string; text: string }> }>;
 };
+
+export type AssessmentEvent = "opened" | "support_requested" | "time_expired";
+export type AssessmentCameraEvent = "agreed" | "on" | "off" | "alternative_requested";
 
 const assessmentPath = (token: string) => `/public/assessments/${encodeURIComponent(token)}`;
 
 export const loadAssessmentLink = (token: string) => read<BcmsCandidateAssessment>(assessmentPath(token));
 /** Starts the timer and returns the questions. */
 export const startAssessmentLink = (token: string) => send<BcmsCandidateAssessment>("POST", `${assessmentPath(token)}/start`);
+/** Answers: the chosen option's id, or the text of a written answer. */
 export const submitAssessmentLink = (token: string, answers: Record<string, string>) =>
   send<{ submitted: true }>("POST", `${assessmentPath(token)}/submit`, { answers });
+/** Something on the page HR should know about (opened, asked for support, time ran out). */
+export const reportAssessmentEvent = (token: string, type: AssessmentEvent, note?: string) =>
+  send<null>("POST", `${assessmentPath(token)}/events`, note ? { type, note: note.slice(0, 500) } : { type });
+/** The camera log: times only, never a picture. */
+export const reportAssessmentCamera = (token: string, type: AssessmentCameraEvent, note?: string) =>
+  send<null>("POST", `${assessmentPath(token)}/camera`, note ? { type, note: note.slice(0, 500) } : { type });
 
 /* ── written interview link ────────────────────────────────────────────── */
 

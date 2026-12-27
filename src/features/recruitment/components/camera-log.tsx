@@ -29,12 +29,15 @@ export function CameraLogPanel({
   stage,
   actor,
   record,
+  onAllow,
 }: {
   organisationId: string;
   applicationId: string;
   stage: CameraStage;
   actor: string;
   record: { camera: CameraLog; status: string; startedAt: string | null; submittedAt: string | null };
+  /** Allows the candidate to continue without the camera (BCMS when live); says whether it worked. */
+  onAllow?: (reason: string) => boolean | Promise<boolean>;
 }) {
   const [reason, setReason] = useState("");
   const log = record.camera;
@@ -69,6 +72,10 @@ export function CameraLogPanel({
           className="flex flex-col gap-2 sm:flex-row"
           onSubmit={(e) => {
             e.preventDefault();
+            if (onAllow) {
+              void onAllow(reason);
+              return;
+            }
             runAction(
               () => allowWithoutCamera(organisationId, stage, applicationId, reason, actor),
               "Candidate can continue without a camera.",

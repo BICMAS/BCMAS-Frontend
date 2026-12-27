@@ -10,7 +10,7 @@ import { assessmentLink, hrAttemptView, scoreWrittenAnswer } from "../services/d
 import { liveRecruitment } from "../services/live-recruitment";
 import type { Application, LiveAttempt } from "../types";
 import { CameraLogPanel } from "./camera-log";
-import { ExtraTime } from "./outcome-and-time";
+import { ExtraTime, ExtraTimeSection } from "./outcome-and-time";
 import { formatDateTime, runAction, runCommand } from "./recruitment-shared";
 
 const EVENT_LABEL: Record<string, string> = {
@@ -151,17 +151,7 @@ export function AssessmentResults({
 
       <CameraLogPanel organisationId={organisationId} applicationId={applicationId} stage="assessment" actor={actor} record={attempt} />
 
-      <section className="rounded-2xl border border-border-slate bg-white p-5" aria-label="Attempt events">
-        <h2 className="font-bold text-navy">Attempt and technical events</h2>
-        <ul className="mt-2 space-y-1 text-sm text-slate-600">
-          {[...attempt.events].reverse().map((e, i) => (
-            <li key={`${e.type}-${e.at}-${i}`}>
-              <span className="font-semibold text-navy">{EVENT_LABEL[e.type] ?? e.type}</span> · {formatDateTime(e.at)}
-              {e.note ? <span className="text-slate-500"> — {e.note}</span> : null}
-            </li>
-          ))}
-        </ul>
-      </section>
+      <EventList events={attempt.events} />
     </div>
   );
 }
@@ -282,7 +272,50 @@ function LiveAttemptView({ attempt, organisationId, applicationId }: { attempt: 
           ))}
         </section>
       ) : null}
+
+      <ExtraTimeSection
+        entries={attempt.extraTime}
+        open={!submitted}
+        onAdd={(minutes, reason) =>
+          runCommand(() => liveRecruitment.giveExtraTime(organisationId, applicationId, attempt.id, minutes, reason), "Extra time added.")
+        }
+      />
+
+      {attempt.camera ? (
+        <CameraLogPanel
+          organisationId={organisationId}
+          applicationId={applicationId}
+          stage="assessment"
+          actor=""
+          record={{ camera: attempt.camera, status: attempt.state, startedAt: attempt.startedAt, submittedAt: attempt.submittedAt }}
+          onAllow={(reason) =>
+            runCommand(
+              () => liveRecruitment.waiveCamera(organisationId, applicationId, attempt.id, reason),
+              "Candidate can continue without a camera.",
+            )
+          }
+        />
+      ) : null}
+
+      <EventList events={attempt.events} />
     </div>
+  );
+}
+
+function EventList({ events }: { events: Array<{ type: string; at: string; note?: string }> }) {
+  if (!events.length) return null;
+  return (
+    <section className="rounded-2xl border border-border-slate bg-white p-5" aria-label="Attempt events">
+      <h2 className="font-bold text-navy">Attempt and technical events</h2>
+      <ul className="mt-2 space-y-1 text-sm text-slate-600">
+        {[...events].reverse().map((e, i) => (
+          <li key={`${e.type}-${e.at}-${i}`}>
+            <span className="font-semibold text-navy">{EVENT_LABEL[e.type] ?? e.type}</span> · {formatDateTime(e.at)}
+            {e.note ? <span className="text-slate-500"> — {e.note}</span> : null}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

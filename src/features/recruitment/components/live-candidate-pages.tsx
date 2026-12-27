@@ -16,6 +16,8 @@ import {
   loadCareers,
   loadCareersVacancy,
   loadInterviewLink,
+  reportAssessmentCamera,
+  reportAssessmentEvent,
   startAssessmentLink,
   submitAssessmentLink,
   submitInterviewLink,
@@ -179,10 +181,19 @@ export function LiveWithdrawCvView({ token }: { token: string }) {
 /* ── assessment link ───────────────────────────────────────────────────── */
 
 // Every BCMS question is answered by picking one option; true / false shows as two options.
-const RESPONSE: Record<string, ResponseType> = { SITUATIONAL_JUDGEMENT: "sjt", MULTIPLE_CHOICE: "single_choice", TRUE_FALSE: "single_choice" };
+const RESPONSE: Record<string, ResponseType> = {
+  SITUATIONAL_JUDGEMENT: "sjt",
+  MULTIPLE_CHOICE: "single_choice",
+  TRUE_FALSE: "single_choice",
+  WRITTEN: "case_response",
+};
 const ASSESSMENT_STATUS = { not_started: "invited", in_progress: "in_progress", submitted: "submitted", expired: "expired" } as const;
 
-type KeptAttempt = { answers: Record<string, string>; flagged: string[]; position: number };
+/** Answers are the chosen option's id, or a written answer's text. */
+type KeptAttempt = { answers: Record<string, string>; flagged: string[]; position: number; agreed?: boolean; opened?: boolean };
+
+/** The page's notes for HR; a lost one never stops the candidate. */
+const quietly = (report: Promise<unknown>) => void report.catch(() => {});
 
 export function LiveCandidateAssessmentView({ token }: { token: string }) {
   const { loading, data, error, setData } = useLoaded<BcmsCandidateAssessment>(() => loadAssessmentLink(token), token);
@@ -213,26 +224,50 @@ export function LiveCandidateAssessmentView({ token }: { token: string }) {
 
   // When time runs out, the answers given so far are submitted.
   useEffect(() => {
-    if (inProgress && remaining === 0) void submit().catch(() => {});
-  }, [inProgress, remaining, submit]);
+    if (!inProgress || remaining !== 0) return;
+    quietly(reportAssessmentEvent(token, "time_expired"));
+    void submit().catch(() => {});
+  }, [inProgress, remaining, submit, token]);
+
+  // Tells HR the candidate opened the link (once from this browser).
+  const open = data?.state === "not_started" || inProgress;
+  useEffect(() => {
+    if (!open || kept.opened) return;
+    keep((k) => ({ ...k, opened: true }));
+    quietly(reportAssessmentEvent(token, "opened"));
+  }, [open, kept.opened, keep, token]);
 
   if (!token) return <AssessmentLinkNotFound />;
   if (loading) return <LoadingSkeleton rows={4} className="w-full max-w-2xl" />;
   if (!data) return <AssessmentLinkNotFound message={error ?? undefined} />;
 
+  const items = (data.questions ?? []).map((q) => ({
+    id: q.id,
+    title: q.title,
+    text: q.text,
+    responseType: RESPONSE[q.responseType] ?? "single_choice",
+    options: q.options,
+  }));
+  const written = new Set(items.filter((i) => i.responseType === "case_response").map((i) => i.id));
   const view: CandidateAssessment = {
     status: ASSESSMENT_STATUS[data.state],
     organisationName: data.organisation,
     vacancyTitle: data.vacancy,
     assessmentName: data.assessment.name,
-    durationMinutes: data.assessment.durationMinutes,
+    // The time allowed, with any extra minutes HR gave.
+    durationMinutes: data.assessment.durationMinutes + (data.extraMinutes ?? 0),
     expiresAt: data.expiresAt,
-    items: (data.questions ?? []).map((q) => ({ id: q.id, title: q.title, text: q.text, responseType: RESPONSE[q.responseType] ?? "single_choice", options: q.options })),
-    answers: Object.fromEntries(Object.entries(kept.answers).map(([id, optionId]) => [id, { optionId, savedAt: "" }])),
+    items,
+    answers: Object.fromEntries(
+      Object.entries(kept.answers).map(([id, value]) => [
+        id,
+        written.has(id) ? { text: value, savedAt: "" } : { optionId: value, savedAt: "" },
+      ]),
+    ),
     flagged: kept.flagged,
     position: kept.position,
     remainingSeconds: remaining,
-    camera: { policy: "off", waived: false, agreed: false },
+    camera: { policy: data.camera ?? "off", waived: data.cameraWaived ?? false, agreed: kept.agreed ?? false },
     supportEmail: contact(data.organisation),
   };
 
@@ -243,12 +278,28 @@ export function LiveCandidateAssessmentView({ token }: { token: string }) {
       actions={{
         start: async () => setData(await startAssessmentLink(token)),
         saveAnswer: (itemId, answer) => {
-          if (answer.optionId) keep((k) => ({ ...k, answers: { ...k.answers, [itemId]: answer.optionId! } }));
+          const value = answer.optionId ?? answer.text;
+          if (value === undefined) return;
+          keep((k) => {
+            const answers = { ...k.answers };
+            if (value.trim()) answers[itemId] = value;
+            else delete answers[itemId];
+            return { ...k, answers };
+          });
         },
         setPosition: (position) => keep((k) => ({ ...k, position })),
         toggleFlag: (itemId) =>
           keep((k) => ({ ...k, flagged: k.flagged.includes(itemId) ? k.flagged.filter((f) => f !== itemId) : [...k.flagged, itemId] })),
         submit,
+        requestSupport: (message) => quietly(reportAssessmentEvent(token, "support_requested", message)),
+        camera: {
+          record: (on, note) => quietly(reportAssessmentCamera(token, on ? "on" : "off", note)),
+          agree: () => {
+            keep((k) => ({ ...k, agreed: true }));
+            quietly(reportAssessmentCamera(token, "agreed"));
+          },
+          requestAlternative: (message) => quietly(reportAssessmentCamera(token, "alternative_requested", message)),
+        },
       }}
     />
   );

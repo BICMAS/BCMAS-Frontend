@@ -16,9 +16,21 @@ import { CAMERA_HELP, useCamera, type Camera } from "../use-camera";
 /** What the candidate's page needs to know about their own camera. */
 export type CandidateCamera = { policy: CameraPolicy; waived: boolean; agreed: boolean };
 
+/** Where the camera log goes: BCMS for a live link; without one, the sample records. */
+export type CameraLink = {
+  record: (on: boolean, note?: string) => void;
+  agree: () => void;
+  requestAlternative: (message: string) => void;
+};
+
 /** The camera for one candidate session; released when the session ends or HR waives it. */
-export function useSessionCamera(stage: CameraStage, token: string, view: { status: string; camera: CandidateCamera } | null) {
-  const camera = useCamera((on, note) => recordCamera(stage, token, on, note));
+export function useSessionCamera(
+  stage: CameraStage,
+  token: string,
+  view: { status: string; camera: CandidateCamera } | null,
+  link?: CameraLink,
+) {
+  const camera = useCamera((on, note) => (link ? link.record(on, note) : recordCamera(stage, token, on, note)));
   const { release } = camera;
   const ended = view?.status === "submitted" || view?.status === "expired" || view?.camera.waived === true;
   useEffect(() => {
@@ -43,12 +55,14 @@ export function CameraSetup({
   camera,
   supportEmail,
   paused = false,
+  link,
 }: {
   stage: CameraStage;
   token: string;
   value: CandidateCamera;
   camera: Camera;
   supportEmail: string;
+  link?: CameraLink;
   /** Shown in place of the questions because a required camera is off. */
   paused?: boolean;
 }) {
@@ -127,7 +141,7 @@ export function CameraSetup({
             type="button"
             disabled={camera.status === "starting" || (!value.agreed && !agreed)}
             onClick={() => {
-              if (run(() => agreeToCamera(stage, token))) void camera.start();
+              if (run(() => (link ? link.agree() : agreeToCamera(stage, token)))) void camera.start();
             }}
           >
             <CameraIcon aria-hidden />
@@ -160,7 +174,7 @@ export function CameraSetup({
             variant="secondary"
             disabled={!message.trim()}
             onClick={() => {
-              if (run(() => requestCameraAlternative(stage, token, message))) setSent(true);
+              if (run(() => (link ? link.requestAlternative(message) : requestCameraAlternative(stage, token, message)))) setSent(true);
             }}
           >
             Ask for another arrangement

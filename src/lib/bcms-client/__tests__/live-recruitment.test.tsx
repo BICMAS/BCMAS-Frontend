@@ -463,6 +463,71 @@ describe("Assessment results and written marking from BCMS", () => {
     expect(await screen.findByText(/Not invited yet/)).toBeTruthy();
   });
 
+  it("sends a new assessment link from BCMS", async () => {
+    const open = attempt({ state: "invited", startedAt: null, submittedAt: null, written: [] });
+    const bcms = bcmsWith({
+      [`GET /applications/${APP}`]: { application: application({ status: "assessment", assessments: [open] }) },
+      [`POST /applications/${APP}/assessments/${ATTEMPT}/resend`]: { application: application({ status: "assessment", assessments: [open] }) },
+    });
+    renderWithAi(<CandidateProfileView candidateId={APP} />);
+    await userEvent.click(await screen.findByRole("button", { name: /Resend Invitation/ }));
+    await waitFor(() => expect(bcms.sent("POST", `/applications/${APP}/assessments/${ATTEMPT}/resend`)).toHaveLength(1));
+    expect(toast.success).toHaveBeenCalledWith(expect.stringContaining("The old link no longer works"));
+  });
+
+  it("gives a candidate extra time in BCMS", async () => {
+    const running = attempt({ state: "in_progress", submittedAt: null, written: [] });
+    const bcms = bcmsWith({
+      [`GET /applications/${APP}`]: { application: application({ status: "assessment", assessments: [running] }) },
+      [`POST /applications/${APP}/assessments/${ATTEMPT}/extra-time`]: (call: Call) => {
+        const { minutes, reason } = call.body as { minutes: number; reason: string };
+        const given = attempt({ ...running, extraTime: [{ minutes, reason, by: { id: ME, name: "Priya Shah" }, at: "2026-12-12T09:10:00Z" }] });
+        return { application: application({ status: "assessment", assessments: [given] }) };
+      },
+    });
+    renderWithAi(<CandidateProfileView candidateId={APP} />);
+    await userEvent.click(await screen.findByRole("tab", { name: "Assessment" }));
+    const section = await screen.findByRole("region", { name: "Extra time" });
+    await userEvent.type(within(section).getByLabelText("Extra minutes"), "15");
+    await userEvent.type(within(section).getByLabelText("Reason for extra time"), "Power cut");
+    await userEvent.click(within(section).getByRole("button", { name: "Add time" }));
+    await waitFor(() => expect(bcms.sent("POST", `/applications/${APP}/assessments/${ATTEMPT}/extra-time`)[0]?.body).toEqual({ minutes: 15, reason: "Power cut" }));
+    expect(await within(section).findByText(/15 minutes by Priya Shah/)).toBeTruthy();
+  });
+
+  it("shows the camera log and lets HR allow the candidate to continue without a camera", async () => {
+    const camera = { policy: "required" as const, agreedAt: null, waived: null, on: false, events: [] };
+    const running = attempt({ state: "in_progress", submittedAt: null, written: [], camera });
+    const bcms = bcmsWith({
+      [`GET /applications/${APP}`]: { application: application({ status: "assessment", assessments: [running] }) },
+      [`POST /applications/${APP}/assessments/${ATTEMPT}/camera-waiver`]: (call: Call) => {
+        const waived = { by: { id: ME, name: "Priya Shah" }, at: "2026-12-12T09:05:00Z", reason: (call.body as { reason: string }).reason };
+        return { application: application({ status: "assessment", assessments: [attempt({ ...running, camera: { ...camera, waived } })] }) };
+      },
+    });
+    renderWithAi(<CandidateProfileView candidateId={APP} />);
+    await userEvent.click(await screen.findByRole("tab", { name: "Assessment" }));
+    const log = await screen.findByRole("region", { name: "Camera log" });
+    await userEvent.type(within(log).getByLabelText("Reason for allowing without camera"), "No webcam");
+    await userEvent.click(within(log).getByRole("button", { name: "Allow without camera" }));
+    await waitFor(() => expect(bcms.sent("POST", `/applications/${APP}/assessments/${ATTEMPT}/camera-waiver`)[0]?.body).toEqual({ reason: "No webcam" }));
+    expect(await within(screen.getByRole("region", { name: "Camera log" })).findByText(/Allowed without camera by Priya Shah/)).toBeTruthy();
+  });
+
+  it("lists the attempt's events from BCMS, with who acted", async () => {
+    const events = [
+      { type: "opened", at: "2026-12-12T08:59:00Z", note: null, by: null },
+      { type: "extra_time", at: "2026-12-12T09:10:00Z", note: "15 minutes", by: { id: ME, name: "Priya Shah" } },
+    ];
+    bcmsWith({ [`GET /applications/${APP}`]: { application: application({ status: "assessment", assessments: [attempt({ events })] }) } });
+    renderWithAi(<CandidateProfileView candidateId={APP} />);
+    await userEvent.click(await screen.findByRole("tab", { name: "Assessment" }));
+    const list = await screen.findByRole("region", { name: "Attempt events" });
+    expect(within(list).getByText("Link opened")).toBeTruthy();
+    expect(within(list).getByText(/by Priya Shah: 15 minutes/)).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Camera log" })).toBeNull();
+  });
+
   it("keeps the attempts when the candidate list reloads", () => {
     const detail = applicationFromBcms(application({ assessments: [attempt({ state: "in_progress", submittedAt: null, written: [] })] }), ORG);
     putLiveRecord("applications", detail);

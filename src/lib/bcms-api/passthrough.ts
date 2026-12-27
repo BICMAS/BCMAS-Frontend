@@ -38,7 +38,7 @@ const ENDPOINTS: Endpoint[] = [
   openEndpoint("GET", "public/careers/:slug/vacancies/:id"),
   openEndpoint("POST", "public/careers/:slug/vacancies/:id/apply", "upload"),
   openEndpoint("GET", "public/assessments/:token"),
-  openEndpoint("POST", "public/assessments/:token/(?:start|submit)"),
+  openEndpoint("POST", "public/assessments/:token/(?:start|submit|events|camera)"),
   // An organisation's logo, for <img> tags (public in BCMS)
   openEndpoint("GET", "tenants/:slug/logo"),
   openEndpoint("GET", "public/interviews/:token"),
@@ -182,6 +182,7 @@ const ENDPOINTS: Endpoint[] = [
   endpoint("POST", "applications/:id/(?:notes|assessment-invite|interview-invite|stage|hiring-decision|hiring-override|refer)"),
   endpoint("PUT", "applications/:id/cv-analysis"),
   endpoint("PUT", "applications/:id/assessments/:id/written/:id"),
+  endpoint("POST", "applications/:id/assessments/:id/(?:resend|extra-time|camera-waiver)"),
   endpoint("GET", "applications/:id/emails"),
   endpoint("GET", "vacancies/:id/emails"),
   endpoint("GET", "cv-bank"),

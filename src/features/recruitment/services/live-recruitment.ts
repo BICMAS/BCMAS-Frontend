@@ -9,6 +9,8 @@ import type {
   Application,
   ApplicationStage,
   AssessmentRef,
+  AttemptEvent,
+  CameraEvent,
   CameraPolicy,
   CvBankEntry,
   EmploymentType,
@@ -134,6 +136,15 @@ export type BcmsCandidateAssessment = {
   passed: boolean | null;
   late: boolean;
   awaitingMarking: number;
+  extraTime?: Array<{ minutes: number; reason: string; by: { id: string | null; name: string | null }; at: string }>;
+  events?: BcmsAttemptEvent[];
+  camera?: {
+    policy: CameraPolicy;
+    agreedAt: string | null;
+    waived: { by: { id: string | null; name: string | null }; at: string; reason: string } | null;
+    on: boolean;
+    events: BcmsAttemptEvent[];
+  };
   written: Array<{
     questionId: string;
     title: string;
@@ -144,6 +155,11 @@ export type BcmsCandidateAssessment = {
     mark: { score: number; maxScore: number; comment: string | null; scoredById: string | null; scoredByName: string | null; scoredAt: string } | null;
   }>;
 };
+
+type BcmsAttemptEvent = { type: string; at: string; note: string | null; by: { id: string | null; name: string | null } | null };
+
+/** An event's note for HR, with who did it when HR did. */
+const eventNote = (e: BcmsAttemptEvent) => [e.by?.name ? `by ${e.by.name}` : "", e.note ?? ""].filter(Boolean).join(": ") || undefined;
 
 export function attemptFromBcms(c: BcmsCandidateAssessment): LiveAttempt {
   return {
@@ -161,6 +177,18 @@ export function attemptFromBcms(c: BcmsCandidateAssessment): LiveAttempt {
     passed: c.passed,
     late: c.late,
     awaitingMarking: c.awaitingMarking,
+    extraTime: (c.extraTime ?? []).map((x) => ({ minutes: x.minutes, reason: x.reason, by: x.by.name ?? "", at: x.at })),
+    events: (c.events ?? []).map((e) => ({ type: e.type as AttemptEvent["type"], at: e.at, note: eventNote(e) })),
+    camera:
+      c.camera && c.camera.policy !== "off"
+        ? {
+            policy: c.camera.policy,
+            agreedAt: c.camera.agreedAt,
+            waived: c.camera.waived ? { by: c.camera.waived.by.name ?? "", at: c.camera.waived.at, reason: c.camera.waived.reason } : null,
+            on: c.camera.on,
+            events: c.camera.events.map((e) => ({ type: e.type as CameraEvent["type"], at: e.at, note: eventNote(e) })),
+          }
+        : null,
     written: c.written.map((w) => ({
       questionId: w.questionId,
       title: w.title,
@@ -753,6 +781,27 @@ export const liveRecruitment = {
   /** Sends a below-pass-mark candidate to the Hiring Manager for human review. */
   async refer(organisationId: string, id: string, reason: string) {
     const { application } = await send<{ application: BcmsApplication }>("POST", `/applications/${id}/refer`, { reason: reason.trim() });
+    putLiveRecord("applications", applicationFromBcms(application, organisationId));
+  },
+  /** Emails the candidate a new link to an assessment they have not submitted; the old link stops working. */
+  async resendAssessment(organisationId: string, id: string, attemptId: string) {
+    const { application } = await send<{ application: BcmsApplication }>("POST", `/applications/${id}/assessments/${attemptId}/resend`, {});
+    putLiveRecord("applications", applicationFromBcms(application, organisationId));
+  },
+  /** Extra minutes before or during the attempt (at most 120 in total). */
+  async giveExtraTime(organisationId: string, id: string, attemptId: string, minutes: number, reason: string) {
+    if (!Number.isInteger(minutes) || minutes < 1) throw new RecruitmentError("Enter the extra minutes as a whole number.");
+    const { application } = await send<{ application: BcmsApplication }>("POST", `/applications/${id}/assessments/${attemptId}/extra-time`, {
+      minutes,
+      reason: reason.trim(),
+    });
+    putLiveRecord("applications", applicationFromBcms(application, organisationId));
+  },
+  /** Lets the candidate continue without the camera the vacancy requires. */
+  async waiveCamera(organisationId: string, id: string, attemptId: string, reason: string) {
+    const { application } = await send<{ application: BcmsApplication }>("POST", `/applications/${id}/assessments/${attemptId}/camera-waiver`, {
+      reason: reason.trim(),
+    });
     putLiveRecord("applications", applicationFromBcms(application, organisationId));
   },
   /** Emails the candidate a link to the vacancy's assessment. */

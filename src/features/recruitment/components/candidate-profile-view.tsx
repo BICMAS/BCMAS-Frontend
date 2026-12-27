@@ -125,6 +125,7 @@ function CandidateProfile({ candidateId, organisationId, actor }: { candidateId:
   const interview = interviewFor(organisationId, candidate.id);
   const canInvite = interviewEligibility(organisationId, candidate.id);
   const liveInterview = live ? liveInterviewInvite(candidate, vacancy) : null;
+  const latestAttempt = live ? (candidate.liveAssessments?.[0] ?? null) : null;
 
   async function runAnalysis() {
     if (!candidate || !requirements) return;
@@ -254,6 +255,21 @@ function CandidateProfile({ candidateId, organisationId, actor }: { candidateId:
           >
             <MailIcon aria-hidden />
             Send Assessment Invitation
+          </Button>
+        ) : null}
+        {live && latestAttempt && latestAttempt.state !== "submitted" ? (
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() =>
+              runCommand(
+                () => liveRecruitment.resendAssessment(organisationId, candidate.id, latestAttempt.id),
+                `New assessment link sent to ${candidate.email}. The old link no longer works.`,
+              )
+            }
+          >
+            <MailIcon aria-hidden />
+            Resend Invitation
           </Button>
         ) : null}
         {!live && attempt && attempt.status !== "submitted" ? (
