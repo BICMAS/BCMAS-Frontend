@@ -62,14 +62,6 @@ SAME_ANSWER = {"BE-021": "BE-026"}
 # document, checked below with openapi_check.
 NOT_JSON = {"BE-071", "BE-090"}
 
-# Fields BCMS's document says may be null where our DTO needs a value. BCMS sends null only in rare
-# cases (an assessor's account deleted; every skill an evidence backed removed): agreed with BCMS
-# which side changes before removing them from here.
-KNOWN_NULLABLE = {
-    "BE-060": ["`created_by` is ['string', 'null'], expected string"],
-    "BE-070": ["`skill_id` is ['string', 'null'], expected string"],
-}
-
 
 def _answers() -> list[dict[str, Any]]:
     return [json.loads(line) for line in ANSWERS.read_text().splitlines() if line.strip()]
@@ -119,7 +111,4 @@ def test_bcms_openapi_document_fits_the_dtos() -> None:
         if entry is None or entry.caller != "ai_service" or prod.status(endpoint_id) != "available":
             continue
         result = report[endpoint_id]
-        if endpoint_id in KNOWN_NULLABLE:
-            assert (result.status, result.issues) == ("schema_mismatch", KNOWN_NULLABLE[endpoint_id])
-        else:
-            assert result.status == "ok", f"{endpoint_id}: {result.status} {result.issues}"
+        assert result.status == "ok", f"{endpoint_id}: {result.status} {result.issues}"
