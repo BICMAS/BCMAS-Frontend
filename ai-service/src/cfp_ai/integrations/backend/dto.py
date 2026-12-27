@@ -371,7 +371,8 @@ class TalentAssessmentDTO(BackendDTO):
     rubric_version: str
     rubric: list[RubricRowDTO]
     library_item_ids: list[str]
-    created_by: str
+    # Null once the assessor's account has been deleted (BCMS keeps the assessment).
+    created_by: str | None
     title: str | None = None  # v1.4, PROPOSED
     objectives: list[str] = []  # v1.4, PROPOSED: assessment objectives shown in reports
 
@@ -454,7 +455,8 @@ class EvidenceDTO(BackendDTO):
 
     id: str
     employee_id: str
-    skill_id: str
+    # Null if every skill the evidence backed has been removed.
+    skill_id: str | None
     note: str | None
     file: EvidenceFileDTO | None
     status: Literal["awaiting_review", "verified", "more_evidence", "not_verified"]
