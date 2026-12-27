@@ -319,7 +319,7 @@ function EventList({ events }: { events: Array<{ type: string; at: string; note?
   );
 }
 
-function WrittenAnswer({
+export function WrittenAnswer({
   index,
   item,
   text,

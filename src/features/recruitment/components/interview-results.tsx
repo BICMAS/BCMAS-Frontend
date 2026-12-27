@@ -16,9 +16,11 @@ import {
   interviewScoringRequest,
   saveInterviewSuggestion,
 } from "../services/interview";
+import { liveRecruitment } from "../services/live-recruitment";
 import type { Application, LiveInterview } from "../types";
+import { WrittenAnswer } from "./assessment-results";
 import { CameraLogPanel } from "./camera-log";
-import { formatDateTime, runAction } from "./recruitment-shared";
+import { formatDateTime, runAction, runCommand } from "./recruitment-shared";
 
 const EVENT_LABEL: Record<string, string> = {
   invited: "Invitation sent",
@@ -245,9 +247,10 @@ const LIVE_INTERVIEW_STATE: Record<LiveInterview["state"], { label: string; vari
 
 /**
  * HR's view of a candidate's written interviews from BCMS, newest first: the questions sent and, once the
- * candidate submits, their answers. BCMS does not score interview answers, so there is nothing to mark here.
+ * candidate submits, their answers, each marked 0-5 by a person. BCMS scores the interview once every
+ * answer is marked; the score is for the hiring team and does not move the candidate on by itself.
  */
-export function LiveInterviewResults({ candidate }: { candidate: Application }) {
+export function LiveInterviewResults({ organisationId, candidate }: { organisationId: string; candidate: Application }) {
   const interviews = candidate.liveInterviews;
   if (!interviews) return <p className="rounded-xl border border-border-slate bg-white p-6 text-sm text-slate-500">Loading interviews…</p>;
   if (!interviews.length) {
@@ -262,6 +265,14 @@ export function LiveInterviewResults({ candidate }: { candidate: Application }) 
       {interviews.map((interview) => {
         const state = LIVE_INTERVIEW_STATE[interview.state];
         const submitted = interview.state === "submitted";
+        const outcome =
+          interview.passed === true
+            ? { label: "Met the interview pass mark", variant: "success" as const }
+            : interview.passed === false
+              ? { label: "Below the interview pass mark", variant: "error" as const }
+              : interview.awaitingMarking
+                ? { label: "Awaiting marking", variant: "warning" as const }
+                : null;
         return (
           <section key={interview.id} className="space-y-4 rounded-2xl border border-border-slate bg-white p-6 shadow-sm" aria-label="Written interview">
             <div className="flex flex-wrap items-start justify-between gap-3">
@@ -276,19 +287,62 @@ export function LiveInterviewResults({ candidate }: { candidate: Application }) 
               </div>
               <Badge variant={state.variant}>{state.label}</Badge>
             </div>
-            {!submitted ? <p className="text-xs text-slate-500">You will see the answers once the candidate submits.</p> : null}
-            <ol className="space-y-3">
-              {interview.questions.map((q, i) => (
-                <li key={q.id} className="rounded-xl border border-border-slate p-4">
-                  <p className="text-sm font-bold text-navy">
-                    {i + 1}. {q.text}
+            {submitted ? (
+              <div aria-label="Interview score" role="group">
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                  {[
+                    ["Score", interview.score === null ? "Pending" : `${interview.score}%`],
+                    ["Questions", String(interview.questions.length)],
+                    ["Answers to mark", String(interview.awaitingMarking)],
+                  ].map(([label, value]) => (
+                    <div key={label} className="rounded-xl border border-border-slate p-3">
+                      <p className="text-lg font-bold text-navy">{value}</p>
+                      <p className="text-xs text-slate-500">{label}</p>
+                    </div>
+                  ))}
+                </div>
+                {outcome ? (
+                  <p className="mt-3 text-sm text-navy">
+                    <Badge variant={outcome.variant}>{outcome.label}</Badge>
                   </p>
-                  {submitted ? (
-                    <p className="mt-2 whitespace-pre-wrap text-sm text-slate-700">{q.answer?.trim() ? q.answer : <span className="text-slate-500">No answer.</span>}</p>
-                  ) : null}
-                </li>
-              ))}
-            </ol>
+                ) : null}
+                <p className="mt-2 text-xs text-slate-500">Each question counts the same and is marked out of 5. Unanswered questions score 0.</p>
+              </div>
+            ) : (
+              <p className="text-xs text-slate-500">You will see the answers once the candidate submits.</p>
+            )}
+            {submitted ? (
+              <div className="space-y-3">
+                {interview.questions.map((q, i) => (
+                  <WrittenAnswer
+                    key={q.id}
+                    index={i}
+                    item={{ id: `${interview.id}-${q.id}`, text: q.text, competency: "Interview", scoring: {} }}
+                    text={q.answer ?? ""}
+                    scored={q.mark ? { score: q.mark.score, maxScore: q.mark.maxScore, scorer: q.mark.by, at: q.mark.at, comment: q.mark.comment || undefined } : undefined}
+                    locked={false}
+                    maxScore={q.maxScore}
+                    onScore={(score, comment) => {
+                      void runCommand(
+                        () => liveRecruitment.markInterviewAnswer(organisationId, candidate.id, interview.id, q.id, score, comment),
+                        "Interview answer scored.",
+                      );
+                      return true;
+                    }}
+                  />
+                ))}
+              </div>
+            ) : (
+              <ol className="space-y-3">
+                {interview.questions.map((q, i) => (
+                  <li key={q.id} className="rounded-xl border border-border-slate p-4">
+                    <p className="text-sm font-bold text-navy">
+                      {i + 1}. {q.text}
+                    </p>
+                  </li>
+                ))}
+              </ol>
+            )}
           </section>
         );
       })}
