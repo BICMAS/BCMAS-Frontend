@@ -182,22 +182,25 @@ function OrgLibrary({ organisationId, actor }: { organisationId: string; actor: 
       className: "text-right",
       cell: (row) => (
         <div className="flex justify-end gap-1">
-          {/* BCMS lists masters without their questions, so there is nothing to preview. */}
-          {live ? null : (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              aria-label={`Preview ${row.version.name}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                setPreview(row.version);
-              }}
-            >
-              <EyeIcon aria-hidden />
-              Preview
-            </Button>
-          )}
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-label={`Preview ${row.version.name}`}
+            onClick={async (e) => {
+              e.stopPropagation();
+              if (!live) return setPreview(row.version);
+              // BCMS lists masters without their questions; read this one in full.
+              try {
+                setPreview(await liveLibrary.previewMaster(row.templateId));
+              } catch (error) {
+                toast.error(error instanceof LibraryError ? error.message : "Could not open the template.");
+              }
+            }}
+          >
+            <EyeIcon aria-hidden />
+            Preview
+          </Button>
           <Button
             type="button"
             size="sm"

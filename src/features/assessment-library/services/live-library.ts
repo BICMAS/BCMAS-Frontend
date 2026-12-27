@@ -5,6 +5,7 @@ import type { JobRoleDetail, JobRoleSummary } from "@/lib/bcms-client/types";
 import type {
   AssessmentType,
   Difficulty,
+  ItemOrigin,
   ItemReview,
   OrgAssessment,
   ProficiencyLevel,
@@ -48,6 +49,8 @@ export type BcmsQuestion = {
   options: Array<{ id: string; text: string; isCorrect: boolean }>;
   /** The approver's decision on this question in the current review (null: not reviewed). */
   review?: { decision: ItemReview["decision"]; comment: string | null; reviewer: { id: string | null; name: string | null } | null; at: string } | null;
+  /** Where the question came from (an AI draft or a master template); null when written by a person here. */
+  origin?: ItemOrigin | null;
 };
 
 export type BcmsOrgAssessment = {
@@ -106,6 +109,8 @@ export type BcmsMasterTemplate = {
   durationMinutes: number;
   competencies: string[];
   questionCount: number;
+  /** Only when one template is read: its questions with answer keys and marking guides. */
+  questions?: BcmsQuestion[];
 };
 
 /* ── codes ─────────────────────────────────────────────────────────────── */
@@ -180,6 +185,7 @@ function itemFromBcms(q: BcmsQuestion): TemplateItem {
       competency: q.competency,
       difficulty: DIFFICULTY_FROM_BCMS[q.difficulty] ?? "intermediate",
       scoring: { points: Math.max(1, ...rubric.map((l) => l.score)), rubric },
+      ...(q.origin ? { origin: q.origin } : {}),
     };
   }
   return {
@@ -191,6 +197,7 @@ function itemFromBcms(q: BcmsQuestion): TemplateItem {
     competency: q.competency,
     difficulty: DIFFICULTY_FROM_BCMS[q.difficulty] ?? "intermediate",
     scoring: { points: 1, correctOptionId: q.options.find((o) => o.isCorrect)?.id },
+    ...(q.origin ? { origin: q.origin } : {}),
   };
 }
 
@@ -447,9 +454,38 @@ function questionBody(item: TemplateItem) {
   return { ...base, options: item.options.map((o) => ({ text: o.text.trim(), isCorrect: o.id === item.scoring.correctOptionId })) };
 }
 
+/** A new question's origin as BCMS takes it; dropped when BCMS could not accept it (no model or date). */
+function originBody(origin: ItemOrigin | undefined) {
+  if (!origin) return undefined;
+  if (origin.kind === "template") return { kind: "template", source: origin.source.trim().slice(0, 300) };
+  const at = new Date(origin.generatedAt);
+  if (!origin.model.trim() || Number.isNaN(at.getTime())) return undefined;
+  return {
+    kind: "ai",
+    model: origin.model.trim().slice(0, 100),
+    promptVersion: origin.promptVersion.trim().slice(0, 50),
+    generatedAt: at.toISOString(),
+    draftId: origin.draftId.trim().slice(0, 100),
+    source: origin.source.trim().slice(0, 1000),
+  };
+}
+
+/** A new question with where it came from; BCMS keeps the origin through edits and versions. */
+const newQuestionBody = (item: TemplateItem) => {
+  const origin = originBody(item.origin);
+  return { ...questionBody(item), ...(origin ? { origin } : {}) };
+};
+
 const bcmsQuestionId = (assessmentId: string, item: string) => questionIds.get(assessmentId)?.get(item) ?? null;
 
 export const liveLibrary = {
+  /** A published BCMS master with its questions, answer keys and marking guides, to look at before copying. */
+  async previewMaster(templateId: string): Promise<TemplateVersion> {
+    const reply = await bcmsGet<{ template: BcmsMasterTemplate }>(`/org-assessments/templates/${templateId}`);
+    if (!reply.ok) throw new LibraryError(reply.message);
+    const preview = masterFromBcms(reply.data.template);
+    return { ...preview.version, items: (reply.data.template.questions ?? []).map(itemFromBcms) };
+  },
   /** "Use Template": BCMS copies the master's questions into a new organisation draft. */
   copyFromMaster: (templateId: string, name: string, linkedRole: string | null = null) =>
     change("/org-assessments", { templateId, name: name.trim(), jobRoleIds: jobRoleIdsOf(linkedRole) }),
@@ -460,7 +496,7 @@ export const liveLibrary = {
   async saveQuestion(id: string, item: TemplateItem) {
     const existing = bcmsQuestionId(id, item.id);
     if (existing) await send("PATCH", `/org-assessments/${id}/questions/${existing}`, questionBody(item));
-    else await send("POST", `/org-assessments/${id}/questions`, questionBody(item));
+    else await send("POST", `/org-assessments/${id}/questions`, newQuestionBody(item));
     await loadLiveAssessment(organisation, id);
   },
   async removeQuestion(id: string, item: string) {
@@ -480,11 +516,11 @@ export const liveLibrary = {
   /**
    * Adds the AI Assessment Builder's questions to the draft, in order. BCMS takes only questions for the
    * assessment's own competencies, so any new ones are added to it first, and the role is linked when the
-   * assessment has none. BCMS does not record that a question was drafted by AI.
+   * assessment has none. Each question keeps its origin (the AI model, prompt version, date and source).
    */
   async addQuestions(id: string, items: TemplateItem[], roleId: string | null) {
     if (!items.length) throw new LibraryError("Choose at least one draft item to save.");
-    const bodies = items.map(questionBody);
+    const bodies = items.map(newQuestionBody);
     const { assessment } = await read<{ assessment: BcmsOrgAssessment }>(`/org-assessments/${id}`);
     const known = new Set(assessment.competencies.map((c) => c.toLowerCase()));
     const added = [...new Set(items.map((i) => i.competency.trim()).filter((c) => c && !known.has(c.toLowerCase())))];

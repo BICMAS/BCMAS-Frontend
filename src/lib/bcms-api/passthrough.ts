@@ -151,6 +151,7 @@ const ENDPOINTS: Endpoint[] = [
   endpoint("DELETE", "assessment-templates/:id/questions/:id"),
   // The organisation's recruitment assessment library
   endpoint("GET", "org-assessments(?:/templates)?"),
+  endpoint("GET", "org-assessments/templates/:id"),
   endpoint("POST", "org-assessments"),
   endpoint("GET", "org-assessments/:id"),
   endpoint("PATCH", "org-assessments/:id"),

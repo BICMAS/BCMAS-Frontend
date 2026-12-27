@@ -1,5 +1,6 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { mockClient, renderWithAi } from "@/features/ai/testing";
@@ -165,7 +166,6 @@ describe("The organisation library from BCMS", () => {
     await userEvent.click(await screen.findByRole("tab", { name: "Browse BCMS Library" }));
     const row = screen.getByText("Sales Executive – Core").closest("tr")!;
     expect(row.textContent).toContain("12");
-    expect(within(row).queryByRole("button", { name: /Preview/ })).toBeNull();
     await userEvent.click(within(row).getByRole("button", { name: /Use template/ }));
     const dialog = screen.getByRole("dialog");
     const name = within(dialog).getByLabelText("Name of your copy");
@@ -175,6 +175,37 @@ describe("The organisation library from BCMS", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "Create organisation copy" }));
     await waitFor(() => expect(push).toHaveBeenCalledWith(`/talent/library/${COPY}`));
     expect(bcms.sent("POST", "/org-assessments")[0]!.body).toEqual({ templateId: MASTER, name: "Sales – Custom", jobRoleIds: [ROLE] });
+  });
+
+  it("previews a BCMS master's questions before copying it", async () => {
+    const bcms = bcmsWith({
+      [`GET /org-assessments/templates/${MASTER}`]: {
+        template: { ...master, questionCount: 1, questions: [question({ text: "A buyer asks for a discount. What do you say?" })] },
+      },
+    });
+    render(<OrgLibraryView />);
+    await userEvent.click(await screen.findByRole("tab", { name: "Browse BCMS Library" }));
+    const row = screen.getByText("Sales Executive – Core").closest("tr")!;
+    await userEvent.click(within(row).getByRole("button", { name: /Preview/ }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Candidate preview: Sales Executive – Core")).toBeTruthy();
+    expect(within(dialog).queryByText(/^v/)).toBeNull();
+    expect(within(dialog).getByText(/1 questions · about 30 minutes/)).toBeTruthy();
+    await userEvent.click(within(dialog).getByRole("button", { name: /Start|Next/ }));
+    expect(within(dialog).getByText("A buyer asks for a discount. What do you say?")).toBeTruthy();
+    expect(within(dialog).getByText("The one with the most urgent need")).toBeTruthy();
+    expect(bcms.sent("POST", "/org-assessments")).toHaveLength(0);
+  });
+
+  it("says why when a master cannot be previewed", async () => {
+    const error = vi.spyOn(toast, "error");
+    bcmsWith({ [`GET /org-assessments/templates/${MASTER}`]: refuse(404, "NOT_FOUND", "Template not found") });
+    render(<OrgLibraryView />);
+    await userEvent.click(await screen.findByRole("tab", { name: "Browse BCMS Library" }));
+    const row = screen.getByText("Sales Executive – Core").closest("tr")!;
+    await userEvent.click(within(row).getByRole("button", { name: /Preview/ }));
+    await waitFor(() => expect(error).toHaveBeenCalledWith("Template not found"));
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("creates an assessment with BCMS's codes", async () => {
@@ -223,6 +254,32 @@ describe("An assessment from BCMS", () => {
     await userEvent.click(screen.getByRole("tab", { name: "Items" }));
     expect(screen.getByText(/Prioritising calls/)).toBeTruthy();
     expect(screen.getByRole("link", { name: /Generate with AI/ }).getAttribute("href")).toBe(`/talent/library/${ID}/builder`);
+  });
+
+  it("shows where each question came from", async () => {
+    const origins = [
+      question({ origin: { kind: "template", source: "Sales Executive – Core Q01" } }),
+      question({
+        id: "7081a2b3-c4d5-4e6f-8a7b-9c0d1e2f3a4b",
+        number: 2,
+        title: "Handling objections",
+        origin: { kind: "ai", model: "gpt-x", promptVersion: "design-v3", generatedAt: "2026-12-20T09:00:00Z", draftId: "d-1", source: "Negotiation L3" },
+      }),
+      question({ id: "8192b3c4-d5e6-4f70-9b8c-0d1e2f3a4b5c", number: 3, title: "Written by HR", origin: null }),
+    ];
+    fakeBcms({
+      "GET /org-assessments": { assessments: [assessment()], counts: {} },
+      "GET /org-assessments/templates": { templates: [master] },
+      [`GET /org-assessments/${ID}`]: { assessment: { ...assessment({ questionCount: 3 }), questions: origins } },
+      "GET /job-roles": { jobRoles: [] },
+    });
+    render(<OrgAssessmentDetailsView assessmentId={ID} />);
+    await userEvent.click(await screen.findByRole("tab", { name: "Items" }));
+    expect(screen.getByText("From template")).toBeTruthy();
+    expect(screen.getByText("Source: Sales Executive – Core Q01")).toBeTruthy();
+    expect(screen.getByText("AI draft")).toBeTruthy();
+    expect(screen.getByText(/Source: Negotiation L3 · gpt-x \(design-v3\)/)).toBeTruthy();
+    expect(screen.getAllByText(/^Source:/)).toHaveLength(2);
   });
 
   it("changes the linked role with the draft's settings", async () => {
@@ -432,6 +489,11 @@ describe("The AI Assessment Builder with BCMS", () => {
     const bodies = bcms.sent("POST", `/org-assessments/${ID}/questions`).map((c) => c.body as { competency: string; responseType: string });
     expect(bodies.map((b) => b.competency).sort()).toEqual([...names].sort());
     expect(bodies.every((b) => ["SITUATIONAL_JUDGEMENT", "WRITTEN"].includes(b.responseType))).toBe(true);
+    // Each question keeps where it came from: the AI model, prompt version, date and draft.
+    for (const body of bcms.sent("POST", `/org-assessments/${ID}/questions`).map((c) => c.body as { origin?: Record<string, string> })) {
+      expect(body.origin).toMatchObject({ kind: "ai", model: expect.any(String), draftId: expect.any(String) });
+      expect(new Date(body.origin!.generatedAt!).toISOString()).toBe(body.origin!.generatedAt);
+    }
     await waitFor(() => expect(screen.queryByRole("list", { name: "Draft items" })).toBeNull());
   });
 
