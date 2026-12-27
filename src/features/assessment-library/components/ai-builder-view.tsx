@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -37,7 +37,14 @@ import {
 } from "../services/ai-builder";
 import { listPublishedMasters } from "../services/central-library";
 import { liveLibrary, liveProfiledRoles, liveRoleCompetencies } from "../services/live-library";
-import { addItemsToDraft, getOrgAssessment, isLibraryLive, startOrgVersion, submitForApproval } from "../services/org-library";
+import {
+  addItemsToDraft,
+  getOrgAssessment,
+  isLibraryLive,
+  listMasterChoices,
+  startOrgVersion,
+  submitForApproval,
+} from "../services/org-library";
 import { currentVersion, openVersion } from "../services/versioning";
 import { DIFFICULTY_LABEL, RESPONSE_TYPE_LABEL, type TemplateItem } from "../types";
 import { fieldSelectClass, formatDateTime } from "./library-shared";
@@ -58,6 +65,9 @@ const METHODS: Array<[AssessmentMethod, string]> = [
 function approvedRoles() {
   return listRoleRecords().filter((role) => role.status === "approved" || role.status === "published");
 }
+
+/** Live: how many matching BCMS templates are read and offered. */
+const MAX_LIVE_RECOMMENDATIONS = 5;
 
 export function AiBuilderView({ assessmentId }: { assessmentId: string }) {
   return (
@@ -94,6 +104,9 @@ function AiBuilder({ assessmentId, organisationId, actor }: { assessmentId: stri
   const [candidates, setCandidates] = useState<DraftCandidate[]>([]);
   const [lastDesign, setLastDesign] = useState<AssessmentDesignEnvelope | null>(null);
   const [recommendations, setRecommendations] = useState<TemplateRecommendation[] | null>(null);
+  const [recommending, setRecommending] = useState(false);
+  /** The latest Recommend Templates request, so an older answer (another role) is ignored. */
+  const recommendRun = useRef(0);
   const [editing, setEditing] = useState<DraftCandidate | null>(null);
   const [checked, setChecked] = useState(false);
   const generate = useAiAction((client, skillIds: string[] | null) =>
@@ -201,6 +214,34 @@ function AiBuilder({ assessmentId, organisationId, actor }: { assessmentId: stri
     }
   }
 
+  /**
+   * Ranks the published masters by the role's competencies. Live: BCMS's template list has the
+   * competencies but not the questions, so the best matches are read with template preview first.
+   */
+  async function recommend() {
+    if (!live) {
+      setRecommendations(recommendTemplates(listPublishedMasters(), profile));
+      return;
+    }
+    const run = ++recommendRun.current;
+    const matching = recommendTemplates(listMasterChoices(), profile).slice(0, MAX_LIVE_RECOMMENDATIONS);
+    if (!matching.length) {
+      setRecommendations([]);
+      return;
+    }
+    setRecommending(true);
+    try {
+      const masters = await Promise.all(
+        matching.map(async (m) => ({ templateId: m.templateId, version: await liveLibrary.previewMaster(m.templateId) })),
+      );
+      if (run === recommendRun.current) setRecommendations(recommendTemplates(masters, profile));
+    } catch {
+      if (run === recommendRun.current) toast.error("Could not load the templates' questions from BCMS.");
+    } finally {
+      if (run === recommendRun.current) setRecommending(false);
+    }
+  }
+
   function save(thenSubmit: boolean) {
     if (!assessment) return;
     const items: TemplateItem[] = included.map((c) => c.item);
@@ -263,8 +304,7 @@ function AiBuilder({ assessmentId, organisationId, actor }: { assessmentId: stri
       <Tabs value={tab} onValueChange={(value) => setTab(String(value))}>
         <TabsList variant="line">
           <TabsTrigger value="role">Role &amp; Skills</TabsTrigger>
-          {/* BCMS does not show a master template's questions before it is copied. */}
-          {live ? null : <TabsTrigger value="template">Template</TabsTrigger>}
+          <TabsTrigger value="template">Template</TabsTrigger>
           <TabsTrigger value="generate">Generate</TabsTrigger>
           <TabsTrigger value="review">Review Draft{candidates.length ? ` (${candidates.length})` : ""}</TabsTrigger>
         </TabsList>
@@ -277,6 +317,8 @@ function AiBuilder({ assessmentId, organisationId, actor }: { assessmentId: stri
               value={roleId}
               onChange={(e) => {
                 setRoleId(e.target.value);
+                recommendRun.current += 1;
+                setRecommending(false);
                 setRecommendations(null);
               }}
             >
@@ -296,13 +338,9 @@ function AiBuilder({ assessmentId, organisationId, actor }: { assessmentId: stri
 
         <TabsContent value="template" className="mt-6 space-y-4">
           <div className="flex flex-wrap items-center gap-3">
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={() => setRecommendations(recommendTemplates(listPublishedMasters(), profile))}
-            >
+            <Button type="button" variant="secondary" disabled={recommending || !profileReady} onClick={recommend}>
               <WandSparklesIcon aria-hidden />
-              Recommend Templates
+              {recommending ? "Recommending…" : "Recommend Templates"}
             </Button>
             <span className="text-xs text-slate-500">Published BCMS templates ranked by how many role competencies they cover.</span>
           </div>
@@ -317,7 +355,8 @@ function AiBuilder({ assessmentId, organisationId, actor }: { assessmentId: stri
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
                       <p className="font-bold text-navy">
-                        {rec.version.name} <span className="font-normal text-slate-500">v{rec.version.version}</span>
+                        {rec.version.name}
+                        {rec.version.version ? <span className="font-normal text-slate-500"> v{rec.version.version}</span> : null}
                         {index === 0 ? <Badge variant="success" className="ml-2">Best match</Badge> : null}
                       </p>
                       <p className="mt-1 text-sm text-slate-600">{rec.reason}</p>
@@ -382,9 +421,7 @@ function AiBuilder({ assessmentId, organisationId, actor }: { assessmentId: stri
         <TabsContent value="review" className="mt-6 space-y-4">
           {candidates.length === 0 ? (
             <p className="rounded-xl border border-border-slate bg-white p-6 text-sm text-slate-500">
-              {live
-                ? "No draft items yet. Generate them with AI."
-                : "No draft items yet. Generate them with AI or add questions from a recommended template."}
+              No draft items yet. Generate them with AI or add questions from a recommended template.
             </p>
           ) : (
             <>
