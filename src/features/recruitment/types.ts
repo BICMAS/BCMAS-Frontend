@@ -204,7 +204,20 @@ export type LiveInterview = {
   invitedAt: string;
   expiresAt: string;
   submittedAt: string | null;
-  questions: Array<{ id: string; text: string; answer: string | null }>;
+  questions: Array<{
+    id: string;
+    text: string;
+    answer: string | null;
+    /** Answers are marked out of this (BCMS: 5). */
+    maxScore: number;
+    mark: { score: number; maxScore: number; comment: string | null; by: string; at: string } | null;
+  }>;
+  /** 0-100 once every answer is marked; null until then. */
+  score: number | null;
+  /** Against the vacancy's interview pass mark; null without one or before the score. */
+  passed: boolean | null;
+  /** Answers still waiting for a mark. */
+  awaitingMarking: number;
 };
 
 /** A written answer as BCMS gives it with the attempt, marked 0-5 by a person against the rubric. */

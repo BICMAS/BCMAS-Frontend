@@ -117,8 +117,53 @@ export type BcmsApplication = {
   /** Only in the detail: the candidate's assessment attempts, newest first. */
   assessments?: BcmsCandidateAssessment[];
   /** Only in the detail: the candidate's written interviews, newest first. */
-  interviews?: LiveInterview[];
+  interviews?: BcmsInterview[];
+  /** HR's flag that the CV's text could not be read properly. */
+  cvIssue?: { note: string; by: { id: string | null; name: string | null }; at: string } | null;
 };
+
+/** A written interview in BCMS's application detail; answers are marked 0-5 by a person. */
+export type BcmsInterview = Omit<LiveInterview, "questions" | "score" | "passed" | "awaitingMarking"> & {
+  questions: Array<{
+    id: string;
+    text: string;
+    answer?: string | null;
+    maxScore?: number;
+    mark?: {
+      score: number;
+      maxScore: number;
+      comment: string | null;
+      scoredById: string | null;
+      scoredByName: string | null;
+      scoredAt: string;
+    } | null;
+  }>;
+  score?: number | null;
+  passed?: boolean | null;
+  awaitingMarking?: number;
+};
+
+export function interviewFromBcms(i: BcmsInterview): LiveInterview {
+  return {
+    id: i.id,
+    state: i.state,
+    invitedAt: i.invitedAt,
+    expiresAt: i.expiresAt,
+    submittedAt: i.submittedAt,
+    questions: i.questions.map((q) => ({
+      id: q.id,
+      text: q.text,
+      answer: q.answer ?? null,
+      maxScore: q.maxScore ?? 5,
+      mark: q.mark
+        ? { score: q.mark.score, maxScore: q.mark.maxScore, comment: q.mark.comment, by: q.mark.scoredByName ?? "", at: q.mark.scoredAt }
+        : null,
+    })),
+    score: i.score ?? null,
+    passed: i.passed ?? null,
+    awaitingMarking: i.awaitingMarking ?? 0,
+  };
+}
 
 /** An assessment attempt in BCMS's application detail. */
 export type BcmsCandidateAssessment = {
@@ -413,7 +458,7 @@ export function applicationFromBcms(a: BcmsApplication, organisationId: string):
     possibleDuplicateOf: null,
     cvText: null,
     cvAnalysis: a.cvAnalysis ? savedAnalysis(a.cvAnalysis) : null,
-    extractionIssue: null,
+    extractionIssue: a.cvIssue ? { note: a.cvIssue.note, by: a.cvIssue.by.name ?? "", at: a.cvIssue.at } : null,
     notes: (a.notes ?? []).map((n) => ({ id: n.id, text: n.text, author: n.author?.name ?? "BCMS", at: n.createdAt })),
     proposedOutcome: proposedOutcomeOf(a, decisions.length > 0),
     decisions: decisions.map(decisionFromBcms),
@@ -422,10 +467,7 @@ export function applicationFromBcms(a: BcmsApplication, organisationId: string):
     ...(a.assessments ? { liveAssessments: a.assessments.map(attemptFromBcms) } : {}),
     ...(a.interviews
       ? {
-          liveInterviews: a.interviews.map((i) => ({
-            ...i,
-            questions: i.questions.map((q) => ({ id: q.id, text: q.text, answer: q.answer ?? null })),
-          })),
+          liveInterviews: a.interviews.map(interviewFromBcms),
         }
       : {}),
   };
@@ -776,6 +818,25 @@ export const liveRecruitment = {
       score,
       comment: comment.trim(),
     });
+    putLiveRecord("applications", applicationFromBcms(application, organisationId));
+  },
+  /** Marks one written interview answer 0-5; BCMS scores the interview once every answer is marked. */
+  async markInterviewAnswer(organisationId: string, id: string, interviewId: string, questionId: string, score: number, comment: string) {
+    const { application } = await send<{ application: BcmsApplication }>("PUT", `/applications/${id}/interviews/${interviewId}/answers/${questionId}`, {
+      score,
+      comment: comment.trim(),
+    });
+    putLiveRecord("applications", applicationFromBcms(application, organisationId));
+  },
+  /** Records that the CV's text could not be read properly; flagging again replaces the note. */
+  async flagCvIssue(organisationId: string, id: string, note: string) {
+    if (!note.trim()) throw new RecruitmentError("Describe the problem with the CV text.");
+    const { application } = await send<{ application: BcmsApplication }>("PUT", `/applications/${id}/cv-issue`, { note: note.trim() });
+    putLiveRecord("applications", applicationFromBcms(application, organisationId));
+  },
+  /** Clears the CV reading flag once the problem is resolved. */
+  async clearCvIssue(organisationId: string, id: string) {
+    const { application } = await send<{ application: BcmsApplication }>("DELETE", `/applications/${id}/cv-issue`);
     putLiveRecord("applications", applicationFromBcms(application, organisationId));
   },
   /** Sends a below-pass-mark candidate to the Hiring Manager for human review. */

@@ -18,11 +18,11 @@ import {
   type BcmsCvAnalysis,
   type BcmsCvEntry,
   type BcmsHiringDecision,
+  type BcmsInterview,
   type BcmsVacancy,
 } from "@/features/recruitment/services/live-recruitment";
 import { extractCvText } from "@/features/recruitment/services/cv-text";
 import { leaveLiveRecords, putLiveRecord, recruitmentStore } from "@/features/recruitment/services/vacancies";
-import type { LiveInterview } from "@/features/recruitment/types";
 import { useSessionStore } from "@/stores/session-store";
 
 import { fakeBcms, refuse, type Call } from "./fake-bcms";
@@ -272,7 +272,7 @@ describe("A candidate from BCMS", () => {
     renderWithAi(<CandidateProfileView candidateId={APP} />);
     await userEvent.click(await screen.findByRole("tab", { name: "History" }));
     expect(await screen.findByText("Strong references.")).toBeTruthy();
-    for (const name of [/Human Review/, /Flag Extraction Issue/, /View CV/, /Interview Invitation/]) {
+    for (const name of [/Human Review/, /View CV/, /Interview Invitation/]) {
       expect(screen.queryByRole("button", { name })).toBeNull();
     }
     expect(screen.getByRole("button", { name: /Download CV/ }).hasAttribute("disabled")).toBe(false);
@@ -372,6 +372,30 @@ describe("CV analysis and human review in BCMS", () => {
     await waitFor(() => expect(bcms.sent("POST", `/applications/${APP}/refer`)[0]?.body).toEqual({ reason: "Had a power cut." }));
     expect(await screen.findByText(/Referred to the Hiring Manager by Priya Shah/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Refer to Hiring Manager" })).toBeNull();
+  });
+});
+
+describe("Flagging a CV that could not be read, in BCMS", () => {
+  it("records the problem without asking for corrected text, shows it, and clears it", async () => {
+    const issue = { note: "Scanned image, no text", by: { id: ME, name: "Priya Shah" }, at: "2026-12-20T09:00:00Z" };
+    const bcms = bcmsWith({
+      [`GET /applications/${APP}`]: { application: application() },
+      [`PUT /applications/${APP}/cv-issue`]: (call: Call) => ({ application: application({ cvIssue: { ...issue, note: (call.body as { note: string }).note } }) }),
+      [`DELETE /applications/${APP}/cv-issue`]: { application: application({ cvIssue: null }) },
+    });
+    renderWithAi(<CandidateProfileView candidateId={APP} />);
+    await userEvent.click(await screen.findByRole("button", { name: /Flag Extraction Issue/ }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).queryByLabelText(/Corrected CV text/)).toBeNull();
+    await userEvent.type(within(dialog).getByLabelText("What is wrong?"), "Scanned image, no text");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(bcms.sent("PUT", `/applications/${APP}/cv-issue`)[0]?.body).toEqual({ note: "Scanned image, no text" }));
+    expect(await screen.findByText("CV extraction issue")).toBeTruthy();
+    await userEvent.click(screen.getByRole("tab", { name: "History" }));
+    expect(await screen.findByText(/Scanned image, no text \(Priya Shah,/)).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Clear" }));
+    await waitFor(() => expect(bcms.sent("DELETE", `/applications/${APP}/cv-issue`)).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByText("CV extraction issue")).toBeNull());
   });
 });
 
@@ -553,7 +577,7 @@ describe("Written interviews in BCMS", () => {
       ],
     },
   };
-  const interview = (o: Partial<LiveInterview> = {}): LiveInterview => ({
+  const interview = (o: Partial<BcmsInterview> = {}): BcmsInterview => ({
     id: INTERVIEW,
     state: "invited",
     invitedAt: "2026-12-20T09:00:00Z",
@@ -610,8 +634,45 @@ describe("Written interviews in BCMS", () => {
     const shown = await screen.findByRole("region", { name: "Written interview" });
     expect(within(shown).getByText("Submitted")).toBeTruthy();
     expect(within(shown).getByText(/weekly pipeline reviews/)).toBeTruthy();
-    expect(within(shown).getByText("No answer.")).toBeTruthy();
+    expect(within(shown).getByText("No answer given (scores 0).")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Interview Invitation/ })).toBeNull();
+  });
+
+  it("marks an interview answer in BCMS, which scores the interview once every answer is marked", async () => {
+    const answered = [
+      { id: "q1", text: "Tell us about a team you led and what you changed.", answer: "I led six reps and moved us to weekly pipeline reviews.", maxScore: 5, mark: null },
+      { id: "q2", text: "Describe a deal you lost and what you learnt.", answer: null, maxScore: 5, mark: null },
+    ];
+    const submitted = interview({ state: "submitted", submittedAt: "2026-12-22T09:00:00Z", questions: answered, score: null, passed: null, awaitingMarking: 1 });
+    const bcms = bcmsWith(
+      {
+        [`GET /applications/${APP}`]: { application: application({ status: "interview", interviews: [submitted] }) },
+        [`PUT /applications/${APP}/interviews/${INTERVIEW}/answers/q1`]: (call: Call) => {
+          const { score, comment } = call.body as { score: number; comment: string };
+          const mark = { score, maxScore: 5, comment, scoredById: ME, scoredByName: "Priya Shah", scoredAt: "2026-12-23T09:00:00Z" };
+          const marked = interview({ ...submitted, questions: [{ ...answered[0]!, mark }, answered[1]!], score: 40, passed: false, awaitingMarking: 0 });
+          return { application: application({ status: "interview", interviews: [marked] }) };
+        },
+      },
+      withInterview,
+    );
+    renderWithAi(<CandidateProfileView candidateId={APP} />);
+    await userEvent.click(await screen.findByRole("tab", { name: "Interview" }));
+    const shown = await screen.findByRole("region", { name: "Written interview" });
+    const summary = within(shown).getByRole("group", { name: "Interview score" });
+    expect(within(summary).getByText("Pending")).toBeTruthy();
+    expect(within(summary).getByText("Awaiting marking")).toBeTruthy();
+    // The unanswered question scores 0 and has nothing to mark.
+    expect(within(shown).getAllByRole("button", { name: "Save score" })).toHaveLength(1);
+    await userEvent.click(within(shown).getByLabelText("Score 4"));
+    await userEvent.type(within(shown).getByLabelText("Evidence for this score (optional)"), "Clear example.");
+    await userEvent.click(within(shown).getByRole("button", { name: "Save score" }));
+    await waitFor(() =>
+      expect(bcms.sent("PUT", `/applications/${APP}/interviews/${INTERVIEW}/answers/q1`)[0]?.body).toEqual({ score: 4, comment: "Clear example." }),
+    );
+    expect(await within(summary).findByText("40%")).toBeTruthy();
+    expect(within(summary).getByText("Below the interview pass mark")).toBeTruthy();
+    expect(within(shown).getByText(/Scored 4\/5 by Priya Shah/)).toBeTruthy();
   });
 
   it("says why when the question set has too many questions, and sends nothing", async () => {

@@ -351,12 +351,10 @@ function CandidateProfile({ candidateId, organisationId, actor }: { candidateId:
             Mark for Human Review
           </Button>
         )}
-        {live ? null : (
-          <Button type="button" variant="secondary" onClick={() => setDialog("extraction")}>
-            <FlagIcon aria-hidden />
-            Flag Extraction Issue
-          </Button>
-        )}
+        <Button type="button" variant="secondary" onClick={() => setDialog("extraction")}>
+          <FlagIcon aria-hidden />
+          Flag Extraction Issue
+        </Button>
       </div>
       <AiInlineError error={analyse.error} />
       <ProposedOutcome candidate={candidate} organisationId={organisationId} actor={actor} live={live} />
@@ -518,7 +516,7 @@ function CandidateProfile({ candidateId, organisationId, actor }: { candidateId:
 
         <TabsContent value="interview" className="mt-6">
           {live ? (
-            <LiveInterviewResults candidate={candidate} />
+            <LiveInterviewResults organisationId={organisationId} candidate={candidate} />
           ) : (
             <InterviewResults organisationId={organisationId} applicationId={candidate.id} actor={actor} />
           )}
@@ -556,6 +554,17 @@ function CandidateProfile({ candidateId, organisationId, actor }: { candidateId:
               <p className="mt-3 text-sm text-warning-soft-foreground">
                 <span className="font-semibold">Extraction issue:</span> {candidate.extractionIssue.note} ({candidate.extractionIssue.by},{" "}
                 {formatDateTime(candidate.extractionIssue.at)})
+                {live ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="ml-2"
+                    onClick={() => void runCommand(() => liveRecruitment.clearCvIssue(organisationId, candidate.id), "Extraction issue cleared.")}
+                  >
+                    Clear
+                  </Button>
+                ) : null}
               </p>
             ) : null}
           </section>
@@ -638,8 +647,12 @@ function CandidateProfile({ candidateId, organisationId, actor }: { candidateId:
       <ExtractionDialog
         open={dialog === "extraction"}
         onClose={() => setDialog(null)}
-        onFlag={(note) => runAction(() => flagExtractionIssue(organisationId, candidate.id, note, actor), "Extraction issue recorded.")}
-        onReplace={(text) => runAction(() => replaceCvText(organisationId, candidate.id, text, actor), "CV text updated. Re-run the CV analysis.")}
+        onFlag={(note) =>
+          live
+            ? runCommand(() => liveRecruitment.flagCvIssue(organisationId, candidate.id, note), "Extraction issue recorded.")
+            : runAction(() => flagExtractionIssue(organisationId, candidate.id, note, actor), "Extraction issue recorded.")
+        }
+        onReplace={live ? undefined : (text) => runAction(() => replaceCvText(organisationId, candidate.id, text, actor), "CV text updated. Re-run the CV analysis.")}
       />
     </div>
   );
@@ -721,8 +734,9 @@ function ExtractionDialog({
 }: {
   open: boolean;
   onClose: () => void;
-  onFlag: (note: string) => boolean;
-  onReplace: (text: string) => boolean;
+  onFlag: (note: string) => boolean | Promise<boolean>;
+  /** Without it (BCMS keeps the CV file, not its text) only the problem is recorded. */
+  onReplace?: (text: string) => boolean;
 }) {
   const [note, setNote] = useState("");
   const [text, setText] = useState("");
@@ -737,17 +751,21 @@ function ExtractionDialog({
         <DialogHeader>
           <DialogTitle>Flag extraction issue</DialogTitle>
           <DialogDescription>
-            Record a problem with the text read from the CV. If you have the correct text, paste it so the CV can be analysed.
+            {onReplace
+              ? "Record a problem with the text read from the CV. If you have the correct text, paste it so the CV can be analysed."
+              : "Record a problem with the text read from the CV, so others know an analysis may be missing or wrong."}
           </DialogDescription>
         </DialogHeader>
         <label className="text-xs font-bold text-navy">
           What is wrong?
           <Textarea className="mt-1 font-normal" rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
         </label>
-        <label className="text-xs font-bold text-navy">
-          Corrected CV text (optional)
-          <Textarea className="mt-1 font-normal" rows={6} value={text} onChange={(e) => setText(e.target.value)} />
-        </label>
+        {onReplace ? (
+          <label className="text-xs font-bold text-navy">
+            Corrected CV text (optional)
+            <Textarea className="mt-1 font-normal" rows={6} value={text} onChange={(e) => setText(e.target.value)} />
+          </label>
+        ) : null}
         <DialogFooter>
           <Button type="button" variant="secondary" onClick={close}>
             Cancel
@@ -755,9 +773,9 @@ function ExtractionDialog({
           <Button
             type="button"
             disabled={!note.trim()}
-            onClick={() => {
-              if (!onFlag(note)) return;
-              if (text.trim() && !onReplace(text)) return;
+            onClick={async () => {
+              if (!(await onFlag(note))) return;
+              if (onReplace && text.trim() && !onReplace(text)) return;
               toast.message("Saved to the candidate's history.");
               close();
             }}
