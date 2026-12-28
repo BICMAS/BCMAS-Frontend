@@ -3,10 +3,15 @@
 # STATUS: BCMS serves the AI service's reads under /api/ai/v1. Those it has deployed and that pass
 # the contract test (tests/test_bcms_contract.py, against answers recorded from BCMS's own tests)
 # are AVAILABLE in staging and prod: BE-004, 010, 011, 012, 020, 021, 022, 023, 024, 025, 026, 030,
-# 031, 032, 040, 041, 042, 050, 051, 060, 061, 068, 070 and 071. BCMS also publishes its OpenAPI
-# document (BE-090), which tests/test_bcms_contract.py checks with openapi_check. BCMS answers BE-021 and BE-025 only
-# with a user's token: the service token they are listed with needs BE-003. The frontend's writes BCMS has built (BE-052, 053, 063, 067, 069, 072, 073) are
-# CONFIRMED. Everything else is PROPOSED and still needs the backend team.
+# 031, 032, 040, 041, 042, 050, 051, 060, 061, 064, 066, 068, 070 and 071. BCMS also publishes its
+# OpenAPI document (BE-090), which tests/test_bcms_contract.py checks with openapi_check.
+# Identity and events are AVAILABLE too: signing keys, token exchange and service tokens (BE-001,
+# 002, 003), entitlements (BE-005), candidate tokens (BE-006), role-play transcripts (BE-062),
+# scenario ids (BE-082) and events both ways (BE-080, BE-081). The tokens and events work only once
+# BCMS's AI_SIGNING_KEY, AI_CLIENT_ID/SECRET and AI_EVENTS_URL/AI_WEBHOOK_SECRET are set (until then
+# BE-002/003 answer 503 and no events are sent). The frontend's writes BCMS has built (BE-052, 053,
+# 063, 067, 069, 072, 073) are CONFIRMED. BE-065 stays PROPOSED: BCMS saves accepted drafts through
+# its existing question endpoints instead.
 #
 # This file is loaded by the AI service at startup (BackendEndpointRegistry). It is
 # the single switch that decides whether the AI service may call an endpoint:
@@ -36,7 +41,9 @@ endpoints:
     auth: none
     purpose: Verify user / candidate / service JWT signatures
     used_by: ["*"]
-    status: { dev: mocked, staging: proposed, prod: proposed }
+    # At /api/ai/v1/.well-known/jwks.json: keys for BE-002/003/006 tokens only (people's sign-in tokens are not in it). Empty until BCMS has AI_SIGNING_KEY.
+    status: { dev: mocked, staging: available, prod: available }
+    contract_ref: BCMS README, "Signing keys (BE-001)" (BCMS #48)
   - id: BE-002
     method: POST
     path: /oauth/token  # grant_type=urn:ietf:params:oauth:grant-type:token-exchange
@@ -44,7 +51,9 @@ endpoints:
     auth: user_token
     purpose: Optional on-behalf-of token exchange (RFC 8693) instead of forwarding user tokens
     used_by: ["*"]
-    status: { dev: proposed, staging: proposed, prod: proposed }
+    # Used only with CFP_AI_BACKEND_IDENTITY_MODE=exchange. 503 until BCMS has AI_SIGNING_KEY and AI_CLIENT_ID/SECRET.
+    status: { dev: proposed, staging: available, prod: available }
+    contract_ref: BCMS README, "Tokens for the AI service (BE-002, BE-003)" (BCMS #49)
   - id: BE-003
     method: POST
     path: /oauth/token  # grant_type=client_credentials
@@ -52,7 +61,9 @@ endpoints:
     auth: none
     purpose: Service-account token for background indexing of tenant reference data
     used_by: [indexing]
-    status: { dev: mocked, staging: proposed, prod: proposed }
+    # Scopes ai.reference.read (BE-005, 021, 025, 064) and ai.events.write (BE-081); send X-Tenant-ID. 503 until BCMS is configured.
+    status: { dev: mocked, staging: available, prod: available }
+    contract_ref: BCMS README, "Tokens for the AI service (BE-002, BE-003)" (BCMS #49)
   - id: BE-004
     method: GET
     path: /me
@@ -69,7 +80,9 @@ endpoints:
     auth: service_token
     purpose: Tenant AI entitlements and token budget (alternative to ai_entitlements claim)
     used_by: ["*"]
-    status: { dev: mocked, staging: proposed, prod: proposed }
+    # BCMS keeps no token budget: ai_monthly_token_budget is always null.
+    status: { dev: mocked, staging: available, prod: available }
+    contract_ref: BCMS README, "AI features (BE-005)" (BCMS #50)
   - id: BE-006
     method: POST
     path: /talent/invites/{invite_token}/session
@@ -77,7 +90,9 @@ endpoints:
     auth: none
     purpose: Exchange a candidate invite token for a short-lived, assessment-scoped JWT
     used_by: [T2]
-    status: { dev: mocked, staging: proposed, prod: proposed }
+    # At /api/ai/v1/talent/invites/{token}/session while the attempt runs; aud includes AI_SERVICE_AUDIENCE when BCMS sets it.
+    status: { dev: mocked, staging: available, prod: available }
+    contract_ref: BCMS README, "AI role-plays in assessments" (BCMS #52)
 
   # ── People ───────────────────────────────────────────────────────────────
   - id: BE-010
@@ -296,7 +311,9 @@ endpoints:
     auth: candidate_token  # or user_token for promotion participants
     purpose: Submit an AI role-play transcript as an assessment response (only AI-service write)
     used_by: [T2]
-    status: { dev: mocked, staging: proposed, prod: proposed }
+    # Candidate token (BE-006) or the employee's own token; for AI_ROLEPLAY questions; 201 { library_item_id, roleplay_id, received_at }.
+    status: { dev: mocked, staging: available, prod: available }
+    contract_ref: BCMS README, "AI role-plays in assessments" (BCMS #52)
   - id: BE-063
     method: PATCH
     path: /talent/assessments/{assessment_id}/rubric/{row_id}
@@ -313,7 +330,9 @@ endpoints:
     auth: service_token
     purpose: Index assessment library; avoid duplicate items
     used_by: [indexing, T1]
-    status: { dev: mocked, staging: proposed, prod: proposed }
+    # Service token (ai.reference.read) or recruitment.view; one item per question of the recruitment assessment library.
+    status: { dev: mocked, staging: available, prod: available }
+    contract_ref: BCMS README, "Assessment library (BE-064)" (BCMS #51); checked by tests/test_bcms_contract.py
   - id: BE-065
     method: POST
     path: /talent/library
@@ -321,6 +340,8 @@ endpoints:
     auth: user_token
     purpose: Commit accepted assessment item drafts
     used_by: [T1]
+    # Not built by BCMS, by choice: it would duplicate POST /org-assessments/{id}/questions (with
+    # origin kind "ai"), which the app's AI builder already uses to save accepted drafts.
     status: { dev: mocked, staging: proposed, prod: proposed }
   - id: BE-066
     method: GET
@@ -329,7 +350,9 @@ endpoints:
     auth: user_token
     purpose: Aggregates for insights Q&A
     used_by: [T6]
-    status: { dev: mocked, staging: proposed, prod: proposed }
+    # Shape designed by BCMS (TalentInsightsDTO): recruitment results and skill gaps; small groups null. For the AI team to agree.
+    status: { dev: mocked, staging: available, prod: available }
+    contract_ref: BCMS README, "Talent insights (BE-066)" (BCMS #53); checked by tests/test_bcms_contract.py
   - id: BE-067
     method: POST
     path: /talent/assessments/{assessment_id}/reports
@@ -405,7 +428,9 @@ endpoints:
     auth: hmac
     purpose: Backend → AI domain events (index refresh, cache invalidation, erasure)
     used_by: [indexing, D4, T3]
-    status: { dev: mocked, staging: proposed, prod: proposed }
+    # BCMS sends them once AI_EVENTS_URL and AI_WEBHOOK_SECRET (= CFP_AI_WEBHOOK_SECRET) are set; all types except user.erasure_requested.
+    status: { dev: mocked, staging: available, prod: available }
+    contract_ref: BCMS README, "Events for the AI service (BE-080)" (BCMS #54)
   - id: BE-081
     method: POST
     path: /integrations/ai/events
@@ -413,7 +438,9 @@ endpoints:
     auth: service_token
     purpose: AI → backend events (coaching.session.completed, ai.recommendation.available)
     used_by: [C2, D1, D4]
-    status: { dev: mocked, staging: proposed, prod: proposed }
+    # Service token with ai.events.write; Idempotency-Key = event_id; 202 { accepted, duplicate }.
+    status: { dev: mocked, staging: available, prod: available }
+    contract_ref: BCMS README, "Events from the AI service (BE-081)" (BCMS #55)
   - id: BE-082
     method: GET
     path: (data contract) catalogue/library items of kind ai_coaching / ai_roleplay carry scenario_id
@@ -421,7 +448,9 @@ endpoints:
     auth: user_token
     purpose: Link learning catalogue and talent library items to AI scenarios
     used_by: [C3, D1, T2]
-    status: { dev: mocked, staging: proposed, prod: proposed }
+    # BE-040/041 items of kind ai_coaching and BE-064 items of type ai_roleplay carry scenario_id.
+    status: { dev: mocked, staging: available, prod: available }
+    contract_ref: BCMS README, "AI coaching scenarios (BE-082)" and "AI role-plays in assessments" (BCMS #51, #52)
   - id: BE-090
     method: GET
     path: /openapi.json

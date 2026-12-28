@@ -45,11 +45,16 @@ def registry(env: Environment = Environment.TEST, **status_overrides: str) -> Ba
 def test_registry_loads_proposed_and_confirmed_endpoints() -> None:
     prod = BackendEndpointRegistry.load(REGISTRY_PATH, Environment.PROD)
     assert len(prod.ids()) == 44
-    # BCMS serves 24 of the AI service's reads and its OpenAPI document (available, see
-    # test_bcms_contract.py); the frontend's writes it has built are confirmed.
-    assert prod.counts() == {"proposed": 12, "confirmed": 7, "available": 25}
+    # BCMS serves the AI service's reads, its OpenAPI document, tokens and events (available, see
+    # test_bcms_contract.py); the frontend's writes it has built are confirmed. Only BE-065 is left.
+    assert prod.counts() == {"proposed": 1, "confirmed": 7, "available": 36}
     assert {e for e in prod.ids() if prod.is_callable(e)} == {
+        "BE-001",
+        "BE-002",
+        "BE-003",
         "BE-004",
+        "BE-005",
+        "BE-006",
         "BE-010",
         "BE-011",
         "BE-012",
@@ -70,9 +75,15 @@ def test_registry_loads_proposed_and_confirmed_endpoints() -> None:
         "BE-051",
         "BE-060",
         "BE-061",
+        "BE-062",
+        "BE-064",
+        "BE-066",
         "BE-068",
         "BE-070",
         "BE-071",
+        "BE-080",
+        "BE-081",
+        "BE-082",
         "BE-090",
     }
 

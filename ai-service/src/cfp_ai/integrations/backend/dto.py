@@ -406,6 +406,71 @@ class LibraryItemDTO(BackendDTO):
     updated_at: datetime
 
 
+class InsightsResultsDTO(BackendDTO):
+    """Recruitment results for a group of applications (BE-066). Averages and rates over fewer than
+    ``min_group_size`` people are null."""
+
+    applications: int
+    assessments_sent: int
+    assessments_submitted: int
+    assessments_scored: int
+    average_score: float | None  # 0-100
+    pass_rate: float | None  # percent at or above the vacancy's pass mark
+
+
+class InsightsVacancyDTO(InsightsResultsDTO):
+    vacancy_id: str
+    title: str
+    role_id: str | None
+    status: str
+    pass_mark: int | None
+
+
+class InsightsRecruitmentDTO(InsightsResultsDTO):
+    by_status: dict[str, int]
+    vacancies: list[InsightsVacancyDTO]
+
+
+class InsightsTalentAssessmentsDTO(BackendDTO):
+    given: int
+    by_status: dict[str, int]
+    by_type: dict[str, int]
+
+
+class InsightsSkillGapDTO(BackendDTO):
+    skill_id: str
+    skill_name: str
+    scored: int
+    below_required: int | None
+    average_gap: float | None  # required level minus score; above 0 is a gap
+
+
+class InsightsPeriodDTO(BackendDTO):
+    from_: datetime = Field(alias="from")
+    to: datetime
+
+
+class InsightsFiltersDTO(BackendDTO):
+    vacancy_id: str | None
+    role_id: str | None
+
+
+class TalentInsightsDTO(BackendDTO):
+    """GET /talent/insights?from=&to=&vacancy_id=&role_id=  [BE-066, designed by BCMS]
+
+    Counts and averages only, never a person. A section the caller may not see is null
+    (recruitment: recruitment.view; talent_assessments and skill_gaps: assessments.view, and
+    left out with vacancy_id).
+    """
+
+    period: InsightsPeriodDTO
+    filters: InsightsFiltersDTO
+    min_group_size: int
+    recruitment: InsightsRecruitmentDTO | None
+    talent_assessments: InsightsTalentAssessmentsDTO | None
+    skill_gaps: list[InsightsSkillGapDTO] | None
+
+
 class AssessmentItemOptionDTO(BackendDTO):
     option_key: str
     text: str

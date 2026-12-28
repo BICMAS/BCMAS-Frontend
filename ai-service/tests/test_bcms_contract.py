@@ -21,6 +21,7 @@ import pytest
 from pydantic import BaseModel
 
 from cfp_ai.integrations.backend import dto
+from cfp_ai.integrations.backend.auth import TokenResponse
 from cfp_ai.integrations.backend.openapi_check import check
 from cfp_ai.integrations.backend.registry import BackendEndpointRegistry
 from cfp_ai.settings import DEFAULT_CONFIG_DIR, Environment
@@ -31,7 +32,9 @@ REGISTRY_PATH = DEFAULT_CONFIG_DIR / "backend-endpoints.registry.yaml"
 
 # Path pattern (after /api/ai/v1), endpoint, DTO, and whether BCMS answers a { items } page.
 ROUTES: list[tuple[str, str, type[BaseModel], bool]] = [
+    (r"/oauth/token", "BE-003", TokenResponse, False),
     (r"/me", "BE-004", dto.MeDTO, False),
+    (r"/tenants/[^/]+/entitlements", "BE-005", dto.TenantEntitlementsDTO, False),
     (r"/employees/[^/]+", "BE-010", dto.EmployeeDTO, False),
     (r"/managers/[^/]+/direct-reports", "BE-011", dto.DirectReportDTO, True),
     (r"/org/units", "BE-012", dto.OrgUnitDTO, True),
@@ -49,6 +52,8 @@ ROUTES: list[tuple[str, str, type[BaseModel], bool]] = [
     (r"/employees/[^/]+/learning-records", "BE-042", dto.LearningRecordDTO, True),
     (r"/development-plans", "BE-050", dto.DevelopmentPlanDTO, True),
     (r"/development-plans/[^/]+", "BE-051", dto.DevelopmentPlanDTO, False),
+    (r"/talent/library", "BE-064", dto.LibraryItemDTO, True),
+    (r"/talent/insights", "BE-066", dto.TalentInsightsDTO, False),
     (r"/talent/assessments/[^/]+", "BE-060", dto.TalentAssessmentDTO, False),
     (r"/talent/assessments/[^/]+/responses", "BE-061", dto.AssessmentResponseDTO, True),
     (r"/talent/assessments/[^/]+/items", "BE-068", dto.AssessmentItemDTO, True),
@@ -56,11 +61,12 @@ ROUTES: list[tuple[str, str, type[BaseModel], bool]] = [
 ]
 
 # Endpoints recorded under another's path: BE-021 (the service-token index feed) reads the same
-# /skills list as BE-026.
-SAME_ANSWER = {"BE-021": "BE-026"}
-# BE-071 answers with the file itself, not JSON, so there is no DTO to check. BE-090 is the OpenAPI
-# document, checked below with openapi_check.
-NOT_JSON = {"BE-071", "BE-090"}
+# /skills list as BE-026; token exchange (BE-002) and service tokens (BE-003) share /oauth/token.
+SAME_ANSWER = {"BE-021": "BE-026", "BE-002": "BE-003"}
+# Answers with no DTO to check: BE-071 is the file itself, BE-090 the OpenAPI document (checked below
+# with openapi_check), BE-001 the JWKS (read by PyJWT); the AI service does not read BE-062's or
+# BE-081's acknowledgements; BE-082 is the scenario_id field of BE-040 and BE-064 items.
+NOT_JSON = {"BE-001", "BE-062", "BE-071", "BE-081", "BE-082", "BE-090"}
 
 
 def _answers() -> list[dict[str, Any]]:
@@ -109,6 +115,8 @@ def test_bcms_openapi_document_fits_the_dtos() -> None:
     for endpoint_id in prod.ids():
         entry = prod.entry(endpoint_id)
         if entry is None or entry.caller != "ai_service" or prod.status(endpoint_id) != "available":
+            continue
+        if not entry.path.startswith("/"):  # BE-082 is a data contract, not an operation
             continue
         result = report[endpoint_id]
         assert result.status == "ok", f"{endpoint_id}: {result.status} {result.issues}"
