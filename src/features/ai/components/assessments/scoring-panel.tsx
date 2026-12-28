@@ -1,6 +1,6 @@
 "use client";
 
-import type { CompetencyScore, OrchestratorApprovalDecision, ScoringView } from "@ai/contracts";
+import type { AssessmentReportEnvelope, CompetencyScore, OrchestratorApprovalDecision, ScoringView } from "@ai/contracts";
 import { useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
@@ -8,10 +8,12 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useLiveMode } from "@/components/bcms/live-switch";
 
 import { useAiAction } from "../../hooks/use-ai-query";
 import { CompetencyChart } from "../shared/competency-chart";
 import { AiDisclaimer, AiInlineError, StatusBadge } from "../shared/ai-states";
+import { ReportReview, ScoreSaveStep } from "./assessment-saves";
 
 type RowDecision = { decision: "accepted" | "overridden"; value: string; comment: string };
 
@@ -31,13 +33,16 @@ export function ScoringPanel({ view, onChange }: { view: ScoringView; onChange: 
   );
   const review = useAiAction((c, decision: OrchestratorApprovalDecision) => c.reviewScoringSet(evaluation.scoring_set_id, decision));
   const report = useAiAction((c) => c.draftAssessmentReport(evaluation.assessment_id));
-  const [reportStatus, setReportStatus] = useState<string | null>(null);
+  const [reportDraft, setReportDraft] = useState<AssessmentReportEnvelope | null>(null);
+  // Signed in through BCMS, a report needs the confirmed scores saved first.
+  const live = useLiveMode() === "live";
+  const [scoresSaved, setScoresSaved] = useState(false);
 
   const invalid = evaluation.recommendations.some((r) => {
     const row = rows[r.rubric_row_id]!;
     if (row.decision === "accepted") return r.recommended_score === null;
     const value = Number(row.value);
-    return !(value >= 1 && value <= 5) || !row.comment.trim();
+    return !(Number.isInteger(value) && value >= 1 && value <= 5) || !row.comment.trim();
   });
 
   async function submit(decision: "approve" | "reject") {
@@ -103,7 +108,7 @@ export function ScoringPanel({ view, onChange }: { view: ScoringView; onChange: 
           <Button type="button" variant="destructive" disabled={review.pending} onClick={() => submit("reject")}>
             Reject all
           </Button>
-          {invalid ? <span className="text-xs text-slate-500">Give a 1–5 score and a reason for every override.</span> : null}
+          {invalid ? <span className="text-xs text-slate-500">Give a whole-number score from 1 to 5 and a reason for every override.</span> : null}
         </div>
       ) : null}
       <AiInlineError error={review.error} />
@@ -114,10 +119,7 @@ export function ScoringPanel({ view, onChange }: { view: ScoringView; onChange: 
           </CardHeader>
           <CardContent className="space-y-3 text-sm">
             {view.review.commit_plan.length ? (
-              <p className="text-navy">
-                Confirmed scores are saved to the assessment record via {view.review.commit_plan.length} update(s) (
-                {view.review.commit_plan[0]!.endpoint_id}, {view.review.commit_plan[0]!.endpoint_status}).
-              </p>
+              <ScoreSaveStep assessmentId={evaluation.assessment_id} plan={view.review.commit_plan} onSaved={() => setScoresSaved(true)} />
             ) : (
               <p className="text-slate-500">Nothing to save: the AI scores were rejected.</p>
             )}
@@ -129,19 +131,19 @@ export function ScoringPanel({ view, onChange }: { view: ScoringView; onChange: 
             <Button
               type="button"
               variant="secondary"
-              disabled={report.pending || !view.review.commit_plan.length}
+              disabled={report.pending || !view.review.commit_plan.length || (live && !scoresSaved) || reportDraft !== null}
               onClick={async () => {
                 const result = await report.run();
-                if (result) setReportStatus(`Report draft ${result.draft.draft_id} created; awaiting review.`);
+                if (result) setReportDraft(result);
               }}
             >
               Draft assessment report
             </Button>
-            {reportStatus ? <p className="text-navy">{reportStatus}</p> : null}
             <AiInlineError error={report.error} />
           </CardContent>
         </Card>
       ) : null}
+      {reportDraft ? <ReportReview envelope={reportDraft} onChange={setReportDraft} /> : null}
     </div>
   );
 }
@@ -240,6 +242,7 @@ function CompetencyCard({
                     type="number"
                     min={1}
                     max={5}
+                    step={1}
                     value={row.value}
                     onChange={(e) => onRow({ ...row, value: e.target.value })}
                     className="w-24"
