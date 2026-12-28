@@ -52,6 +52,7 @@ RESPONSE_MODELS: dict[str, tuple[type[BaseModel], bool]] = {
     "BE-060": (dto.TalentAssessmentDTO, False),
     "BE-061": (dto.AssessmentResponseDTO, True),
     "BE-064": (dto.LibraryItemDTO, True),
+    "BE-066": (dto.TalentInsightsDTO, False),
     "BE-068": (dto.AssessmentItemDTO, True),
     "BE-070": (dto.EvidenceDTO, False),
 }
