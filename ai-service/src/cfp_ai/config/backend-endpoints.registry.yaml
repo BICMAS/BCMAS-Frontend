@@ -9,9 +9,9 @@
 # 002, 003), entitlements (BE-005), candidate tokens (BE-006), role-play transcripts (BE-062),
 # scenario ids (BE-082) and events both ways (BE-080, BE-081). The tokens and events work only once
 # BCMS's AI_SIGNING_KEY, AI_CLIENT_ID/SECRET and AI_EVENTS_URL/AI_WEBHOOK_SECRET are set (until then
-# BE-002/003 answer 503 and no events are sent). The frontend's writes BCMS has built (BE-052, 053,
-# 063, 067, 069, 072, 073) are CONFIRMED. BE-065 stays PROPOSED: BCMS saves accepted drafts through
-# its existing question endpoints instead.
+# BE-002/003 answer 503 and no events are sent). The frontend's calls (BE-052, 053, 063, 067, 069,
+# 072, 073) are AVAILABLE: BCMS serves them and the app uses them. BE-065 stays PROPOSED: BCMS saves
+# accepted drafts through its existing question endpoints instead.
 #
 # This file is loaded by the AI service at startup (BackendEndpointRegistry). It is
 # the single switch that decides whether the AI service may call an endpoint:
@@ -273,7 +273,8 @@ endpoints:
     auth: user_token
     purpose: Commit an accepted plan / cohort draft (with source provenance)
     used_by: [D1, D5]
-    status: { dev: mocked, staging: confirmed, prod: confirmed }
+    # The app saves approved plans here (app #47).
+    status: { dev: mocked, staging: available, prod: available }
     contract_ref: BCMS README, "Development plans from the AI" (POST /api/v1/development-plans; one employee's plan, not cohort drafts)
   - id: BE-053
     method: PATCH
@@ -282,7 +283,8 @@ endpoints:
     auth: user_token
     purpose: Commit an accepted plan adjustment
     used_by: [D4]
-    status: { dev: mocked, staging: confirmed, prod: confirmed }
+    # The app saves approved plan changes here (app #47).
+    status: { dev: mocked, staging: available, prod: available }
     contract_ref: BCMS README, "Development plans from the AI" (PATCH /api/v1/development-plans/:id)
 
   # ── Talent assessment ────────────────────────────────────────────────────
@@ -321,7 +323,8 @@ endpoints:
     auth: user_token
     purpose: Commit reviewer-confirmed score with score_source
     used_by: [T3]
-    status: { dev: mocked, staging: confirmed, prod: confirmed }
+    # The app saves each assessor-confirmed score here (app #75).
+    status: { dev: mocked, staging: available, prod: available }
     contract_ref: BCMS README, "AI Talent Assessment" (BCMS branch talent-assessments)
   - id: BE-064
     method: GET
@@ -360,7 +363,8 @@ endpoints:
     auth: user_token
     purpose: Attach an accepted AI-assisted report to the assessment record
     used_by: [T4]
-    status: { dev: mocked, staging: confirmed, prod: confirmed }
+    # The app attaches the approved report here, then reports the commit (app #75).
+    status: { dev: mocked, staging: available, prod: available }
     contract_ref: BCMS README, "AI Talent Assessment" (BCMS branch talent-assessments)
   - id: BE-068
     method: GET
@@ -379,7 +383,8 @@ endpoints:
     auth: user_token  # or candidate_token
     purpose: Participant view of the assessment instrument (questions, options WITHOUT keys or marking guides)
     used_by: [frontend assessment player]
-    status: { dev: mocked, staging: confirmed, prod: confirmed }
+    # The app's assessment player reads the questions here (app #41).
+    status: { dev: mocked, staging: available, prod: available }
     contract_ref: BCMS README, "AI Talent Assessment" (BCMS branch talent-assessments)
   - id: BE-072
     method: GET
@@ -388,7 +393,8 @@ endpoints:
     auth: user_token
     purpose: Assessments assigned to the signed-in employee (status, due date, item count)
     used_by: [frontend assessment player]
-    status: { dev: mocked, staging: confirmed, prod: confirmed }
+    # The app lists the employee's assessments here (app #41).
+    status: { dev: mocked, staging: available, prod: available }
     contract_ref: BCMS README, "AI Talent Assessment" (BCMS branch talent-assessments)
   - id: BE-073
     method: POST
@@ -397,7 +403,8 @@ endpoints:
     auth: user_token  # or candidate_token
     purpose: Participant submits item responses (text, selected option, rating); the backend records them; the AI evaluates later (T3)
     used_by: [frontend assessment player]
-    status: { dev: mocked, staging: confirmed, prod: confirmed }
+    # The app submits the employee's responses here (app #41).
+    status: { dev: mocked, staging: available, prod: available }
     contract_ref: BCMS README, "AI Talent Assessment" (BCMS branch talent-assessments)
 
   # ── Evidence ─────────────────────────────────────────────────────────────

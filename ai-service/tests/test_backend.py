@@ -46,8 +46,8 @@ def test_registry_loads_proposed_and_confirmed_endpoints() -> None:
     prod = BackendEndpointRegistry.load(REGISTRY_PATH, Environment.PROD)
     assert len(prod.ids()) == 44
     # BCMS serves the AI service's reads, its OpenAPI document, tokens and events (available, see
-    # test_bcms_contract.py); the frontend's writes it has built are confirmed. Only BE-065 is left.
-    assert prod.counts() == {"proposed": 1, "confirmed": 7, "available": 36}
+    # test_bcms_contract.py) and the frontend's calls the app makes. Only BE-065 is left.
+    assert prod.counts() == {"proposed": 1, "available": 43}
     assert {e for e in prod.ids() if prod.is_callable(e)} == {
         "BE-001",
         "BE-002",
@@ -73,14 +73,21 @@ def test_registry_loads_proposed_and_confirmed_endpoints() -> None:
         "BE-042",
         "BE-050",
         "BE-051",
+        "BE-052",
+        "BE-053",
         "BE-060",
         "BE-061",
         "BE-062",
+        "BE-063",
         "BE-064",
         "BE-066",
+        "BE-067",
         "BE-068",
+        "BE-069",
         "BE-070",
         "BE-071",
+        "BE-072",
+        "BE-073",
         "BE-080",
         "BE-081",
         "BE-082",
