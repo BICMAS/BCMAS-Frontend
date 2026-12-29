@@ -71,9 +71,10 @@ function ConversationPanel({
   const modeInfo = useAiQuery((c) => c.listModes(), []).data?.find((m) => m.mode === initial.mode);
   const router = useRouter();
   const ended = initial.status === "ended";
-  const speech = useCoachSpeech();
-  const [listening, setListening] = useState(false);
   const preference = useCoachPreference();
+  // Sara in a woman's voice, Jordan in a man's, where the browser has both.
+  const speech = useCoachSpeech({ gender: preference.coach });
+  const [listening, setListening] = useState(false);
   const video = useVideoCoach("coach", undefined, preference.coach);
   const coach = COACHES[preference.coach];
   // With a single video face set up, it is the female coach's, so only she can appear on video.
