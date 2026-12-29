@@ -1,29 +1,38 @@
 "use client";
 
 import type { CoachSession, SessionEvaluation } from "@ai/contracts";
-import { TimerIcon } from "lucide-react";
-import Link from "next/link";
+import { PhoneOffIcon, TimerIcon } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { useCallback, useState } from "react";
 
-import { PageHeader } from "@/components/shared/page-header";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
 import { newClientId } from "../../api";
 import { useAiAction, useAiQuery } from "../../hooks/use-ai-query";
 import { ChatComposer, ChatThread } from "../shared/chat";
-import { AiDataRegion, AiDisclaimer, AiInlineError, StatusBadge } from "../shared/ai-states";
+import { AiDataRegion, AiDisclaimer, AiInlineError } from "../shared/ai-states";
+import {
+  CallControls,
+  CallHeader,
+  CallRoom,
+  CoachTile,
+  PersonaCard,
+  RestartButton,
+  SelfTile,
+  SidePanelSection,
+  TranscriptCard,
+} from "./call-room";
 import { AI_COACH, CoachAvatar } from "./coach-avatar";
-import { CoachStage, type CoachPresence } from "./coach-stage";
+import type { CoachPresence } from "./coach-stage";
 import { useCoachSpeech } from "./coach-voice";
 import { useVideoCoach } from "./use-video-coach";
 import { VideoMinutes } from "./video-minutes";
-import { VideoCoachPanel } from "./video-coach-panel";
 
 export function RoleplayView({ sessionId }: { sessionId: string }) {
   const session = useAiQuery((c) => c.getSession(sessionId), [sessionId]);
   return (
-    <div className="mx-auto max-w-4xl space-y-6">
+    <div className="mx-auto max-w-7xl space-y-6">
       <AiDataRegion {...session} onRetry={session.reload}>
         {(data) => <RoleplayPanel initial={data} onChange={session.setData} />}
       </AiDataRegion>
@@ -42,6 +51,9 @@ function RoleplayPanel({ initial, onChange }: { initial: CoachSession; onChange:
     c.sendSessionMessage(initial.session_id, text, newClientId(), (delta) => setStreaming((cur) => (cur ?? "") + delta)),
   );
   const end = useAiAction((c) => c.endSession(initial.session_id));
+  const restart = useAiAction((c) => c.startSession(initial.scenario_id));
+  const scenario = useAiQuery((c) => c.listScenarios(), []).data?.find((x) => x.scenario_id === initial.scenario_id);
+  const router = useRouter();
   const active = initial.status === "active";
   const speech = useCoachSpeech({ pitch: 0.95 });
   const [listening, setListening] = useState(false);
@@ -90,6 +102,15 @@ function RoleplayPanel({ initial, onChange }: { initial: CoachSession; onChange:
     return true;
   }
 
+  /** A new session of the same scenario; this one stays unfinished. */
+  async function onRestart() {
+    const next = await restart.run();
+    if (!next) return;
+    stopTalking();
+    stopVideo();
+    router.push(`/ai/coaching/sessions/${next.session_id}`);
+  }
+
   async function onEnd() {
     const result = await end.run();
     if (result) {
@@ -100,92 +121,98 @@ function RoleplayPanel({ initial, onChange }: { initial: CoachSession; onChange:
   }
 
   return (
-    <>
-      <PageHeader
-        title={initial.title}
-        description={`Role-play with ${initial.persona.name}, ${initial.persona.role}. Stay in the conversation as you would at work.`}
-        breadcrumbs={
-          <Link href="/ai/coaching" className="text-xs font-bold text-slate-500 hover:underline">
-            ← AI Coaching
-          </Link>
-        }
-        actions={
+    <CallRoom
+      header={
+        <CallHeader
+          title={initial.title}
+          subtitle={`Role-play with ${initial.persona.name}, ${initial.persona.role}`}
+          startedAt={initial.started_at}
+          endedAt={initial.ended_at}
+          status={initial.status}
+        />
+      }
+      stage={
+        active ? (
           <>
-            <StatusBadge status={initial.status} />
-            {active ? (
-              <Button type="button" variant="secondary" disabled={end.pending} onClick={onEnd}>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <CoachTile
+                name={initial.persona.name}
+                role={initial.persona.role}
+                badge="AI persona"
+                imageUrl={initial.persona.avatar_url}
+                presence={presence}
+                mouth={speech.mouth}
+                videoStatus={hasVideo ? video.status : null}
+                videoRef={video.videoRef}
+                audioRef={video.audioRef}
+              />
+              <SelfTile />
+            </div>
+            <CallControls name={initial.persona.name} video={hasVideo ? video : null} voice={speech}>
+              {/* Counted again after each session. */}
+              {hasVideo ? <VideoMinutes key={video.status} provider={video.provider} /> : null}
+            </CallControls>
+          </>
+        ) : null
+      }
+      sidebar={
+        <>
+          <PersonaCard name={initial.persona.name} role={initial.persona.role} badge="AI persona" imageUrl={initial.persona.avatar_url} />
+          {scenario?.description ? <SidePanelSection title="Scenario">{scenario.description}</SidePanelSection> : null}
+          {initial.target_skills.length || (remaining !== null && active) ? (
+            <SidePanelSection title="You are practising">
+              <ul className="flex flex-wrap gap-2">
+                {initial.target_skills.map((t) => (
+                  <li key={t.skill_id} className="rounded-full bg-slate-100 px-3 py-1 text-xs">
+                    {t.skill_name} (level {t.target_level})
+                  </li>
+                ))}
+              </ul>
+              {remaining !== null && active ? (
+                <p className="mt-2 flex items-center gap-1 text-xs text-slate-500">
+                  <TimerIcon className="size-3.5" aria-hidden /> {Math.ceil(remaining / 60)} min left
+                </p>
+              ) : null}
+            </SidePanelSection>
+          ) : null}
+          {active ? (
+            <div className="space-y-2">
+              <RestartButton what="role-play" pending={restart.pending} onRestart={() => void onRestart()} />
+              <Button type="button" variant="destructive" className="w-full" disabled={end.pending} onClick={onEnd}>
+                <PhoneOffIcon aria-hidden />
                 {end.pending ? "Evaluating…" : "End & get feedback"}
               </Button>
-            ) : null}
-          </>
-        }
-      />
-      <div className="flex flex-wrap gap-2 text-xs text-slate-500">
-        {initial.target_skills.map((t) => (
-          <span key={t.skill_id} className="rounded-full bg-slate-100 px-3 py-1">
-            Practising {t.skill_name} (level {t.target_level})
-          </span>
-        ))}
-        {remaining !== null && active ? (
-          <span className="flex items-center gap-1">
-            <TimerIcon className="size-3.5" aria-hidden /> {Math.ceil(remaining / 60)} min left
-          </span>
-        ) : null}
-      </div>
-      <CoachStage
-        name={initial.persona.name}
-        role={initial.persona.role}
-        imageUrl={initial.persona.avatar_url}
-        presence={presence}
-        voice={speech}
-      />
-      {hasVideo && active ? (
-        <>
-          <VideoCoachPanel
-            name={initial.persona.name}
-            voice={video.voice}
-            provider={video.provider}
-            status={video.status}
-            error={video.error}
-            videoRef={video.videoRef}
-            audioRef={video.audioRef}
-            start={video.start}
-            stop={video.stop}
-          />
-          {/* Counted again after each session. */}
-          <VideoMinutes key={video.status} provider={video.provider} />
+              <AiInlineError error={restart.error} />
+            </div>
+          ) : null}
         </>
-      ) : null}
-      <ChatThread
-        messages={initial.messages}
-        streaming={streaming}
-        assistantLabel={initial.persona.name}
-        assistantAvatar={
-          <CoachAvatar name={initial.persona.name} imageUrl={initial.persona.avatar_url} size={32} />
-        }
-        onListen={speech.supported || videoOn ? (text) => void say(text, true) : undefined}
-      />
-      {suggestEnd && active ? (
-        <p className="rounded-lg bg-info-soft px-3 py-2 text-sm text-info-soft-foreground">
-          The conversation has reached a natural end. End the session to get your feedback.
-        </p>
-      ) : null}
-      <AiInlineError error={send.error ?? end.error} />
-      {active ? (
-        <ChatComposer
-          onSend={onSend}
-          disabled={send.pending}
-          placeholder="Your response…"
-          voiceInput
-          onListeningChange={onListeningChange}
+      }
+    >
+      <TranscriptCard live={active}>
+        <ChatThread
+          messages={initial.messages}
+          streaming={streaming}
+          assistantLabel={initial.persona.name}
+          assistantAvatar={<CoachAvatar name={initial.persona.name} imageUrl={initial.persona.avatar_url} size={32} />}
+          onListen={speech.supported || videoOn ? (text) => void say(text, true) : undefined}
+          className="max-h-96 min-h-40"
         />
-      ) : null}
+        {suggestEnd && active ? (
+          <p className="rounded-lg bg-info-soft px-3 py-2 text-sm text-info-soft-foreground">
+            The conversation has reached a natural end. End the session to get your feedback.
+          </p>
+        ) : null}
+        <AiInlineError error={send.error ?? end.error} />
+        {active ? (
+          <ChatComposer onSend={onSend} disabled={send.pending} placeholder="Your response…" voiceInput onListeningChange={onListeningChange} />
+        ) : null}
+      </TranscriptCard>
       {!active ? (
         <AiDataRegion {...evaluation} onRetry={evaluation.reload}>
           {(e) => <EvaluationCard evaluation={e} />}
         </AiDataRegion>
       ) : null}
-    </>
+    </CallRoom>
   );
 }
 
