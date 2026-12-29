@@ -127,9 +127,13 @@ describe("Video coach", () => {
     const button = await screen.findByRole("button", { name: "Start video coach" });
     expect(screen.getByText(/sent to Google Cloud to make the voice.*A reply can repeat things you said/)).toBeTruthy();
     expect(simli.started).toBe(0);
+    // The offer scrolls with the page; the running video stays in view above the chat.
+    const panel = screen.getByRole("region", { name: "Video coach" });
+    expect(panel.className).not.toContain("sticky");
     await userEvent.click(button);
     expect(await screen.findByRole("button", { name: "Stop video coach" })).toBeTruthy();
     expect(simli.started).toBe(1);
+    expect(panel.className).toContain("sticky");
   });
 
   it("speaks the coach's reply in whole samples, not the employee's message", async () => {
