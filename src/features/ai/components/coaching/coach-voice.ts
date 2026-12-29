@@ -228,7 +228,7 @@ type Recognition = {
   continuous: boolean;
   onresult: ((event: RecognitionResultEvent) => void) | null;
   onend: (() => void) | null;
-  onerror: (() => void) | null;
+  onerror: ((event: { error?: string }) => void) | null;
   start: () => void;
   stop: () => void;
 };
@@ -244,10 +244,37 @@ function recognitionConstructor(): RecognitionConstructor | null {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
 
+/**
+ * What to tell the person when speech recognition fails, by the browser's error code; null when
+ * it was stopped on purpose. https://webaudio.github.io/web-speech-api/#speechreco-error
+ */
+export function micErrorMessage(code: string | undefined): string | null {
+  switch (code) {
+    case "aborted":
+      return null;
+    case "not-allowed":
+      return "Microphone access is blocked. Allow it in your browser's site settings (the icon left of the address), then try again.";
+    case "service-not-allowed":
+      return "Your browser's speech service is turned off. In Safari, turn on Siri or Dictation; or use Chrome or Edge.";
+    case "audio-capture":
+      return "No microphone was found. Connect one, or check your computer allows the browser to use it.";
+    case "no-speech":
+      return "No speech was heard. Check the right microphone is selected and try again.";
+    case "network":
+      return "Your browser's speech service could not be reached. Check your connection, or use Chrome or Edge.";
+    case "language-not-supported":
+      return "Your browser cannot recognise speech in this language. Please type instead.";
+    default:
+      return "The microphone stopped unexpectedly. Try again, or type instead.";
+  }
+}
+
 /** Lets the employee speak a reply; final transcripts are passed to `onText`. */
 export function useSpeechInput(onText: (text: string) => void) {
   const supported = useBrowserSupport(() => recognitionConstructor() !== null);
   const [listening, setListening] = useState(false);
+  /** Why the microphone last failed, in words for the person; cleared when it is started again. */
+  const [error, setError] = useState<string | null>(null);
   const recognition = useRef<Recognition | null>(null);
   const onTextRef = useRef(onText);
 
@@ -271,10 +298,19 @@ export function useSpeechInput(onText: (text: string) => void) {
       }
     };
     rec.onend = () => setListening(false);
-    rec.onerror = () => setListening(false);
+    rec.onerror = (event) => {
+      setListening(false);
+      setError(micErrorMessage(event?.error));
+    };
     recognition.current = rec;
+    setError(null);
     setListening(true);
-    rec.start();
+    try {
+      rec.start();
+    } catch {
+      setListening(false);
+      setError(micErrorMessage(undefined));
+    }
   }, []);
 
   const stop = useCallback(() => {
@@ -282,5 +318,5 @@ export function useSpeechInput(onText: (text: string) => void) {
     setListening(false);
   }, []);
 
-  return { supported, listening, start, stop };
+  return { supported, listening, error, start, stop };
 }

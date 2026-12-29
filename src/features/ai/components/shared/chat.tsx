@@ -16,6 +16,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 
 import { useSpeechInput } from "../coaching/coach-voice";
+import { MicError } from "../coaching/mic-error";
 
 function time(iso: string) {
   const date = new Date(iso);
@@ -203,6 +204,7 @@ export function ChatComposer({
             : "Tip: use the microphone to speak your reply. Your browser's speech service turns it into text."}
         </p>
       ) : null}
+      {showMic ? <MicError error={mic.error} /> : null}
     </form>
   );
 }
