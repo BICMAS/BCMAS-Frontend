@@ -193,8 +193,30 @@ describe("ElevenLabs voice", () => {
   });
 
   it("returns nothing when ElevenLabs refuses", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const bad = vi.fn(async () => Response.json({ detail: "invalid key" }, { status: 401 }));
     expect(await synthesise(avatarConfig(ELEVENLABS)!.speech, "Hi", undefined, bad as unknown as typeof fetch)).toBeNull();
+    expect(warn).toHaveBeenCalledWith("voice service refused", { provider: "elevenlabs", status: 401, code: null });
+    warn.mockRestore();
+  });
+
+  it("records ElevenLabs's error code, but not its message, the text or the key", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const refusal = { detail: { status: "quota_exceeded", message: "This request exceeds your quota of 10000." } };
+    const bad = vi.fn(async () => Response.json(refusal, { status: 401 }));
+    await synthesise(avatarConfig(ELEVENLABS)!.speech, "A private reply", undefined, bad as unknown as typeof fetch);
+    expect(warn).toHaveBeenCalledWith("voice service refused", { provider: "elevenlabs", status: 401, code: "quota_exceeded" });
+    const logged = JSON.stringify(warn.mock.calls);
+    for (const secret of ["quota of 10000", "A private reply", "elevenlabs-secret"]) expect(logged).not.toContain(secret);
+    warn.mockRestore();
+  });
+
+  it("records the newer { detail: { code } } form", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const bad = vi.fn(async () => Response.json({ detail: { type: "auth", code: "missing_permissions", message: "x" } }, { status: 401 }));
+    await synthesise(avatarConfig(ELEVENLABS)!.speech, "Hi", undefined, bad as unknown as typeof fetch);
+    expect(warn).toHaveBeenCalledWith("voice service refused", { provider: "elevenlabs", status: 401, code: "missing_permissions" });
+    warn.mockRestore();
   });
 });
 
@@ -234,6 +256,16 @@ describe("Google voice", () => {
     expect([...new Uint8Array(await new Response(stream).arrayBuffer())]).toEqual([5, 5]);
     const bad = vi.fn(async () => new Response("API key google-secret invalid", { status: 400 }));
     expect(await synthesise(avatarConfig(ENV)!.speech, "One.", undefined, bad as unknown as typeof fetch)).toBeNull();
+  });
+
+  it("records Google's error status, but not its message", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const refusal = { error: { code: 403, status: "PERMISSION_DENIED", message: "API key google-secret not valid" } };
+    const bad = vi.fn(async () => Response.json(refusal, { status: 403 }));
+    expect(await synthesise(avatarConfig(ENV)!.speech, "One.", undefined, bad as unknown as typeof fetch)).toBeNull();
+    expect(warn).toHaveBeenCalledWith("voice service refused", { provider: "google", status: 403, code: "PERMISSION_DENIED" });
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("google-secret");
+    warn.mockRestore();
   });
 });
 

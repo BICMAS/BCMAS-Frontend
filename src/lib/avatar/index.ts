@@ -312,7 +312,21 @@ async function elevenLabsSpeech(config: Extract<SpeechConfig, { provider: "eleve
     body: JSON.stringify({ text, model_id: ELEVENLABS_MODEL }),
     signal: timeLimit(signal),
   });
-  return response.ok ? response.body : null;
+  if (response.ok) return response.body;
+  await logRefusal("elevenlabs", response);
+  return null;
+}
+
+/**
+ * Records why a voice service refused: its HTTP status and short error code (e.g. quota_exceeded),
+ * read from the reply. Never the spoken text, the provider's message or the key.
+ */
+export async function logRefusal(provider: SpeechConfig["provider"], response: Response): Promise<void> {
+  const body = (await response.json().catch(() => null)) as { detail?: unknown; error?: unknown } | null;
+  // ElevenLabs: { detail: { status | code } }. Google: { error: { status } }.
+  const detail = (body?.detail ?? body?.error ?? null) as { status?: unknown; code?: unknown } | null;
+  const code = [detail?.code, detail?.status].find((v): v is string => typeof v === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(v));
+  console.warn("voice service refused", { provider, status: response.status, code: code ?? null });
 }
 
 const PIECE_CHARS = 300;
@@ -354,7 +368,10 @@ async function googlePiece(config: Extract<SpeechConfig, { provider: "google" }>
     }),
     signal: timeLimit(signal),
   });
-  if (!response.ok) return null;
+  if (!response.ok) {
+    await logRefusal("google", response);
+    return null;
+  }
   const body = (await response.json()) as { audioContent?: unknown };
   if (typeof body.audioContent !== "string") return null;
   const samples = wavSamples(new Uint8Array(Buffer.from(body.audioContent, "base64")));

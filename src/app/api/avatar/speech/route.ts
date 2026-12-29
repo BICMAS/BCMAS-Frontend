@@ -18,7 +18,9 @@ export async function POST(request: Request) {
     const audio = await synthesise(speech, text, request.signal);
     if (!audio) return Response.json({ error: "provider" }, { status: 502 });
     return new Response(audio, { headers: { "content-type": "application/octet-stream", "cache-control": "no-store" } });
-  } catch {
+  } catch (error) {
+    // The person interrupting the coach is not a failure; a timeout or a network error is.
+    if (!request.signal.aborted) console.warn("voice service failed", { provider: speech.provider, error: error instanceof Error ? error.name : "unknown" });
     return Response.json({ error: "provider" }, { status: 502 });
   }
 }
