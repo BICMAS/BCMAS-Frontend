@@ -16,6 +16,7 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { CoachStage, type CoachPresence } from "@/features/ai/components/coaching/coach-stage";
 import { useSpeechInput } from "@/features/ai/components/coaching/coach-voice";
+import { MicError } from "@/features/ai/components/coaching/mic-error";
 import { useAvatarVoice } from "@/features/ai/components/coaching/use-avatar-voice";
 import { VideoCoachPanel } from "@/features/ai/components/coaching/video-coach-panel";
 import { cn } from "@/lib/utils";
@@ -364,6 +365,7 @@ function Equipment({
           <p className="mt-2 text-xs text-slate-600" aria-live="polite">
             {heard ? `We heard: "${heard}"` : mic.listening ? "Listening…" : "Nothing heard yet."}
           </p>
+          <MicError error={mic.error} className="mt-1" />
           <p className="mt-1 text-[11px] text-slate-400">Your browser&apos;s speech service turns your voice into text.</p>
         </div>
       ) : null}
@@ -519,6 +521,7 @@ function Interview({
           )}
           <span aria-live="polite">{saved ?? "Answers save automatically."}</span>
         </div>
+        <MicError error={mic.error} className="mt-1" />
       </section>
       <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
         {actions.reportProblem ? (

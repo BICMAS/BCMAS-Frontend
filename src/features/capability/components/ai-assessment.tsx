@@ -8,6 +8,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { CoachStage, type CoachPresence } from "@/features/ai/components/coaching/coach-stage";
 import { useSpeechInput } from "@/features/ai/components/coaching/coach-voice";
+import { MicError } from "@/features/ai/components/coaching/mic-error";
 import { useAvatarVoice } from "@/features/ai/components/coaching/use-avatar-voice";
 import { VideoCoachPanel } from "@/features/ai/components/coaching/video-coach-panel";
 import { cn } from "@/lib/utils";
@@ -359,6 +360,7 @@ function Session({ user, assessment: a, routeId }: { user: MockUser; assessment:
             </Button>
           </div>
         </div>
+        <MicError error={mic.error} />
       </section>
     </div>
   );
