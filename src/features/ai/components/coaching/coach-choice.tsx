@@ -48,15 +48,26 @@ export function useCoachPreference() {
   return { coach, choose };
 }
 
-export function CoachPicker({ coach, onChoose }: { coach: CoachId; onChoose: (coach: CoachId) => void }) {
+/** Picks the female or male coach; with `label` and `optionLabel`, e.g. the face a role-play character has on video. */
+export function CoachPicker({
+  coach,
+  onChoose,
+  label = "Choose your coach",
+  optionLabel = (id) => `${COACHES[id].name} (${id})`,
+}: {
+  coach: CoachId;
+  onChoose: (coach: CoachId) => void;
+  label?: string;
+  optionLabel?: (id: CoachId) => string;
+}) {
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-      <span className="text-sm font-bold text-navy">Choose your coach</span>
-      <RadioGroup aria-label="Choose your coach" value={coach} onValueChange={(value) => onChoose(value as CoachId)} className="flex w-auto flex-wrap gap-4">
+      <span className="text-sm font-bold text-navy">{label}</span>
+      <RadioGroup aria-label={label} value={coach} onValueChange={(value) => onChoose(value as CoachId)} className="flex w-auto flex-wrap gap-4">
         {(Object.keys(COACHES) as CoachId[]).map((id) => (
           <Label key={id} className="cursor-pointer text-sm text-navy">
-            <RadioGroupItem value={id} aria-label={`${COACHES[id].name} (${id})`} />
-            {COACHES[id].name} ({id})
+            <RadioGroupItem value={id} aria-label={optionLabel(id)} />
+            {optionLabel(id)}
           </Label>
         ))}
       </RadioGroup>
