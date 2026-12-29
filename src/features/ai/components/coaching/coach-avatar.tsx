@@ -8,10 +8,10 @@ import type { Viseme } from "./coach-voice";
 
 /** The AI development coach used for coaching conversations. */
 export const AI_COACH = {
-  name: "Amara",
+  name: "Sara",
   role: "Your AI development coach",
   /** A still of the video coach's face. Replace it when SIMLI_FACE_ID(_FEMALE) or LIVEAVATAR_AVATAR_ID(_FEMALE) changes. */
-  imageUrl: "/coach/amara.jpg",
+  imageUrl: "/coach/sara.jpg",
 } as const;
 
 export type CoachId = "female" | "male";
@@ -20,8 +20,8 @@ export type CoachProfile = { name: string; role: string; imageUrl: string | null
 /** The coaches an employee can choose between, with or without video. */
 export const COACHES: Record<CoachId, CoachProfile> = {
   female: AI_COACH,
-  // Illustrated until there is a still of the male video face (SIMLI_FACE_ID_MALE) in public/coach.
-  male: { name: "David", role: AI_COACH.role, imageUrl: null },
+  // A still of the male video face. Replace it when SIMLI_FACE_ID_MALE changes.
+  male: { name: "Jordan", role: AI_COACH.role, imageUrl: "/coach/jordan.jpg" },
 };
 
 const SKIN = ["#8d5524", "#c68642", "#e0ac69", "#f1c27d", "#a0662f", "#6b4423"];

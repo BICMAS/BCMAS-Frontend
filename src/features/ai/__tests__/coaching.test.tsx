@@ -92,9 +92,9 @@ describe("AI Coaching avatar", () => {
     const client = mockClient();
     const started = await client.startConversation({ mode: "career" });
     renderWithAi(<ConversationView conversationId={started.conversation_id} />, client);
-    expect(await screen.findByRole("region", { name: "Amara, Your AI development coach" })).toBeTruthy();
+    expect(await screen.findByRole("region", { name: "Sara, Your AI development coach" })).toBeTruthy();
     expect(screen.getByText("Ready when you are")).toBeTruthy();
-    expect(screen.getAllByRole("img", { name: "Amara's portrait" }).length).toBeGreaterThan(1); // stage + message
+    expect(screen.getAllByRole("img", { name: "Sara's portrait" }).length).toBeGreaterThan(1); // stage + message
   });
 
   it("gives role-play characters their own face", async () => {
@@ -191,9 +191,9 @@ describe("Avatar lip sync", () => {
       const client = mockClient();
       const started = await client.startConversation({ mode: "career" });
       const { container } = renderWithAi(<ConversationView conversationId={started.conversation_id} />, client);
-      await user.click((await screen.findAllByRole("button", { name: /Listen to Amara/ }))[0]!);
+      await user.click((await screen.findAllByRole("button", { name: /Listen to Sara/ }))[0]!);
       const utterance = current!;
-      const stage = () => container.querySelector("section[aria-label^='Amara'] [data-viseme]");
+      const stage = () => container.querySelector("section[aria-label^='Sara'] [data-viseme]");
 
       act(() => utterance.onstart?.());
       expect(screen.getByText("Speaking")).toBeTruthy();
@@ -224,7 +224,7 @@ describe("AI Coaching dashboard", () => {
     renderWithAi(<CoachingHubView />, client);
 
     expect(await screen.findByText("Recommended next action")).toBeTruthy();
-    expect(screen.getByText(/Hi .*I'm Amara/)).toBeTruthy();
+    expect(screen.getByText(/Hi .*I'm Sara/)).toBeTruthy();
 
     const trend = await screen.findByRole("list", { name: "Practice score by session" });
     expect(within(trend).getByText("Data Retention Briefing with the CPO")).toBeTruthy();
