@@ -23,7 +23,8 @@ import {
   SidePanelSection,
   TranscriptCard,
 } from "./call-room";
-import { AI_COACH, CoachAvatar } from "./coach-avatar";
+import { COACHES, CoachAvatar, type CoachId } from "./coach-avatar";
+import { CoachPicker, useCoachPreference } from "./coach-choice";
 import type { CoachPresence } from "./coach-stage";
 import { useCoachSpeech } from "./coach-voice";
 import { useVideoCoach } from "./use-video-coach";
@@ -55,12 +56,20 @@ function RoleplayPanel({ initial, onChange }: { initial: CoachSession; onChange:
   const scenario = useAiQuery((c) => c.listScenarios(), []).data?.find((x) => x.scenario_id === initial.scenario_id);
   const router = useRouter();
   const active = initial.status === "active";
-  const speech = useCoachSpeech({ pitch: 0.95 });
+  // On video the character takes one of the video coach's two faces, which the person picks: by default
+  // the one already in the character's portrait, else the coach they chose in AI Coaching.
+  const preference = useCoachPreference();
+  const [chosenFace, setChosenFace] = useState<CoachId | null>(null);
+  const ownFace = (Object.keys(COACHES) as CoachId[]).find((id) => COACHES[id].imageUrl === initial.persona.avatar_url);
+  const wantedFace = chosenFace ?? ownFace ?? preference.coach;
+  const video = useVideoCoach("coach", undefined, wantedFace);
+  const hasVideo = video.available;
+  // With a single video face set up, it is the female coach's.
+  const face: CoachId = video.coachChoice ? wantedFace : "female";
+  // Where there is video, the character is shown with that face throughout, so the picture matches the video.
+  const portrait = hasVideo ? COACHES[face].imageUrl : initial.persona.avatar_url;
+  const speech = useCoachSpeech({ pitch: 0.95, gender: hasVideo ? face : undefined });
   const [listening, setListening] = useState(false);
-  // Only characters who share the female coach's portrait can appear on video, so they always use her
-  // face and voice, whichever coach the employee chose.
-  const video = useVideoCoach("coach", undefined, "female");
-  const hasVideo = video.available && initial.persona.avatar_url === AI_COACH.imageUrl;
   const videoOn = video.status === "on";
   const { interrupt: interruptVideo, speak: speakOnVideo, stop: stopVideo } = video;
   const stopSpeech = speech.stop;
@@ -139,7 +148,7 @@ function RoleplayPanel({ initial, onChange }: { initial: CoachSession; onChange:
                 name={initial.persona.name}
                 role={initial.persona.role}
                 badge="AI persona"
-                imageUrl={initial.persona.avatar_url}
+                imageUrl={portrait}
                 presence={presence}
                 mouth={speech.mouth}
                 videoStatus={hasVideo ? video.status : null}
@@ -148,7 +157,12 @@ function RoleplayPanel({ initial, onChange }: { initial: CoachSession; onChange:
               />
               <SelfTile />
             </div>
-            <CallControls name={initial.persona.name} video={hasVideo ? video : null} voice={speech}>
+            <CallControls
+              name={initial.persona.name}
+              replies={`${initial.persona.name}'s replies are`}
+              video={hasVideo ? video : null}
+              voice={speech}
+            >
               {/* Counted again after each session. */}
               {hasVideo ? <VideoMinutes key={video.status} provider={video.provider} /> : null}
             </CallControls>
@@ -157,7 +171,19 @@ function RoleplayPanel({ initial, onChange }: { initial: CoachSession; onChange:
       }
       sidebar={
         <>
-          <PersonaCard name={initial.persona.name} role={initial.persona.role} badge="AI persona" imageUrl={initial.persona.avatar_url} />
+          <PersonaCard name={initial.persona.name} role={initial.persona.role} badge="AI persona" imageUrl={portrait} />
+          {/* Not during a video session: its face and voice are fixed until it stops. */}
+          {hasVideo && video.coachChoice && active && video.status === "off" ? (
+            <div className="space-y-1 rounded-2xl border border-border-slate bg-white p-4 shadow-sm">
+              <CoachPicker
+                coach={face}
+                onChoose={setChosenFace}
+                label={`${initial.persona.name}'s face on video`}
+                optionLabel={(id) => (id === "female" ? "Female" : "Male")}
+              />
+              <p className="text-xs text-slate-500">They keep their name and role; only the face and voice change.</p>
+            </div>
+          ) : null}
           {scenario?.description ? <SidePanelSection title="Scenario">{scenario.description}</SidePanelSection> : null}
           {initial.target_skills.length || (remaining !== null && active) ? (
             <SidePanelSection title="You are practising">
@@ -193,7 +219,7 @@ function RoleplayPanel({ initial, onChange }: { initial: CoachSession; onChange:
           messages={initial.messages}
           streaming={streaming}
           assistantLabel={initial.persona.name}
-          assistantAvatar={<CoachAvatar name={initial.persona.name} imageUrl={initial.persona.avatar_url} size={32} />}
+          assistantAvatar={<CoachAvatar name={initial.persona.name} imageUrl={portrait} size={32} />}
           onListen={speech.supported || videoOn ? (text) => void say(text, true) : undefined}
           className="max-h-96 min-h-40"
         />

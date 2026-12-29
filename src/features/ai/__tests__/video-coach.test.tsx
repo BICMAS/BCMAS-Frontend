@@ -146,21 +146,19 @@ describe("Video coach", () => {
     expect(spoken[0]).not.toBe("I want to publish our API standard");
   });
 
-  it("is offered in a role-play only for a character with the video face, and speaks their reply", async () => {
+  it("is offered in every role-play, with the character in the video face, and speaks their reply", async () => {
     const client = mockClient();
-    const scenarios = await client.listScenarios();
-    const open = async (persona: string) => {
-      const scenario = scenarios.find((s) => s.persona.name === persona)!;
-      const session = await client.startSession(scenario.scenario_id);
-      return renderWithAi(<RoleplayView sessionId={session.session_id} />, client);
-    };
-    const sam = await open("Sam Patel");
-    await screen.findByLabelText("Message");
-    await waitFor(() => expect(route).toHaveBeenCalled());
-    expect(screen.queryByRole("button", { name: "Start video coach" })).toBeNull();
-    sam.unmount();
-    await open("Dana Okafor");
-    await userEvent.click(await screen.findByRole("button", { name: "Start video coach" }));
+    const scenario = (await client.listScenarios()).find((s) => s.persona.name === "Sam Patel")!;
+    const session = await client.startSession(scenario.scenario_id);
+    renderWithAi(<RoleplayView sessionId={session.session_id} />, client);
+    const start = await screen.findByRole("button", { name: "Start video coach" });
+    // Sam has no portrait of his own: on video he takes the coach's face, shown before the video starts too.
+    const tile = screen.getByRole("region", { name: "Sam Patel, Engineering Lead" });
+    expect(within(tile).getByRole("img", { name: "Sam Patel's portrait" }).getAttribute("src")).toBe("/coach/sara.jpg");
+    expect(screen.getByText(/Sam Patel's replies are sent to Google Cloud/)).toBeTruthy();
+    // With a single video face, there is no face to choose.
+    expect(screen.queryByRole("radiogroup", { name: "Sam Patel's face on video" })).toBeNull();
+    await userEvent.click(start);
     await screen.findByRole("button", { name: "Stop video coach" });
     await userEvent.type(screen.getByLabelText("Message"), "Here is the retention plan{Enter}");
     await waitFor(() => expect(spoken).toHaveLength(1));
@@ -236,7 +234,28 @@ describe("Choice of coach", () => {
     await waitFor(() => expect(bodies("/speech")).toMatchObject([{ coach: "male" }]));
   });
 
-  it("keeps a role-play character's own face and voice", async () => {
+  it("lets the person pick the character's face on video, by default the coach they chose", async () => {
+    coachChoice = true;
+    window.localStorage.setItem("bcms-coach", "male");
+    const client = mockClient();
+    const scenario = (await client.listScenarios()).find((s) => s.persona.name === "Sam Patel")!;
+    const session = await client.startSession(scenario.scenario_id);
+    renderWithAi(<RoleplayView sessionId={session.session_id} />, client);
+    const picker = await screen.findByRole("radiogroup", { name: "Sam Patel's face on video" });
+    const tile = screen.getByRole("region", { name: "Sam Patel, Engineering Lead" });
+    expect(within(tile).getByRole("img", { name: "Sam Patel's portrait" }).getAttribute("src")).toBe("/coach/jordan.jpg");
+    await userEvent.click(within(picker).getByRole("radio", { name: "Female" }));
+    expect(within(tile).getByRole("img", { name: "Sam Patel's portrait" }).getAttribute("src")).toBe("/coach/sara.jpg");
+    await userEvent.click(screen.getByRole("button", { name: "Start video coach" }));
+    await waitFor(() => expect(bodies("/session")).toEqual([{ purpose: "coach", coach: "female" }]));
+    // Fixed while the video runs.
+    await screen.findByRole("button", { name: "Stop video coach" });
+    expect(screen.queryByRole("radiogroup", { name: "Sam Patel's face on video" })).toBeNull();
+    await userEvent.type(screen.getByLabelText("Message"), "Hello{Enter}");
+    await waitFor(() => expect(bodies("/speech")).toMatchObject([{ coach: "female" }]));
+  });
+
+  it("keeps the face already in a character's portrait", async () => {
     coachChoice = true;
     window.localStorage.setItem("bcms-coach", "male");
     const client = mockClient();

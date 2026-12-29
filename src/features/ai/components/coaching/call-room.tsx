@@ -343,11 +343,14 @@ export function SelfTile() {
 /** Starts and stops the video coach, says what it shares, and switches the browser voice. */
 export function CallControls({
   name,
+  replies = "The AI coach's replies are",
   video,
   voice,
   children,
 }: {
   name: string;
+  /** Whose words are spoken, as the start of a sentence, e.g. "Dana's replies are". */
+  replies?: string;
   /** The video coach, when it is offered here. */
   video?: Pick<
     VideoCoach,
@@ -413,8 +416,7 @@ export function CallControls({
       </div>
       {video && videoOff ? (
         <p className="text-xs leading-relaxed text-slate-500">
-          See and hear {name} on video (trial). The AI coach&apos;s replies are
-          sent to {video.voice ?? "a voice service"} to make the voice, and that
+          See and hear {name} on video (trial). {replies} sent to {video.voice ?? "a voice service"} to make the voice, and that
           audio to{" "}
           {video.provider ? PROVIDER_LABEL[video.provider] : "a video service"}{" "}
           to make the video. A reply can repeat things you said. Your own
