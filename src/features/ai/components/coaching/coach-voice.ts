@@ -53,15 +53,43 @@ function useBrowserSupport(check: () => boolean) {
 
 const hasSynthesis = () => typeof window !== "undefined" && "speechSynthesis" in window;
 
-function pickVoice(synth: SpeechSynthesis): SpeechSynthesisVoice | null {
-  const voices = synth.getVoices();
-  return (
-    voices.find((v) => v.lang === "en-GB" && v.localService) ??
-    voices.find((v) => v.lang.startsWith("en") && v.localService) ??
-    voices.find((v) => v.lang.startsWith("en")) ??
-    voices[0] ??
-    null
-  );
+export type VoiceGender = "female" | "male";
+
+/**
+ * Browsers do not say whether a voice is a woman's or a man's, so known voice names are used: macOS / iOS,
+ * Windows (Microsoft …) and Chrome (Google … Female / Male). Unknown names count as neither.
+ */
+const VOICE_NAMES: Record<VoiceGender, RegExp> = {
+  female:
+    /\b(female|woman|samantha|karen|moira|tessa|serena|kate|fiona|victoria|martha|stephanie|susan|catherine|allison|ava|zoe|veena|hazel|libby|sonia|maisie|zira|aria|jenny|michelle|emma|natasha|clara|heera)\b/i,
+  male: /\b(male|man|daniel|alex|fred|oliver|arthur|tom|aaron|rishi|gordon|lee|george|ryan|thomas|david|guy|mark|james|william|liam|brian|christopher|eric|roger|steffan)\b/i,
+};
+
+export function voiceGender(voice: Pick<SpeechSynthesisVoice, "name">): VoiceGender | null {
+  // "Female" contains "male", so it is checked first.
+  if (VOICE_NAMES.female.test(voice.name)) return "female";
+  return VOICE_NAMES.male.test(voice.name) ? "male" : null;
+}
+
+/** A British English voice if there is one, else another English one; with `gender`, of that gender first. */
+export function pickVoice(voices: SpeechSynthesisVoice[], gender?: VoiceGender): SpeechSynthesisVoice | null {
+  const tiers = [
+    (v: SpeechSynthesisVoice) => v.lang === "en-GB" && v.localService,
+    (v: SpeechSynthesisVoice) => v.lang === "en-GB",
+    (v: SpeechSynthesisVoice) => v.lang.startsWith("en") && v.localService,
+    (v: SpeechSynthesisVoice) => v.lang.startsWith("en"),
+  ];
+  if (gender) {
+    for (const tier of tiers) {
+      const match = voices.find((v) => tier(v) && voiceGender(v) === gender);
+      if (match) return match;
+    }
+  }
+  for (const tier of tiers) {
+    const match = voices.find(tier);
+    if (match) return match;
+  }
+  return voices[0] ?? null;
 }
 
 /* ── Lip sync ─────────────────────────────────────────────────────────────────
@@ -128,8 +156,11 @@ export function wordAt(text: string, charIndex: number, charLength?: number) {
 const MS_PER_LETTER = 65;
 const MIN_WORD_MS = 160;
 
-/** Reads coach replies aloud, reports when the coach is speaking, and drives the lip sync. */
-export function useCoachSpeech({ pitch = 1, rate = 1 }: { pitch?: number; rate?: number } = {}) {
+/**
+ * Reads coach replies aloud, reports when the coach is speaking, and drives the lip sync. `gender`: the
+ * coach's, so the browser picks a matching voice where it has one.
+ */
+export function useCoachSpeech({ pitch = 1, rate = 1, gender }: { pitch?: number; rate?: number; gender?: VoiceGender } = {}) {
   const supported = useBrowserSupport(hasSynthesis);
   const storedPref = useSyncExternalStore(subscribePref, readVoicePref, () => false);
   const enabled = supported && storedPref;
@@ -185,7 +216,7 @@ export function useCoachSpeech({ pitch = 1, rate = 1 }: { pitch?: number; rate?:
       clearTimers();
       setMouth(null);
       const utterance = new SpeechSynthesisUtterance(text);
-      const voice = pickVoice(synth);
+      const voice = pickVoice(synth.getVoices(), gender);
       if (voice) utterance.voice = voice;
       utterance.rate = rate;
       utterance.pitch = pitch;
@@ -203,7 +234,7 @@ export function useCoachSpeech({ pitch = 1, rate = 1 }: { pitch?: number; rate?:
       utterance.onerror = finish;
       synth.speak(utterance);
     },
-    [supported, pitch, rate, clearTimers, playWord],
+    [supported, pitch, rate, gender, clearTimers, playWord],
   );
 
   const setEnabled = useCallback(
