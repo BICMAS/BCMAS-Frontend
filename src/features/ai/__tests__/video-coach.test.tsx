@@ -119,7 +119,7 @@ describe("Video coach", () => {
     available = false;
     await open();
     expect(screen.queryByRole("button", { name: "Start video coach" })).toBeNull();
-    expect(screen.getByRole("region", { name: /Amara, Your AI development coach/ })).toBeTruthy();
+    expect(screen.getByRole("region", { name: /Sara, Your AI development coach/ })).toBeTruthy();
   });
 
   it("explains what is shared and starts only when asked", async () => {
@@ -194,21 +194,26 @@ describe("Choice of coach", () => {
   it("works without video, on the home page and in a conversation", async () => {
     available = false;
     const home = renderWithAi(<CoachWelcome firstName="Ada" />, mockClient());
-    await userEvent.click(await screen.findByRole("radio", { name: "David (male)" }));
-    expect(screen.getByText(/Hi Ada, I'm David/)).toBeTruthy();
+    await userEvent.click(await screen.findByRole("radio", { name: "Jordan (male)" }));
+    expect(screen.getByText(/Hi Ada, I'm Jordan/)).toBeTruthy();
+    // Each coach shows a still of their own video face.
+    expect(screen.getByRole("img", { name: "Jordan's portrait" }).getAttribute("src")).toBe("/coach/jordan.jpg");
+    await userEvent.click(screen.getByRole("radio", { name: "Sara (female)" }));
+    expect(screen.getByRole("img", { name: "Sara's portrait" }).getAttribute("src")).toBe("/coach/sara.jpg");
+    await userEvent.click(screen.getByRole("radio", { name: "Jordan (male)" }));
     home.unmount();
     await open();
-    expect(screen.getByRole("region", { name: /David, Your AI development coach/ })).toBeTruthy();
-    await userEvent.click(screen.getByRole("radio", { name: "Amara (female)" }));
-    expect(screen.getByRole("region", { name: /Amara, Your AI development coach/ })).toBeTruthy();
+    expect(screen.getByRole("region", { name: /Jordan, Your AI development coach/ })).toBeTruthy();
+    await userEvent.click(screen.getByRole("radio", { name: "Sara (female)" }));
+    expect(screen.getByRole("region", { name: /Sara, Your AI development coach/ })).toBeTruthy();
   });
 
   it("offers video only with the female coach when a single face is set up", async () => {
     await open();
     await screen.findByRole("button", { name: "Start video coach" });
-    await userEvent.click(screen.getByRole("radio", { name: "David (male)" }));
+    await userEvent.click(screen.getByRole("radio", { name: "Jordan (male)" }));
     expect(screen.queryByRole("button", { name: "Start video coach" })).toBeNull();
-    await userEvent.click(screen.getByRole("radio", { name: "Amara (female)" }));
+    await userEvent.click(screen.getByRole("radio", { name: "Sara (female)" }));
     await userEvent.click(screen.getByRole("button", { name: "Start video coach" }));
     await screen.findByRole("button", { name: "Stop video coach" });
     expect(bodies("/session")).toEqual([{ purpose: "coach" }]);
@@ -217,8 +222,8 @@ describe("Choice of coach", () => {
   it("changes the name, face and voice, and cannot be changed during a session", async () => {
     coachChoice = true;
     await open();
-    await userEvent.click(await screen.findByRole("radio", { name: "David (male)" }));
-    expect(screen.getByRole("region", { name: /David, Your AI development coach/ })).toBeTruthy();
+    await userEvent.click(await screen.findByRole("radio", { name: "Jordan (male)" }));
+    expect(screen.getByRole("region", { name: /Jordan, Your AI development coach/ })).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "Start video coach" }));
     await screen.findByRole("button", { name: "Stop video coach" });
     expect(bodies("/session")).toEqual([{ purpose: "coach", coach: "male" }]);
