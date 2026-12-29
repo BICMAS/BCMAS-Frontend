@@ -33,10 +33,21 @@ export function VideoCoachPanel({
 }) {
   const on = status === "on";
   return (
-    <section aria-label={label.charAt(0).toUpperCase() + label.slice(1)} className="space-y-3 rounded-2xl border border-border-slate bg-white p-5 shadow-sm">
+    <section
+      aria-label={label.charAt(0).toUpperCase() + label.slice(1)}
+      // While the video runs it stays in view at the top as the conversation scrolls beneath it.
+      className={cn("space-y-3 rounded-2xl border border-border-slate bg-white p-5 shadow-sm", status !== "off" && "sticky top-0 z-10")}
+    >
       {/* Always in the page: the connection needs the elements before the first picture. */}
-      <div className={cn("overflow-hidden rounded-xl bg-navy", status === "off" && "hidden")}>
-        <video ref={videoRef} autoPlay playsInline aria-label={`${name}, ${label}`} className="mx-auto aspect-square w-full max-w-sm object-cover" />
+      <div className={cn("flex justify-center", status === "off" && "hidden")}>
+        {/* The face is square: as wide as the panel allows, but no taller than half the screen, so the chat stays visible. */}
+        <video
+          ref={videoRef}
+          autoPlay
+          playsInline
+          aria-label={`${name}, ${label}`}
+          className="aspect-square w-full max-w-[min(100%,50vh)] rounded-xl bg-slate-100 object-cover"
+        />
       </div>
       <audio ref={audioRef} autoPlay className="hidden" />
       {status === "off" ? (
