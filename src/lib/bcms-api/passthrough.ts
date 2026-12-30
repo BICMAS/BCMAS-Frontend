@@ -229,8 +229,10 @@ const ENDPOINTS: Endpoint[] = [
   endpoint("DELETE", "org/settings/logo"),
   endpoint("GET", "org/sso"),
   endpoint("PUT", "org/sso"),
-  // Video avatar minutes. Sessions are started by /api/avatar/session.
+  // Video avatar minutes. Sessions are started by /api/avatar/session; the browser ends them here when
+  // the video stops, so only the minutes it ran count.
   endpoint("GET", "avatar/usage"),
+  endpoint("POST", "avatar/sessions/:id/end"),
   // Platform audit log and support (super admins). Support sessions start through
   // /api/bcms/platform/support/sessions, which keeps BCMS's tenant token on the server.
   endpoint("GET", "platform/audit"),

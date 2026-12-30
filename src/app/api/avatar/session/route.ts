@@ -69,10 +69,17 @@ async function bcmsSession(coach?: Coach) {
       signal: AbortSignal.timeout(30_000),
       cache: "no-store",
     });
-    const body = (await response.json().catch(() => null)) as { token?: unknown; provider?: unknown; error?: { code?: unknown } } | null;
+    const body = (await response.json().catch(() => null)) as {
+      token?: unknown;
+      provider?: unknown;
+      sessionId?: unknown;
+      error?: { code?: unknown };
+    } | null;
     // An older BCMS does not say, and it only made HeyGen sessions.
     const provider = body?.provider === "simli" ? "simli" : "heygen";
-    if (response.ok && typeof body?.token === "string") return Response.json({ token: body.token, provider }, noStore);
+    // BCMS's own id for the session, so the browser can say when it stops (POST /avatar/sessions/:id/end).
+    const sessionId = typeof body?.sessionId === "string" ? body.sessionId : undefined;
+    if (response.ok && typeof body?.token === "string") return Response.json({ token: body.token, provider, sessionId }, noStore);
     if (body?.error?.code === "AVATAR_ALLOWANCE_USED") return Response.json({ error: "allowance" }, { status: 429 });
     if (body?.error?.code === "FEATURE_NOT_ENABLED") return Response.json({ error: "plan" }, { status: 403 });
     if (response.status === 429) return Response.json({ error: "limit" }, { status: 429 });

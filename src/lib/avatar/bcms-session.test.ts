@@ -40,7 +40,8 @@ describe("Video coach sessions from BCMS", () => {
   it("starts the session as the signed-in person", async () => {
     const fetchMock = vi.fn(async (url: string, init: RequestInit) => Response.json({ token: "session", sessionId: "s", maxMinutes: 10, sandbox: !url && !init }, { status: 201 }));
     vi.stubGlobal("fetch", fetchMock);
-    expect(await (await start()).json()).toEqual({ token: "session", provider: "heygen" });
+    // BCMS's session id goes to the browser, which ends the session with it when the video stops.
+    expect(await (await start()).json()).toEqual({ token: "session", provider: "heygen", sessionId: "s" });
     const [url, init] = fetchMock.mock.calls[0]!;
     expect(url).toBe("https://api.example/api/v1/avatar/sessions");
     expect(init.headers).toMatchObject({ authorization: "Bearer tok" });

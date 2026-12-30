@@ -42,6 +42,7 @@ describe("BCMS pass-through", () => {
     ["GET", `assessments/${ID}/evidence/${ID}/files/${ID}`],
     ["PUT", `assessment-templates/${ID}/questions/order`],
     ["GET", "avatar/usage"],
+    ["POST", `avatar/sessions/${ID}/end`],
   ])("reaches %s %s", (method, path) => expect(findEndpoint(method, path)).not.toBeNull());
 
   it.each([
