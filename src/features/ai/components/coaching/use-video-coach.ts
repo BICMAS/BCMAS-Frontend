@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { BCMS_V1 } from "@/lib/bcms-client";
+
 import type { CoachId } from "./coach-avatar";
 import { type AvatarDriver, type AvatarProvider, createAvatarDriver } from "./avatar-drivers";
 
@@ -56,6 +58,10 @@ export function useVideoCoach(role: VideoRole = "coach", minutes?: number, coach
   const speech = useRef<AbortController | null>(null);
   /** The coach the running session was started with, so the voice always matches the face. */
   const sessionCoach = useRef<CoachId | undefined>(undefined);
+  /** BCMS's id for the running session, which BCMS counts against the month until it is told it ended. */
+  const bcmsSession = useRef<string | null>(null);
+  /** Changes when BCMS has counted a session, so the minutes left can be read again. */
+  const [usageVersion, setUsageVersion] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -76,15 +82,30 @@ export function useVideoCoach(role: VideoRole = "coach", minutes?: number, coach
     };
   }, [role]);
 
-  /** Ends the session without touching React state (safe in cleanup). */
-  const release = useCallback(() => {
+  /**
+   * Ends the session without touching React state (safe in cleanup), and tells BCMS so only the minutes
+   * it ran count. `keepalive` lets that reach BCMS when the page is closing. Resolves once BCMS has it.
+   */
+  const release = useCallback((): Promise<void> => {
     attempt.current += 1;
     speech.current?.abort();
     speech.current = null;
     const live = client.current;
     client.current = null;
     void live?.stop().catch(() => {});
+    const id = bcmsSession.current;
+    bcmsSession.current = null;
+    if (!id) return Promise.resolve();
+    return fetch(`${BCMS_V1}/avatar/sessions/${encodeURIComponent(id)}/end`, { method: "POST", keepalive: true }).then(
+      () => undefined,
+      () => undefined, // Not reached: BCMS counts the session's whole length, as before.
+    );
   }, []);
+
+  /** Ends the session, then has the minutes left read again once BCMS has counted it. */
+  const endSession = useCallback(() => {
+    void release().then(() => setUsageVersion((v) => v + 1));
+  }, [release]);
 
   useEffect(() => {
     // Leaving the page must end the session, so it stops using minutes.
@@ -96,10 +117,10 @@ export function useVideoCoach(role: VideoRole = "coach", minutes?: number, coach
   }, [release]);
 
   const stop = useCallback(() => {
-    release();
+    endSession();
     setStatus("off");
     setSpeaking(false);
-  }, [release]);
+  }, [endSession]);
 
   const start = useCallback(async () => {
     const video = videoRef.current;
@@ -121,12 +142,24 @@ export function useVideoCoach(role: VideoRole = "coach", minutes?: number, coach
         const reason = ((await response.json().catch(() => null)) as { error?: unknown } | null)?.error;
         throw new Error(reason === "allowance" || reason === "plan" ? reason : response.status === 429 ? "limit" : "start");
       }
-      const { token, provider } = (await response.json()) as { token: string; provider?: AvatarProvider };
+      const { token, provider, sessionId } = (await response.json()) as {
+        token: string;
+        provider?: AvatarProvider;
+        sessionId?: string;
+      };
+      // Kept even if this start was cancelled meanwhile, so the session is still ended.
+      if (sessionId) {
+        if (isCurrent()) bcmsSession.current = sessionId;
+        else
+          void fetch(`${BCMS_V1}/avatar/sessions/${encodeURIComponent(sessionId)}/end`, { method: "POST", keepalive: true }).catch(
+            () => {},
+          );
+      }
       const next = await createAvatarDriver(provider ?? "simli", token, { video, audio }, {
         onSpeaking: (on) => isCurrent() && setSpeaking(on),
         onEnded: () => {
           if (!isCurrent()) return;
-          release();
+          endSession();
           setStatus("off");
           setSpeaking(false);
           setError(MESSAGE.ended);
@@ -139,12 +172,12 @@ export function useVideoCoach(role: VideoRole = "coach", minutes?: number, coach
       else void next.stop().catch(() => {});
     } catch (e) {
       if (!isCurrent()) return;
-      release();
+      endSession();
       setStatus("off");
       const reason = e instanceof Error ? e.message : "";
       setError(reason === "limit" || reason === "allowance" || reason === "plan" ? MESSAGE[reason] : MESSAGE.start);
     }
-  }, [release, MESSAGE, role, minutes, coach, coachChoice]);
+  }, [release, endSession, MESSAGE, role, minutes, coach, coachChoice]);
 
   /** Stops the current sentence, keeping the session. */
   const interrupt = useCallback(() => {
@@ -204,7 +237,22 @@ export function useVideoCoach(role: VideoRole = "coach", minutes?: number, coach
     }
   }, [MESSAGE]);
 
-  return { available, coachChoice, voice, provider, status, speaking, error, videoRef, audioRef, start, stop, speak, interrupt };
+  return {
+    available,
+    coachChoice,
+    voice,
+    provider,
+    status,
+    speaking,
+    error,
+    usageVersion,
+    videoRef,
+    audioRef,
+    start,
+    stop,
+    speak,
+    interrupt,
+  };
 }
 
 export type VideoCoach = ReturnType<typeof useVideoCoach>;

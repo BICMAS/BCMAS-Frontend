@@ -173,7 +173,7 @@ function ConversationPanel({
             </div>
             <CallControls name={coach.name} video={hasVideo ? video : null} voice={speech}>
               {/* Counted again after each session. */}
-              {hasVideo ? <VideoMinutes key={video.status} provider={video.provider} /> : null}
+              {hasVideo ? <VideoMinutes key={`${video.status}-${video.usageVersion}`} provider={video.provider} /> : null}
             </CallControls>
           </>
         ) : null

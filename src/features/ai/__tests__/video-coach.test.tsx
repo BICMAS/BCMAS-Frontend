@@ -85,13 +85,25 @@ let available = true;
 let coachChoice = false;
 let provider: "simli" | "heygen" | undefined;
 let spoken: string[] = [];
+/** BCMS's ids for the sessions started, in order. */
+let sessions = 0;
+let usage = { month: "2026-12", usedMinutes: 33, allowanceMinutes: 120, remainingMinutes: 87 };
 const route = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
   if (String(url).endsWith("/speech")) {
     spoken.push((JSON.parse(String(init?.body)) as { text: string }).text);
     return new Response(new Uint8Array(13_001));
   }
-  return init?.method === "POST" ? Response.json({ token: "t1", provider }) : Response.json({ available, provider, voice: "Google Cloud", coachChoice });
+  if (String(url).includes("/api/bcms/v1/avatar/sessions/")) return Response.json({ minutes: 1 });
+  if (String(url).endsWith("/api/bcms/v1/avatar/usage")) return Response.json(usage);
+  return init?.method === "POST"
+    ? Response.json({ token: "t1", provider, sessionId: `bcms-${(sessions += 1)}` })
+    : Response.json({ available, provider, voice: "Google Cloud", coachChoice });
 });
+/** The BCMS sessions the browser said had stopped. */
+const ended = () =>
+  route.mock.calls
+    .filter(([url, init]) => String(url).endsWith("/end") && init?.method === "POST")
+    .map(([url, init]) => ({ url: String(url), keepalive: init?.keepalive }));
 
 beforeEach(() => {
   Object.assign(simli, { handlers: {}, sent: [], started: 0, stopped: 0, cleared: 0, fail: false });
@@ -102,6 +114,8 @@ beforeEach(() => {
   route.mockClear();
   provider = undefined;
   spoken = [];
+  sessions = 0;
+  usage = { month: "2026-12", usedMinutes: 33, allowanceMinutes: 120, remainingMinutes: 87 };
   vi.stubGlobal("fetch", route);
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -186,6 +200,53 @@ describe("Video coach", () => {
     const before = simli.stopped;
     unmount();
     expect(simli.stopped).toBe(before + 1);
+  });
+
+  it("tells BCMS each time the video stops, even when the page closes, so only the minutes it ran count", async () => {
+    const { unmount } = await open();
+    await userEvent.click(await screen.findByRole("button", { name: "Start video coach" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Stop video coach" }));
+    expect(ended()).toEqual([{ url: "/api/bcms/v1/avatar/sessions/bcms-1/end", keepalive: true }]);
+    // Ended by Simli.
+    await userEvent.click(screen.getByRole("button", { name: "Start video coach" }));
+    await screen.findByRole("button", { name: "Stop video coach" });
+    await waitFor(() => simli.handlers.stop!());
+    await screen.findByText(/session ended/);
+    expect(ended().at(-1)?.url).toBe("/api/bcms/v1/avatar/sessions/bcms-2/end");
+    // Leaving the page.
+    await userEvent.click(screen.getByRole("button", { name: "Start video coach" }));
+    await screen.findByRole("button", { name: "Stop video coach" });
+    unmount();
+    expect(ended().map((e) => e.url)).toEqual([
+      "/api/bcms/v1/avatar/sessions/bcms-1/end",
+      "/api/bcms/v1/avatar/sessions/bcms-2/end",
+      "/api/bcms/v1/avatar/sessions/bcms-3/end",
+    ]);
+    expect(ended().every((e) => e.keepalive)).toBe(true);
+  });
+
+  it("ends the session at BCMS when the video cannot start after all", async () => {
+    simli.fail = true;
+    await open();
+    await userEvent.click(await screen.findByRole("button", { name: "Start video coach" }));
+    expect(await screen.findByText(/could not start/)).toBeTruthy();
+    await waitFor(() => expect(ended().map((e) => e.url)).toEqual(["/api/bcms/v1/avatar/sessions/bcms-1/end"]));
+  });
+
+  it("shows the minutes left with Simli, and reads them again once a session is counted", async () => {
+    vi.stubEnv("NEXT_PUBLIC_AUTH_MODE", "live");
+    provider = "simli";
+    try {
+      await open();
+      expect(await screen.findByText("87 of 120 video coach minutes left this month.")).toBeTruthy();
+      await userEvent.click(screen.getByRole("button", { name: "Start video coach" }));
+      await screen.findByRole("button", { name: "Stop video coach" });
+      usage = { ...usage, usedMinutes: 35, remainingMinutes: 85 };
+      await userEvent.click(screen.getByRole("button", { name: "Stop video coach" }));
+      expect(await screen.findByText("85 of 120 video coach minutes left this month.")).toBeTruthy();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 
