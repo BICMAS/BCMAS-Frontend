@@ -219,8 +219,9 @@ describe("Candidate video interviewer", () => {
     startInterview(token);
     const { unmount } = render(<CandidateInterviewView token={token} />);
     const panel = await screen.findByRole("region", { name: "Video interviewer" });
-    expect(panel.textContent).toMatch(/The interview questions are sent to Google Cloud to make the voice, and that audio to HeyGen/);
-    expect(panel.textContent).toMatch(/Your own messages, answers and camera are not sent to them/);
+    expect(panel.textContent).toMatch(/The interview questions are sent to our voice and video services to create .+'s voice and video/);
+    expect(panel.textContent).toMatch(/Your own messages, answers and camera are never sent to them/);
+    expect(panel.textContent).not.toMatch(/ElevenLabs|Simli|HeyGen|Google Cloud/);
     await userEvent.click(within(panel).getByRole("button", { name: "Start video interviewer" }));
     await screen.findByRole("button", { name: "Stop video interviewer" });
     expect(sessionRequests).toEqual([{ purpose: "interview", minutes: getCandidateInterview(token)!.durationMinutes }]);

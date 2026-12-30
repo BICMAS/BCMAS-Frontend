@@ -139,7 +139,9 @@ describe("Video coach", () => {
   it("explains what is shared and starts only when asked", async () => {
     await open();
     const button = await screen.findByRole("button", { name: "Start video coach" });
-    expect(screen.getByText(/sent to Google Cloud to make the voice.*A reply can repeat things you said/)).toBeTruthy();
+    const note = screen.getByText(/sent to our voice and video services to create Sara's voice and video.*A reply can repeat things you said/);
+    // The services are not named.
+    expect(note.textContent).not.toMatch(/ElevenLabs|Simli|HeyGen|Google Cloud/);
     expect(simli.started).toBe(0);
     await userEvent.click(button);
     expect(await screen.findByRole("button", { name: "Stop video coach" })).toBeTruthy();
@@ -169,7 +171,7 @@ describe("Video coach", () => {
     // Sam has no portrait of his own: on video he takes the coach's face, shown before the video starts too.
     const tile = screen.getByRole("region", { name: "Sam Patel, Engineering Lead" });
     expect(within(tile).getByRole("img", { name: "Sam Patel's portrait" }).getAttribute("src")).toBe("/coach/sara.jpg");
-    expect(screen.getByText(/Sam Patel's replies are sent to Google Cloud/)).toBeTruthy();
+    expect(screen.getByText(/Sam Patel's replies are sent to our voice and video services to create Sam Patel's voice/)).toBeTruthy();
     // With a single video face, there is no face to choose.
     expect(screen.queryByRole("radiogroup", { name: "Sam Patel's face on video" })).toBeNull();
     await userEvent.click(start);
@@ -333,9 +335,9 @@ describe("Video coach with HeyGen", () => {
     provider = "heygen";
   });
 
-  it("names HeyGen, starts without the microphone and shows the video", async () => {
+  it("starts without the microphone and shows the video, without naming HeyGen", async () => {
     await open();
-    expect(await screen.findByText(/and that audio to HeyGen to make the video/)).toBeTruthy();
+    expect((await screen.findByText(/our voice and video services/)).textContent).not.toMatch(/HeyGen/);
     await userEvent.click(await screen.findByRole("button", { name: "Start video coach" }));
     expect(await screen.findByRole("button", { name: "Stop video coach" })).toBeTruthy();
     expect(heygen).toMatchObject({ token: "t1", started: 1, attached: 1, config: { voiceChat: { autoStart: false } } });

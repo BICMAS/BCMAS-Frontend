@@ -267,7 +267,8 @@ describe("Screens", () => {
     startInterview(JAMES, JAMES_ID, { mode: "text", consent: true });
     render(<AvatarInterviewView assessmentId="cycle-h2" />);
     const panel = await screen.findByRole("region", { name: "Video interviewer" });
-    expect(panel.textContent).toMatch(/The interview questions are sent to Google Cloud to make the voice, and that audio to HeyGen to make the video/);
+    expect(panel.textContent).toMatch(/The interview questions are sent to our voice and video services to create .+'s voice and video/);
+    expect(panel.textContent).not.toMatch(/ElevenLabs|Simli|HeyGen|Google Cloud/);
     expect(panel.textContent).not.toMatch(/repeat things you said/);
     await userEvent.click(within(panel).getByRole("button", { name: "Start video interviewer" }));
     await screen.findByRole("button", { name: "Stop video interviewer" });
