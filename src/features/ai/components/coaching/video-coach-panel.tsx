@@ -5,7 +5,6 @@ import { VideoIcon, VideoOffIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
-import { PROVIDER_LABEL } from "./avatar-drivers";
 import type { VideoCoach } from "./use-video-coach";
 
 /** Offers the video coach (or interviewer), explains it, and shows the video while it runs. */
@@ -14,15 +13,13 @@ export function VideoCoachPanel({
   label = "video coach",
   spoken = "The AI coach's replies are",
   echoes = true,
-  voice,
-  provider,
   status,
   error,
   videoRef,
   audioRef,
   start,
   stop,
-}: Pick<VideoCoach, "voice" | "provider" | "status" | "error" | "videoRef" | "audioRef" | "start" | "stop"> & {
+}: Pick<VideoCoach, "status" | "error" | "videoRef" | "audioRef" | "start" | "stop"> & {
   name: string;
   /** What the feature is called on the buttons, e.g. "video interviewer". */
   label?: string;
@@ -52,9 +49,8 @@ export function VideoCoachPanel({
       <audio ref={audioRef} autoPlay className="hidden" />
       {status === "off" ? (
         <p className="text-xs leading-relaxed text-slate-500">
-          See and hear {name} on video (trial). {spoken} sent to {voice ?? "a voice service"} to make the voice, and that audio to{" "}
-          {provider ? PROVIDER_LABEL[provider] : "a video service"} to make the video.{echoes ? " A reply can repeat things you said." : ""} Your own
-          messages, answers and camera are not sent to them.
+          See and hear {name} on video. {spoken} sent to our voice and video services to create {name}&apos;s voice and video.
+          {echoes ? " A reply can repeat things you said." : ""} Your own messages, answers and camera are never sent to them.
         </p>
       ) : null}
       <div className="flex flex-wrap items-center gap-3">

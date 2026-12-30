@@ -31,7 +31,6 @@ import { cn } from "@/lib/utils";
 import { useSessionStore } from "@/stores/session-store";
 
 import { StatusBadge } from "../shared/ai-states";
-import { PROVIDER_LABEL } from "./avatar-drivers";
 import { CoachAvatar } from "./coach-avatar";
 import type { CoachPresence } from "./coach-stage";
 import type { Viseme } from "./coach-voice";
@@ -354,7 +353,7 @@ export function CallControls({
   /** The video coach, when it is offered here. */
   video?: Pick<
     VideoCoach,
-    "voice" | "provider" | "status" | "error" | "start" | "stop"
+    "status" | "error" | "start" | "stop"
   > | null;
   /** The browser's own voice for the coach (when there is no video). */
   voice?: {
@@ -416,11 +415,10 @@ export function CallControls({
       </div>
       {video && videoOff ? (
         <p className="text-xs leading-relaxed text-slate-500">
-          See and hear {name} on video (trial). {replies} sent to {video.voice ?? "a voice service"} to make the voice, and that
-          audio to{" "}
-          {video.provider ? PROVIDER_LABEL[video.provider] : "a video service"}{" "}
-          to make the video. A reply can repeat things you said. Your own
-          messages, answers and camera are not sent to them.
+          See and hear {name} on video. {replies} sent to our voice and video
+          services to create {name}&apos;s voice and video. A reply can repeat
+          things you said. Your own messages, answers and camera are never sent
+          to them.
         </p>
       ) : null}
       <p className="text-xs text-slate-500">

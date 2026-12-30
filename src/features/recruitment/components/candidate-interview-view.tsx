@@ -455,8 +455,6 @@ function Interview({
           label="video interviewer"
           spoken="The interview questions are"
           echoes={false}
-          voice={video.voice}
-          provider={video.provider}
           status={video.status}
           error={video.error}
           videoRef={video.videoRef}
